@@ -1,4 +1,5 @@
 import RailCore
+import RailPresentation
 import SwiftUI
 
 /// Shows the evidence's geographic scope beside each physical line.
@@ -71,7 +72,7 @@ struct LineServiceCatalogView: View {
 
     private func times(_ stop: LineServiceCatalog.TimetableTrip.StopTime) -> String {
         [stop.arrivalSeconds, stop.departureSeconds].compactMap { seconds in
-            seconds.map { String(format: "%02d:%02d", $0 / 3600, ($0 % 3600) / 60) }
+            seconds.map { JourneyTimeText.compact(String(format: "%02d:%02d", $0 / 3600, ($0 % 3600) / 60)) }
         }.joined(separator: " / ")
     }
 }
@@ -106,6 +107,7 @@ struct LocalLineServicesSection: View {
                         }
                         ForEach(kinds) { kind in Text(kind.displayName).tag(kind.trainType) }
                     }
+                    .pickerStyle(.navigationLink)
                     .accessibilityIdentifier("rideEditorLineServiceType")
                 }
                 if !lineIDs.isEmpty {
@@ -156,7 +158,7 @@ private struct LocalLineServiceBrowser: View {
                     LineServiceCatalogView(package: package, lineIDs: [line.lineID], catalog: catalog)
                 }
                 .navigationTitle(line.lineName)
-                .navigationBarTitleDisplayMode(.inline)
+                .railInlineNavigation()
             } label: {
                 VStack(alignment: .leading, spacing: RailSpacing.labelValueGap) {
                     Text(line.lineName)
@@ -172,7 +174,7 @@ private struct LocalLineServiceBrowser: View {
             }
         }
         .navigationTitle(localization.text("ios.localFill.types"))
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query)
+        .railInlineNavigation()
+        .railPageSearch(text: $query)
     }
 }

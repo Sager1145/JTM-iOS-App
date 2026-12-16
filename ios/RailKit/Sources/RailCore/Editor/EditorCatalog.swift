@@ -151,6 +151,11 @@ public struct EditorCatalogStationSource: Sendable {
     public var longitude: Double
     public var latitude: Double
 
+    init(_ station: CompactPackage.Station) {
+        self.init(sourceCode: station.id, name: station.name, nameRoma: station.nameRoma,
+                  longitude: station.coordinate.lon, latitude: station.coordinate.lat)
+    }
+
     public init(
         sourceCode: String, name: String, nameRoma: String? = nil, longitude: Double, latitude: Double
     ) {
@@ -166,6 +171,11 @@ public struct EditorCatalog: Sendable {
     public let issues: [EditorCatalogIssue]
 
     private let operatorsByRegion: [String: [CatalogOperator]]
+    private let operatorIndex: [String: [String: CatalogOperator]]
+    private let operatorNamesByRegion: [String: [String: String]]
+    private let linesByRegion: [String: [CatalogLine]]
+    private let stationsByRegion: [String: [CatalogStation]]
+    private let keysByStationName: [String: [StationKey]]
     private let linesByOperator: [String: [CatalogLine]]
     private let lineIndex: [EditorCatalogLineKey: CatalogLine]
     private let stationIndex: [StationKey: CatalogStation]
@@ -190,17 +200,48 @@ public struct EditorCatalog: Sendable {
         self.stationIndex = stationIndex
         self.membershipsByLine = membershipsByLine
         self.membershipsByStation = membershipsByStation
-        var linesByRegion: [String: [CatalogLine]] = [:]
-        for line in lineIndex.values {
-            linesByRegion[line.regionCode, default: []].append(line)
+        let operators = operatorsByRegion.mapValues {
+            Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        operatorIndex = operators
+        let names = operators.mapValues { $0.mapValues(\.name) }
+        operatorNamesByRegion = names
+        let lines = Dictionary(grouping: lineIndex.values, by: \.regionCode)
+        linesByRegion = lines.mapValues { values in
+            values.sorted { $0.name == $1.name ? $0.id < $1.id : $0.name < $1.name }
         }
         var labels: [String: [String: String]] = [:]
-        for region in Set(linesByRegion.keys).union(operatorsByRegion.keys) {
-            labels[region] = StationLabel.lineLabels(
-                lines: linesByRegion[region] ?? [],
-                operators: operatorsByRegion[region] ?? [])
+        for (region, values) in lines {
+            labels[region] = StationLabel.lineLabels(lines: values, operatorNames: names[region] ?? [:])
         }
-        self.lineLabelsByRegion = labels
+        lineLabelsByRegion = labels
+
+        stationsByRegion = Dictionary(grouping: stationIndex.values, by: \.key.regionCode).mapValues { values in
+            values.sorted { a, b in
+                a.name == b.name ? a.key.sourceCode < b.key.sourceCode : a.name < b.name
+            }
+        }
+        // A spelling can denote several company stations. Index each station
+        // just once per folded spelling and keep the original ambiguity order.
+        var keys: [String: [StationKey]] = [:]
+        for station in stationIndex.values {
+            var spellings = Set(station.aliases.map(EditorCatalogMatch.fold))
+            spellings.insert(EditorCatalogMatch.fold(station.name))
+            for spelling in spellings { keys[spelling, default: []].append(station.key) }
+        }
+        keysByStationName = keys.mapValues { values in
+            values.sorted { a, b in
+                a.regionCode == b.regionCode ? a.sourceCode < b.sourceCode : a.regionCode < b.regionCode
+            }
+        }
+    }
+
+    func operatorsByID(in regionCode: String) -> [String: CatalogOperator] {
+        operatorIndex[regionCode] ?? [:]
+    }
+
+    public func operatorNames(in regionCode: String) -> [String: String] {
+        operatorNamesByRegion[regionCode] ?? [:]
     }
 
     /// Line labels for one country. Computed when the catalog is built.
@@ -213,21 +254,11 @@ public struct EditorCatalog: Sendable {
     }
 
     public func stations(in regionCode: String) -> [CatalogStation] {
-        stationIndex.values
-            .filter { $0.key.regionCode == regionCode }
-            .sorted { lhs, rhs in
-                if lhs.name != rhs.name { return lhs.name < rhs.name }
-                return lhs.key.sourceCode < rhs.key.sourceCode
-            }
+        stationsByRegion[regionCode] ?? []
     }
 
     public func lines(in regionCode: String) -> [CatalogLine] {
-        lineIndex.values
-            .filter { $0.regionCode == regionCode }
-            .sorted { lhs, rhs in
-                if lhs.name != rhs.name { return lhs.name < rhs.name }
-                return lhs.id < rhs.id
-            }
+        linesByRegion[regionCode] ?? []
     }
 
     public func lines(operatorID: String) -> [CatalogLine] {
@@ -252,16 +283,9 @@ public struct EditorCatalog: Sendable {
 
     public func candidates(named query: String, regionCode: String?) -> [CatalogStation] {
         let needle = EditorCatalogMatch.fold(query)
-        return stationIndex.values.filter { station in
-            if let regionCode, station.key.regionCode != regionCode { return false }
-            if EditorCatalogMatch.fold(station.name) == needle { return true }
-            return station.aliases.contains { EditorCatalogMatch.fold($0) == needle }
-        }
-        .sorted { lhs, rhs in
-            if lhs.key.regionCode != rhs.key.regionCode {
-                return lhs.key.regionCode < rhs.key.regionCode
-            }
-            return lhs.key.sourceCode < rhs.key.sourceCode
+        return (keysByStationName[needle] ?? []).compactMap { key in
+            if let regionCode, key.regionCode != regionCode { return nil }
+            return stationIndex[key]
         }
     }
 }
@@ -450,15 +474,7 @@ extension EditorCatalogBuilder {
                 nameRoma: line.nameRoma,
                 operatorName: line.operator,
                 operatorShort: line.operatorShort,
-                stations: line.stations.map { station in
-                    EditorCatalogStationSource(
-                        sourceCode: station.id,
-                        name: station.name,
-                        nameRoma: station.nameRoma,
-                        longitude: station.coordinate.lon,
-                        latitude: station.coordinate.lat
-                    )
-                },
+                stations: line.stations.map(EditorCatalogStationSource.init),
                 lineCode: line.lineCode,
                 rank: line.rank
             )
@@ -792,11 +808,19 @@ public struct StationSearchIndex: Sendable {
     /// The shared search engine index over the same region.
     public let engine: SearchIndex
     private let lines: [IndexedLine]
+    private let lineIDsByLabel: [String: Set<String>]
 
     fileprivate init(regionCode: String, engine: SearchIndex, lines: [IndexedLine]) {
         self.regionCode = regionCode
         self.engine = engine
         self.lines = lines
+        var labels: [String: Set<String>] = [:]
+        for line in lines {
+            for label in [line.name] + line.aliases {
+                labels[label.lowercased(), default: []].insert(line.id)
+            }
+        }
+        lineIDsByLabel = labels
     }
 
     /// Engine match kind → the picker's 0 exact / 1 prefix / 2 other / 3 via its line.
@@ -824,7 +848,43 @@ public struct StationSearchIndex: Sendable {
                 visibleRegion: query.visibleRegion, lineIDs: query.lineIDs,
                 limit: browsing ? max(12, query.suggestionLimit * 3) : 100_000))
         response = browsing ? nil : answer
-        for result in answer.results {
+        // A matching station can belong to many rows. Keep the line qualifier
+        // on expansion back to memberships instead of leaking every other row.
+        var namedRows = Set(answer.parsed.applied.filter { $0.entity.kind == .line }.map(\.entity.id))
+        var ranked = answer.results
+        let tokens = needle.split(whereSeparator: \.isWhitespace).map(String.init)
+        if (2...6).contains(tokens.count) {
+            // An exact station on an explicitly named line takes precedence
+            // over a company keyword (e.g. 山陽新幹線 広島). Keep the original
+            // words in the picker even when the user submits the query.
+            labels: for count in stride(from: tokens.count - 1, through: 1, by: -1) {
+                for prefix in [true, false] {
+                    let label = (prefix ? tokens.prefix(count) : tokens.suffix(count)).joined(separator: " ")
+                    guard let candidates = lineIDsByLabel[label.lowercased()] else { continue }
+                    let residual = (prefix ? tokens.dropFirst(count) : tokens.dropLast(count)).joined(separator: " ")
+                    let stationLabel = residual.lowercased()
+                    let exact = lines.lazy.filter { candidates.contains($0.id) }
+                        .flatMap { $0.stations }.filter { $0.name.lowercased() == stationLabel }
+                    for station in exact { stationRanks[station.key.sourceCode] = (0, 1) }
+                    if !stationRanks.isEmpty {
+                        namedRows = candidates
+                        ranked = []
+                        response?.parsed = SearchParsedQuery(residualText: needle)
+                        response?.corrections = []
+                        response?.completion = nil
+                        break labels
+                    }
+                    guard namedRows.isEmpty else { continue }
+                    let hits = engine.query(residual, scope: .stations,
+                        context: SearchContext(regionCode: regionCode, lineIDs: candidates, limit: 256)).results
+                    guard !hits.isEmpty else { continue }
+                    namedRows = candidates
+                    ranked = hits
+                    break labels
+                }
+            }
+        }
+        for result in ranked {
             switch result.entity.kind {
             case .station:
                 let rank = Self.rank(result.match.kind)
@@ -847,18 +907,25 @@ public struct StationSearchIndex: Sendable {
         var sections: [StationSearchLine] = []
         var suggestionPool: [(hit: StationSearchHit, name: String, code: String, score: Double)] = []
         var seenSuggestion: Set<StationKey> = []
-        var rowCount = 0
+        // Hit quality must precede the display budget. Catalog traversal
+        // order otherwise lets fuzzy hits hide exact names on later lines.
+        func better(_ lhs: StationSearchHit, _ rhs: StationSearchHit) -> Bool {
+            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+            guard case .current(let a, _) = lhs.subject, case .current(let b, _) = rhs.subject else { return false }
+            return (stationRanks[a.sourceCode]?.score ?? 0) > (stationRanks[b.sourceCode]?.score ?? 0)
+        }
 
         if query.eligibility.contains(.current) {
             for line in lines {
                 if Task.isCancelled { break }
                 if !query.lineIDs.isEmpty && !query.lineIDs.contains(line.id) { continue }
+                if !namedRows.isEmpty && !namedRows.contains(line.id) { continue }
                 if let companyIDs {
                     guard let identity, !companyIDs.isEmpty else { continue }
                     let lineIDs = Set(line.operatorNames.flatMap { identity.operatorIDs(forCatalogName: $0) })
                     if lineIDs.isDisjoint(with: companyIDs) { continue }
                 }
-                let lineMatched = !browsing && matchedLines.contains(line.id)
+                let lineMatched = !browsing && matchedLines.contains(line.id) && (namedRows.isEmpty || stationRanks.isEmpty)
                 var hits: [StationSearchHit] = []
                 for station in line.stations {
                     let engineRank = stationRanks[station.key.sourceCode]
@@ -882,15 +949,26 @@ public struct StationSearchIndex: Sendable {
                     }
                 }
                 guard !hits.isEmpty else { continue }
-                if !browsing {
-                    if sections.count == query.sectionLimit || rowCount == query.rowLimit { break }
-                    let room = query.rowLimit - rowCount
-                    if hits.count > room { hits = Array(hits.prefix(room)) }
-                }
+                // A line-only search is also a route browser. Ties keep
+                // the published order of stations along that line.
+                if !browsing { hits.sort(by: better) }
                 sections.append(StationSearchLine(
                     id: line.id, name: line.name, header: line.header, operatorID: line.operatorID,
                     operatorName: line.operatorName, hits: hits))
-                rowCount += hits.count
+            }
+        }
+        if !browsing {
+            sections.sort { a, b in
+                guard let left = a.hits.first, let right = b.hits.first else { return false }
+                return better(left, right)
+            }
+            var remaining = max(0, query.rowLimit)
+            sections = sections.prefix(max(0, query.sectionLimit)).compactMap { group in
+                guard remaining > 0 else { return nil }
+                var capped = group
+                if capped.hits.count > remaining { capped.hits = Array(capped.hits.prefix(remaining)) }
+                remaining -= capped.hits.count
+                return capped
             }
         }
 
@@ -1021,9 +1099,7 @@ extension EditorCatalog {
     public func stationSearchIndex(regionCode: String, engine: SearchIndex) -> StationSearchIndex {
         let identity = RegistryIdentityCache.identity(forRegion: regionCode)
         let registryReady = identity.map { !$0.bundle.stations.isEmpty } ?? false
-        let operatorsByID = Dictionary(
-            operators(in: regionCode).map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first })
+        let operatorsByID = self.operatorsByID(in: regionCode)
         var indexed: [StationSearchIndex.IndexedLine] = []
         for line in lines(in: regionCode) {
             let lineOperators = line.operatorIDs.compactMap { operatorsByID[$0] }

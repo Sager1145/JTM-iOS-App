@@ -103,6 +103,25 @@ struct ImportStagingTests {
         #expect(current.map(\.id) == ["existing"])
     }
 
+    @Test(arguments: ImportPreflight.Mode.allCases)
+    func assignsOnlyIncomingRowsAndRetainsFileGroups(mode: ImportPreflight.Mode) throws {
+        let current = try baseline()
+        let target = JourneyGroup(id: "target", name: "Winter")
+        let rows = ["existing", "second"].map { id in
+            row(id).replacingOccurrences(of: #""number":"Local""#,
+                with: #""number":"Local","journey_group":{"id":"file","name":"File"}"#)
+        }
+        let result = try ImportStaging.stage(text: document(rows), currentTrains: current,
+                                             country: "jp", mode: mode, destination: target)
+        let incoming = result.trains.filter { result.ids.contains($0.id) }
+        #expect(incoming.count == 2)
+        #expect(incoming.allSatisfy { $0.journeyGroups.map(\.id) == ["file", "target"] })
+        if mode == .append {
+            #expect(result.trains.first == current.first)
+            #expect(result.ids.contains("existing-2"))
+        }
+    }
+
     private func baseline() throws -> [Train] {
         var session = ImportEngine.Session(country: "jp")
         try session.appendImportedTrain(TrainValidation.JSON.parse(row("existing")))

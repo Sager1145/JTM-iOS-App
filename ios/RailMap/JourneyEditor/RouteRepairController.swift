@@ -17,7 +17,6 @@ final class RouteRepairController {
         var fromVisitID: UUID
         var toVisitID: UUID
         var choices: [RailwayRouteChoices.Choice]
-        var geometry: [[TripRouteGeometry.Piece]]
         var remaining: [RouteRepairFlow.Step]
     }
 
@@ -41,7 +40,7 @@ final class RouteRepairController {
 
     func start(
         train: Train, gaps statusGaps: [RouteRepair.Gap], package: CompactPackage,
-        geometry: TripRouteGeometry.Cache, text: @escaping Text, apply: @escaping Apply
+        text: @escaping Text, apply: @escaping Apply
     ) {
         let stepped = RouteRepairFlow.steps(
             RouteRepair.failingSpans(train: train, gaps: statusGaps), in: train)
@@ -51,7 +50,7 @@ final class RouteRepairController {
         pause = nil
         expected = train
         working = stepped.train
-        run(steps: stepped.steps, package: package, geometry: geometry, text: text, apply: apply)
+        run(steps: stepped.steps, package: package, text: text, apply: apply)
     }
 
     /// The splice choosing `choice` would make, for a removal confirmation.
@@ -65,7 +64,7 @@ final class RouteRepairController {
     /// Applies one of the paused span's choices, then continues the run.
     func choose(
         _ choice: RailwayRouteChoices.Choice, package: CompactPackage,
-        geometry: TripRouteGeometry.Cache, text: @escaping Text, apply: @escaping Apply
+        text: @escaping Text, apply: @escaping Apply
     ) {
         guard let pause, !isRunning, let expected, let working else { return }
         self.pause = nil
@@ -77,18 +76,18 @@ final class RouteRepairController {
         } else {
             gaps.append(gapName(pause, in: working))
         }
-        run(steps: pause.remaining, package: package, geometry: geometry, text: text, apply: apply)
+        run(steps: pause.remaining, package: package, text: text, apply: apply)
     }
 
     /// Leaves the paused span as it is and continues with the next one.
     func skip(
-        package: CompactPackage, geometry: TripRouteGeometry.Cache,
+        package: CompactPackage,
         text: @escaping Text, apply: @escaping Apply
     ) {
         guard let pause, !isRunning, let working else { return }
         self.pause = nil
         gaps.append(gapName(pause, in: working))
-        run(steps: pause.remaining, package: package, geometry: geometry, text: text, apply: apply)
+        run(steps: pause.remaining, package: package, text: text, apply: apply)
     }
 
     private func plan(
@@ -108,28 +107,24 @@ final class RouteRepairController {
 
     private func run(
         steps: [RouteRepairFlow.Step], package: CompactPackage,
-        geometry cache: TripRouteGeometry.Cache, text: @escaping Text, apply: @escaping Apply
+        text: @escaping Text, apply: @escaping Apply
     ) {
         guard let train = working else { return }
         task?.cancel()
         isRunning = true
         task = Task { [weak self] in
-            let worker = Task.detached(priority: .userInitiated) { () throws -> (RouteRepairFlow.Advance, [[TripRouteGeometry.Piece]]) in
+            let worker = Task.detached(priority: .userInitiated) { () throws -> RouteRepairFlow.Advance in
                 let context = try loadJourneyAdmissionContext(
                     rideDate: Dates.normalizeDateString(train.date), package: package)
                 let aliases = try loadJourneyStationAliases(
                     for: train.stops.compactMap(\.n02StationCode), package: package)
-                let advance = RouteRepairFlow.advance(
+                return RouteRepairFlow.advance(
                     train: train, package: package, aliases: aliases, steps: steps,
                     admissionContext: context)
-                let geometry = advance.pause?.choices.prefix(JourneyEditorView.maximumDrawnRoutes).map {
-                    TripRouteGeometry.pieces(for: $0, cache: cache)
-                }.map(Array.init) ?? []
-                return (advance, geometry)
             }
-            let outcome: (RouteRepairFlow.Advance, [[TripRouteGeometry.Piece]])
+            let advance: RouteRepairFlow.Advance
             do {
-                outcome = try await withTaskCancellationHandler {
+                advance = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: { worker.cancel() }
             } catch is CancellationError {
@@ -141,7 +136,6 @@ final class RouteRepairController {
                 return
             }
             guard let self, !Task.isCancelled, let expected = self.expected else { return }
-            let (advance, geometry) = outcome
             self.isRunning = false
             // Only a real route change reaches the draft; a run that fixed
             // nothing leaves the record exactly as it was opened.
@@ -155,7 +149,7 @@ final class RouteRepairController {
             if let paused = advance.pause, !paused.choices.isEmpty {
                 self.pause = Pause(
                     fromVisitID: paused.fromVisitID, toVisitID: paused.toVisitID,
-                    choices: paused.choices, geometry: geometry, remaining: paused.remaining)
+                    choices: paused.choices, remaining: paused.remaining)
             }
             self.summary = RouteRepairFlow.summary(
                 repaired: self.repaired, needsChoice: self.pause == nil ? 0 : 1,

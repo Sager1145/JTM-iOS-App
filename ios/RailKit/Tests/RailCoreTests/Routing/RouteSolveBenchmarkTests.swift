@@ -193,9 +193,9 @@ struct RouteSolveBenchmarkTests {
     @Test("Non-Japan trips solve identically in any order, with a warm or cold memo, in a shared or fresh store")
     func historyIndependenceSmallScopes() throws {
         let root = try PortFixtures.repositoryRoot()
-        let small: Set<String> = ["train-store-tw", "train-store-hk", "train-store-mo", "train-store-kr"]
+        let small: Set<String> = ["train-store-tw", "train-store-hk", "train-store-mo"]
         let rides = try RegressionGuardRideOracle.sampleRides(root: root).filter { small.contains($0.store) }
-        #expect(rides.count == 31)
+        #expect(rides.count == 30)
         try Self.assertHistoryIndependent(scopeRides: rides, root: root, label: "small scopes")
     }
 
@@ -228,8 +228,16 @@ extension UserPathCensusTests {
                 if bundle.region.lowercased() == region { bundles[region] = bundle }
             }
             let registry = Registry(bundles: bundles, identities: bundles.mapValues(RegistryIdentity.init(bundle:)))
+            // Only supported regions' rows are loaded; retired-region rows
+            // in the shipped file are rejected by the registry loader.
+            var junctionDocument = try #require(JSONSerialization.jsonObject(
+                with: Data(contentsOf: data.appending(path: "physical-rail-junctions.json"))) as? [String: Any])
+            let junctionRows = try #require(junctionDocument["junctions"] as? [[String: Any]])
+            junctionDocument["junctions"] = junctionRows.filter {
+                Localization.supportedCountries.contains($0["region"] as? String ?? "")
+            }
             let junctions = try PhysicalRailJunctionRegistry(
-                data: Data(contentsOf: data.appending(path: "physical-rail-junctions.json")))
+                data: JSONSerialization.data(withJSONObject: junctionDocument))
             let timetableURL = data.appending(path: "train-service-history/derived/train-service-timetable.sqlite")
             guard FileManager.default.fileExists(atPath: timetableURL.path) else {
                 throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: timetableURL.path])

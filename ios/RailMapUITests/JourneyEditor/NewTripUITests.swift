@@ -9,6 +9,25 @@ final class NewTripUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testQuickFillAndProgressControlsKeepSeparateTouchTargets() {
+        let app = XCUIApplication()
+        EditorLaunchSupport.launchNewTrip(app)
+        let controls = ["newTripStep-0", "newTripStep-1", "newTripStep-2",
+                        "newTripScanTicket", "newTripFillDetails"]
+        var frames: [CGRect] = []
+        for id in controls {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout: 12), id)
+            let frame = button.frame
+            XCTAssertGreaterThanOrEqual(frame.width, 44, id)
+            XCTAssertGreaterThanOrEqual(frame.height, 44, id)
+            XCTAssertTrue(frames.allSatisfy { $0.intersection(frame).isEmpty }, id)
+            frames.append(frame)
+        }
+        XCTAssertTrue(app.buttons["newTripStep-0"].isSelected)
+        XCTAssertFalse(app.buttons["newTripStep-2"].isEnabled)
+    }
+
     func testFujisanCorridorAndUnprovenSavedProposalStaysPending() {
         let app = NewTripTimetableTestSupport.launch()
         defer { app.terminate() }
@@ -592,9 +611,8 @@ final class NewTripUITests: XCTestCase {
         XCTAssertTrue(cancel.isHittable)
         XCTAssertTrue(save.isHittable)
         cancel.tap()
-        // The draft has stations, so Cancel asks first. The destructive
-        // action is the dialog's first button.
-        let discard = app.sheets.firstMatch.buttons.element(boundBy: 0)
+        // The editor keeps discard confirmation inside the panel.
+        let discard = app.buttons["newTripDiscard"]
         XCTAssertTrue(discard.waitForExistence(timeout: 5))
         discard.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8),
@@ -711,6 +729,11 @@ final class NewTripUITests: XCTestCase {
         XCTAssertTrue(reveal(button, in: app, timeout: 40, upward: true), app.debugDescription)
         XCTAssertTrue(waitForEnabled(button, timeout: 20), "\(field) stays disabled until the catalog loads.")
         button.tap()
+        if field == "newTripAddVia" {
+            let single = app.buttons["newTripSearchInsert"]
+            XCTAssertTrue(single.waitForExistence(timeout: 10))
+            single.tap()
+        }
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         replaceSearch(search, with: query, in: app)

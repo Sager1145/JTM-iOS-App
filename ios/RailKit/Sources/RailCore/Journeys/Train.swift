@@ -147,7 +147,7 @@ public struct Train: Codable, Equatable, Sendable {
     public var requiresRouteConfirmation: Bool { routeConfirmation == .pending }
     public var stops: [Stop]
     /// Which regional package this itinerary belongs to — `"jp"`, `"tw"`,
-    /// `"hk"`, `"mo"` or `"kr"`.
+    /// `"hk"` or `"mo"`.
     ///
     /// Also preserved by the web import/export path. The web app
     /// keeps one store per region and answers this question by asking which
@@ -168,6 +168,30 @@ public struct Train: Codable, Equatable, Sendable {
     public var notes: String?
     /// Optional user grouping, shared across regions and preserved in archives.
     public var journeyGroup: JourneyGroup?
+    // Keep the original field for single-group archives. Additional memberships
+    // are only written when present, in the order the reader assigned them.
+    private var additionalJourneyGroups: [JourneyGroup]?
+    public var journeyGroups: [JourneyGroup] {
+        get {
+            var values = journeyGroup.map { [$0] } ?? []
+            if let additionalJourneyGroups {
+                for group in additionalJourneyGroups where !values.contains(where: { $0.id == group.id }) {
+                    values.append(group)
+                }
+            }
+            return values
+        }
+        set {
+            var seen = Set<String>()
+            let groups = newValue.filter { seen.insert($0.id).inserted }
+            journeyGroup = groups.first
+            additionalJourneyGroups = groups.count > 1 ? Array(groups.dropFirst()) : nil
+        }
+    }
+
+    public func belongs(to groupID: String) -> Bool {
+        journeyGroup?.id == groupID || additionalJourneyGroups?.contains(where: { $0.id == groupID }) == true
+    }
     /// Set, cars and livery ridden. Written only when set (`rolling_stock`);
     /// `vehicleType` stays the series field.
     public var rollingStock: RollingStock?
@@ -240,6 +264,7 @@ public struct Train: Codable, Equatable, Sendable {
         case routeSections = "route_sections"
         case region, notes
         case journeyGroup = "journey_group"
+        case additionalJourneyGroups = "additional_journey_groups"
         case routeConfirmation = "route_confirmation"
         case rollingStock = "rolling_stock"
         case ticket
@@ -279,6 +304,7 @@ public struct Train: Codable, Equatable, Sendable {
         try container.encodeIfPresent(region, forKey: .region)
         try container.encodeIfPresent(notes, forKey: .notes)
         try container.encodeIfPresent(journeyGroup, forKey: .journeyGroup)
+        try container.encodeIfPresent(additionalJourneyGroups, forKey: .additionalJourneyGroups)
         try container.encodeIfPresent(routeConfirmation, forKey: .routeConfirmation)
         try container.encodeIfPresent(rollingStock, forKey: .rollingStock)
         try container.encodeIfPresent(ticket, forKey: .ticket)
@@ -740,10 +766,10 @@ public enum TrainValidation {
 
     /// ADR 0013 company-station id. Quoted into the rejection, same way as
     /// ``trainIDPatternSource``.
-    public static let stationIDPatternSource = "^st:(jp|tw|hk|mo|kr|cn):[1-9][0-9]*$"
+    public static let stationIDPatternSource = "^st:(jp|tw|hk|mo):[1-9][0-9]*$"
 
     /// ADR 0013 operator id. Quoted into the rejection.
-    public static let operatorIDPatternSource = "^op:(jp|tw|hk|mo|kr|cn):[1-9][0-9]*$"
+    public static let operatorIDPatternSource = "^op:(jp|tw|hk|mo):[1-9][0-9]*$"
 
     public static let defaultTrainColor = "#d9364f"
 
@@ -891,7 +917,7 @@ public enum TrainValidation {
     ///
     /// jsonspec §2.3: `N02` is Japan's six-digit `N02_005c`; `TDX` is the
     /// hyphenated form used by Taiwan (`TRA-1000`), Hong Kong
-    /// (`TML-MTR-WKS`), Macao and Korea. The value is coerced with
+    /// (`TML-MTR-WKS`) and Macao. The value is coerced with
     /// `String(code)` and trimmed first, which is where two of the fixture's
     /// surprises come from — a JSON *number* can be a valid code, and a
     /// leading U+FEFF is trimmed away while a leading U+0085 is not.
@@ -901,14 +927,6 @@ public enum TrainValidation {
 
         // ^\d{6}$ — ASCII digits only, because JavaScript's \d has no /u flag.
         if units.count == 6 && units.allSatisfy(isASCIIDigit) { return "N02" }
-
-        // Urban station identities sourced from an OSM marker node.
-        if value.hasPrefix("CN-OSM-N"), units.count > 8,
-           units.dropFirst(8).allSatisfy({ (48...57).contains($0) }) { return "CN-OSM" }
-
-        // China's official three-letter 12306 station telegraph code.
-        if value.hasPrefix("CN-12306-"), units.count == 12,
-           units.suffix(3).allSatisfy({ (65...90).contains($0) }) { return "CN-12306" }
 
         // ^[A-Z][A-Z0-9]*-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$
         // Split on "-": the head may not contain one, and every tail segment
@@ -955,35 +973,6 @@ public enum TrainValidation {
         return true
     }
 
-    /// Reject retired regions before import, storage, or route construction.
-    /// Untagged records remain valid only when their station/section identities
-    /// do not name a region that this application no longer supports.
-    public static func validateSupportedRegions(_ train: JSON) throws {
-        if let region = train["region"]?.stringOrNilIfFalsy,
-           !["jp", "tw", "hk", "mo", "kr", "cn"].contains(region.lowercased()) {
-            throw fail("Unsupported journey region: \(region).")
-        }
-        func inspect(_ value: JSON) throws {
-            switch value {
-            case .string(let text):
-                let code = text.lowercased()
-                if code.hasPrefix("us-") || code.hasPrefix("ca-") {
-                    throw fail("Unsupported railway identity: \(text).")
-                }
-            case .array(let values):
-                for item in values { try inspect(item) }
-            case .object(let values):
-                for key in values.keys where key != "name" && key != "number"
-                    && key != "number_en" && key != "notes" && key != "company"
-                    && key != "origin" && key != "destination" && key != "id" {
-                    if let item = values[key] { try inspect(item) }
-                }
-            default: break
-            }
-        }
-        try inspect(train)
-    }
-
     /// The first pair of unconnected regions that a record's station identities
     /// name, or nil. Non-blocking: an import keeps such a trip (nothing is
     /// lost) and route resolution never draws its cross-region sections. The
@@ -1005,28 +994,6 @@ public enum TrainValidation {
         }
         collect(train)
         return RegionConnectivity.firstUnconnectedPair(stationIDs: stationIDs)
-    }
-
-    public static func validateSupportedRegions(_ train: Train) throws {
-        if let region = train.region,
-           !["jp", "tw", "hk", "mo", "kr", "cn"].contains(region.lowercased()) {
-            throw fail("Unsupported journey region: \(region).")
-        }
-        func check(_ identity: String?) throws {
-            guard let identity else { return }
-            let code = identity.lowercased()
-            if code.hasPrefix("us-") || code.hasPrefix("ca-") {
-                throw fail("Unsupported railway identity: \(identity).")
-            }
-        }
-        for stop in train.stops { try check(stop.n02StationCode) }
-        for section in train.routeSections ?? [] {
-            try check(section.fromN02StationCode)
-            try check(section.toN02StationCode)
-            for identity in (section.lineIDs ?? []) + (section.sectionCodes ?? []) {
-                try check(identity)
-            }
-        }
     }
 
     // MARK: - assertOnlyKeys
@@ -1128,13 +1095,6 @@ public enum TrainValidation {
     public static func recordDiagnostics(
         _ json: JSON, index _: Int, ids: inout Set<String>
     ) throws -> [Diagnostic] {
-        do {
-            try validateSupportedRegions(json)
-        } catch let error as ValidationError {
-            return [Diagnostic(path: "region", reason: error.message)]
-        } catch {
-            throw error
-        }
         if let early = try earlyShape(json) { return [early] }
         let id = json["id"]?.stringOrNilIfNotString ?? ""
         if let issue = identityDiagnostic(id, ids: &ids) { return [issue] }
@@ -1149,12 +1109,6 @@ public enum TrainValidation {
     public static func recordDiagnostics(
         _ train: Train, index _: Int, ids: inout Set<String>
     ) -> [Diagnostic] {
-        do {
-            try validateSupportedRegions(train)
-        } catch let error {
-            let reason = (error as? ValidationError)?.message ?? String(describing: error)
-            return [Diagnostic(path: "region", reason: reason)]
-        }
         var issues: [Diagnostic] = []
         let missingID = train.id.isEmpty
         let missingNumber = train.number.isEmpty
@@ -1266,7 +1220,7 @@ public enum TrainValidation {
         let parts = value.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0] == Substring(kind) else { return false }
         switch parts[1] {
-        case "jp", "tw", "hk", "mo", "kr", "cn": break
+        case "jp", "tw", "hk", "mo": break
         default: return false
         }
         let sequence = parts[2]
@@ -1953,10 +1907,6 @@ public enum TrainValidation {
         guard train.isTruthy, case .object = train else {
             throw fail("Each train must be an object.")
         }
-        guard ["jp", "tw", "hk", "mo", "kr", "cn"].contains(country.lowercased()) else {
-            throw fail("Unsupported journey region: \(country).")
-        }
-        try validateSupportedRegions(train)
         // The JavaScript's fourteen keys, plus this app's own train metadata.
         //
         // `region` is shared with the web import/export path. It has to be
@@ -1970,7 +1920,7 @@ public enum TrainValidation {
             [
                 "id", "date", "number", "number_en", "train_type", "vehicle_type", "company", "operator_id", "operator_ids", "origin",
                 "destination", "direction", "visible", "style", "route_policy",
-                "route_sections", "stops", "region", "notes", "journey_group", "route_confirmation",
+                "route_sections", "stops", "region", "notes", "journey_group", "additional_journey_groups", "route_confirmation",
                 "list", "list_by_date", "rolling_stock", "ticket", "trip_notes",
             ],
             "Train")
@@ -2038,6 +1988,10 @@ public enum TrainValidation {
             operatorIDs: optionalOperatorIDs(train["operator_ids"]),
             rollingStock: rollingStock(train["rolling_stock"]),
             ticket: ticket(train["ticket"]))
+        if let extra = train["additional_journey_groups"], extra != .null {
+            guard case .array(let values) = extra else { throw fail("Additional journey groups must be an array.") }
+            normalized.journeyGroups += try values.compactMap { try normalizeImportedJourneyGroup($0) }
+        }
         normalized.listMembership = listMembership
         normalized.listByDate = listByDate
         normalized.tripNotes = tripNotes(train["trip_notes"])
@@ -2293,6 +2247,7 @@ public enum TrainValidation {
             rollingStock: train.rollingStock,
             ticket: train.ticket)
         // Carried for the same reason as `region`: the reader filed it.
+        exported.journeyGroups = train.journeyGroups
         exported.listMembership = train.listMembership
         exported.listByDate = train.listByDate
         exported.tripNotes = train.tripNotes.flatMap { $0.isEmpty ? nil : $0 }

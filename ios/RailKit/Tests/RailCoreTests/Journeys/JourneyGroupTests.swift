@@ -11,6 +11,81 @@ struct JourneyGroupTests {
             region: region, journeyGroup: group)
     }
 
+    @Test func multipleMembershipsSurviveBothArchives() throws {
+        let a = JourneyGroup(id: "a", name: "East")
+        let b = JourneyGroup(id: "b", name: "West")
+        var ride = train()
+        ride.journeyGroups = [a, b, a]
+        #expect(ride.journeyGroups == [a, b])
+        let text = StoreOperations.exportTrainStore(.init(store: TrainStore(trains: [ride])))
+        let store = try JSONDecoder().decode(TrainStore.self, from: Data(text.utf8))
+        #expect(store.trains.first?.journeyGroups == [a, b])
+        let raw = try TrainValidation.JSON.parse(text)
+        #expect(try TrainValidation.validateTrainStore(raw))
+        guard case .array(let rows)? = raw["trains"] else { Issue.record("No archive"); return }
+        let imported = try TrainValidation.normalizeImportedTrain(rows[0])
+        #expect(imported.journeyGroups == [a, b])
+        ride.journeyGroups.removeAll { $0.id == a.id }
+        #expect(ride.journeyGroup == b)
+        #expect(!StoreOperations.json(ride).hasOwnKey("additional_journey_groups"))
+    }
+
+    @Test func groupPreviewOnlyAddsTheOpenCardToTheMembers() {
+        let group = JourneyGroup(id: "target", name: "Summer")
+        let other = JourneyGroup(id: "other", name: "Weekend")
+        var member = train(group: other)
+        member.journeyGroups.append(group)
+        var candidate = train(group: other)
+        candidate.id = "preview"
+        var unrelated = train()
+        unrelated.id = "unrelated"
+        let all = [member, candidate, unrelated]
+        #expect(all.filter(JourneyGroupPreview(groupID: nil).includes).isEmpty)
+        let selection = JourneyGroupPreview(groupID: group.id)
+        #expect(all.filter(selection.includes).map(\.id) == [member.id])
+        let preview = JourneyGroupPreview(groupID: group.id, cardID: candidate.id)
+        #expect(all.filter(preview.includes).map(\.id) == [member.id, candidate.id])
+        #expect(!selection.includes(candidate))
+        candidate.journeyGroups.append(group)
+        #expect([member, candidate, unrelated].filter(preview.includes).count == 2)
+        #expect(selection.includes(candidate))
+        candidate.journeyGroups.removeAll { $0.id == group.id }
+        #expect(!selection.includes(candidate))
+    }
+
+    @Test func temporaryPreviewDoesNotChangeSavedVisibility() {
+        let group = JourneyGroup(id: "target", name: "Summer")
+        var hidden = train(group: group)
+        hidden.visible = false
+        var saved = JourneyGroupVisibility()
+        saved.isolate("other")
+        #expect(JourneyGroupPreview(groupID: group.id).includes(hidden))
+        #expect(!saved.includes(hidden))
+        #expect(saved.solo == "other")
+        #expect(hidden.visible == false)
+    }
+
+    @Test func sharedRidesRespectSoloAndIndividualVisibility() {
+        let a = JourneyGroup(id: "a", name: "East")
+        let b = JourneyGroup(id: "b", name: "West")
+        var ride = train()
+        ride.journeyGroups = [a, b]
+        var scope = JourneyGroupVisibility()
+        scope.toggle(a.id, all: [a, b])
+        #expect(scope.includes(ride))
+        #expect(!scope.includes(train(group: a)))
+        scope.toggle(b.id, all: [a, b])
+        #expect(!scope.includes(ride))
+        scope.isolate(a.id)
+        #expect(scope.includes(ride))
+        #expect(!scope.includes(train()))
+        ride.visible = false
+        #expect(!scope.includes(ride))
+        scope.retain([b.id])
+        #expect(scope.solo == nil)
+        #expect(scope.hidden == [b.id])
+    }
+
     @Test func oldJSONOmitsGroupOnRoundTrip() throws {
         let legacy = """
             {"id":"legacy","number":"Local","origin":"A","destination":"B","stops":[]}

@@ -33,7 +33,7 @@ struct AppControlProtocolTests {
             "deleteTrip": ["id": "t"], "wait": ["condition": "idle"],
             "devtools": ["action": "show"], "setLayer": ["name": "routes", "on": false],
             "camera": ["action": "fit"], "perf": ["action": "read"],
-            "tapMap": ["x": 10, "y": 20],
+            "tapMap": ["x": 10, "y": 20], "hitTest": ["lat": 35.68, "lon": 139.76],
         ]
         for name in AppControlCommand.names {
             let command = try parse(name, minimal[name] ?? [:])
@@ -302,6 +302,41 @@ struct AppControlProtocolTests {
         }
         #expect(throws: AppControlError.missingArgument("action")) { try parse("perf") }
         #expect(throws: AppControlError.invalidArgument("action", "reset")) { try parse("perf", ["action": "reset"]) }
+    }
+
+    @Test("hitTest takes the tapMap point forms plus tolerance and limit")
+    func hitTestParsing() throws {
+        #expect(try parse("hitTest", ["lat": 35.68, "lon": 139.76])
+            == .hitTest(.coordinate(lat: 35.68, lon: 139.76), tolerancePt: 30, limit: 8))
+        #expect(try parse("hitTest", ["x": 1, "y": 2, "tolerancePt": 12.5, "limit": 3])
+            == .hitTest(.view(x: 1, y: 2), tolerancePt: 12.5, limit: 3))
+        #expect(throws: AppControlError.missingArgument("lat")) { try parse("hitTest") }
+        #expect(throws: AppControlError.invalidArgument("limit", "expected 1...5000")) {
+            try parse("hitTest", ["x": 1, "y": 2, "limit": 0])
+        }
+        #expect(try parse("visibleFeatures") == .visibleFeatures(limit: 200))
+        #expect(try parse("visibleFeatures", ["limit": 5]) == .visibleFeatures(limit: 5))
+        #expect(try parse("markers") == .markers(limit: 500))
+    }
+
+    @Test("hitTest, visibleFeatures and markers are read-only: they run on the shared store")
+    @MainActor
+    func introspectionOnSharedStore() async {
+        #expect(AppControlCommand.hitTest(.view(x: 1, y: 1), tolerancePt: 30, limit: 8).allowedOnSharedStore)
+        #expect(AppControlCommand.visibleFeatures(limit: 200).allowedOnSharedStore)
+        #expect(AppControlCommand.markers(limit: 500).allowedOnSharedStore)
+        let driver = RecordingDriver(storage: nil)
+        let hit = await AppControlDispatcher.run(
+            AppControlRequest(id: "h1", command: "hitTest", args: ["lat": 35, "lon": 139]), driver: driver)
+        let visible = await AppControlDispatcher.run(
+            AppControlRequest(id: "v1", command: "visibleFeatures"), driver: driver)
+        let marks = await AppControlDispatcher.run(
+            AppControlRequest(id: "m1", command: "markers"), driver: driver)
+        #expect(hit.status == .ok && visible.status == .ok && marks.status == .ok)
+        #expect(driver.performed == [
+            .hitTest(.coordinate(lat: 35, lon: 139), tolerancePt: 30, limit: 8),
+            .visibleFeatures(limit: 200), .markers(limit: 500),
+        ])
     }
 
     @Test("camera and perf persist nothing, so they run on the real store")

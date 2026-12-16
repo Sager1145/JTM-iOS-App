@@ -226,6 +226,6 @@ struct StrokeJunctionIncrementalTests {
         let at = Self.point(7, 0)
         #expect(index.candidateIDs(sharing: at, region: "jp", operatorName: "東日本旅客鉄道") == ["jp|a#0"])
         #expect(index.candidateIDs(sharing: at, region: "jp", operatorName: nil) == ["jp|c#0"])
-        #expect(index.candidateIDs(sharing: at, region: "kr", operatorName: nil).isEmpty)
+        #expect(index.candidateIDs(sharing: at, region: "hk", operatorName: nil).isEmpty)
     }
 }

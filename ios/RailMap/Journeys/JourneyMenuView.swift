@@ -13,6 +13,7 @@ struct WorkspaceJourneyMenu: View {
     let host: WorkspaceSurfaceHost
     /// Closes the card by clearing the workspace's sheet, in either host.
     let onClose: () -> Void
+    let previewGroup: JourneyGroup?
     @State private var recordID: String
     @State private var isSaving = false
     @State private var saveFailureDetail: String?
@@ -37,6 +38,7 @@ struct WorkspaceJourneyMenu: View {
     @Environment(PresentationHost.self) private var presentationHost
     @Environment(RailNetworkStore.self) private var network
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let presentation: (Train) -> JourneyPresentation
     let onSave: (Train, String) -> JourneyEditing.Replaced
     let onRebuild: (Train) -> Int?
@@ -46,7 +48,7 @@ struct WorkspaceJourneyMenu: View {
 
     init(trainID: String, itineraries: ItineraryStore, library: RideLibrary, controller: RailMapController,
          host: WorkspaceSurfaceHost, onClose: @escaping () -> Void,
-         presentation: @escaping (Train) -> JourneyPresentation,
+         previewGroup: JourneyGroup?, presentation: @escaping (Train) -> JourneyPresentation,
          onSave: @escaping (Train, String) -> JourneyEditing.Replaced,
          onRebuild: @escaping (Train) -> Int?,
          onPrimary: @escaping (JourneyPresentation.PrimaryAction, Train) -> Void,
@@ -57,6 +59,7 @@ struct WorkspaceJourneyMenu: View {
         self.controller = controller
         self.host = host
         self.onClose = onClose
+        self.previewGroup = previewGroup
         _recordID = State(initialValue: trainID)
         self.presentation = presentation
         self.onSave = onSave
@@ -121,7 +124,7 @@ struct WorkspaceJourneyMenu: View {
         .railSheet(.full)
     }
 
-    private var train: Train? { itineraries.store?.trains.first { $0.id == recordID } }
+    private var train: Train? { itineraries.workingTrain(id: recordID) }
 
     var body: some View {
         Group {
@@ -133,7 +136,11 @@ struct WorkspaceJourneyMenu: View {
                         if action == .save { onEditJourney(train) }
                         else if action == .locate {
                             focusRequested = true
-                            withAnimation(RailMotion.spring) { detent = lowestDetent }
+                            if host == .systemSheet {
+                                withAnimation(RailMotion.animation(RailMotion.gesture, reduceMotion: reduceMotion)) {
+                                    detent = lowestDetent
+                                }
+                            }
                             focusIfReady()
                         } else { onPrimary(action, train) }
                     },
@@ -145,7 +152,13 @@ struct WorkspaceJourneyMenu: View {
                         }
                     },
                     onSetRidden: { _ = save(RideLedger.setRidden(train, $0)) },
-                    tripNoteFlow: tripNoteFlow)
+                    tripNoteFlow: tripNoteFlow,
+                    previewGroup: previewGroup,
+                    changeMemberships: { groups in
+                        var updated = train
+                        updated.journeyGroups = groups
+                        _ = save(updated)
+                    })
                     .tripNotesPresentation(
                         flow: tripNoteFlow, host: host, train: train,
                         trains: itineraries.loaded?.trains ?? [],
@@ -160,15 +173,14 @@ struct WorkspaceJourneyMenu: View {
                     .modifier(CardMorphOverride(host: host, morph: cardMorph))
                     .padding(.top, RailSpacing.s16)
                     .sheet(isPresented: systemDetailsPresented) { detailsPage(train) }
+                    .residentLayer(isTop: host != .panel || !showsDetails)
                     .overlay {
                         if host == .panel, showsDetails {
-                            detailsPage(train)
-                                .background(Color.railMenuBackground)
+                            ArrivingJourneyCard(reduceMotion: reduceMotion) { detailsPage(train) }
                         }
                     }
             }
         }
-        .background(Color.railMenuBackground)
         .panelNestedSurface(
             host == .panel
                 && (showsDetails || tripNoteFlow.screen != nil || detailsNoteFlow.screen != nil))
@@ -211,6 +223,7 @@ struct WorkspaceJourneyMenu: View {
                 ? [.large] : [.height(WorkspaceMenuMetrics.journeyCompactHeight), .medium, .large],
             selection: $detent)
         .presentationDragIndicator(.hidden)
+        .railMenuPresentationBackground()
         .railMenuPresentationCornerRadius()
         .presentationContentInteraction(.scrolls)
         // Remove UIKit's dimming view at every height. Dragging resizes the
@@ -271,9 +284,17 @@ struct WorkspaceJourneyMenu: View {
         // detent as the one to restore.
         guard controller.tripNotePickTrainID == nil else { finish(nil); return }
         let restored = detent
-        if host == .systemSheet { withAnimation(RailMotion.spring) { detent = lowestDetent } }
+        if host == .systemSheet {
+            withAnimation(RailMotion.animation(RailMotion.gesture, reduceMotion: reduceMotion)) {
+                detent = lowestDetent
+            }
+        }
         controller.beginTripNotePick(trainID: recordID, initial: initial) { anchor in
-            withAnimation(RailMotion.spring) { detent = restored }
+            if host == .systemSheet {
+                withAnimation(RailMotion.animation(RailMotion.gesture, reduceMotion: reduceMotion)) {
+                    detent = restored
+                }
+            }
             finish(anchor)
         }
     }
@@ -325,7 +346,7 @@ struct WorkspaceJourneyMenu: View {
         switch attempt.outcome {
         case .saved: recordID = edited.id
         case let .savedKeepingID(keptID, _): recordID = keptID
-        case .refusedImportRunning, .notFound, .unsupportedRegion: return nil
+        case .refusedImportRunning, .notFound: return nil
         }
         isSaving = true
         saveFailureDetail = nil

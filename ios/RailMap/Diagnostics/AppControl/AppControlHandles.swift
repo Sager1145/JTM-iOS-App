@@ -26,10 +26,10 @@ struct AppControlWorkspaceHandle {
     var sheetID: () -> String?
     /// "panel" or "systemSheet" for the open sheet; nil with none.
     var sheetHost: () -> String?
-    var renderStats: () -> RailMapView.RenderStats?
     var drawableRideCount: () -> Int
     /// Rides the current tab's scope would draw, before the trip cap.
     var scopedRideCount: () -> Int
+    var scopeReady: () -> Bool
     var stage: () -> String
     var tab: () -> String
 }
@@ -49,6 +49,7 @@ struct AppControlEditorHandle {
     var station: (String) -> [CatalogStation]
     var setRoute: (_ from: CatalogStation?, _ to: CatalogStation?, _ vias: [CatalogStation]?) -> Void
     var setDay: (String) -> Void
+    var requestPlan: () -> Void
     /// `false` when the section or the corridor is not on offer.
     var choose: (_ corridorID: String, _ section: Int) -> Bool
     var commit: (_ confirmedRemoval: Bool) -> Void
@@ -183,6 +184,7 @@ struct AppControlEditorSnapshot {
         case .noRoute: ("noRoute", [])
         case .noCompanyRoute(let name): ("noCompanyRoute", [name])
         case .sameStation: ("sameStation", [])
+        case .connectedUnresolved(let limited): (limited ? "connectedLimit" : "connectedUnresolved", [])
         case .truncated: ("truncated", [])
         }
     }

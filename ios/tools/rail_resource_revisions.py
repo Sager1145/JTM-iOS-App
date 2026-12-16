@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-REGIONS = ("jp", "tw", "hk", "mo", "kr", "cn")
+REGIONS = ("jp", "tw", "hk", "mo")
 MANIFEST_NAME = "rail-resource-revisions.json"
 SHARED_DISPLAY_INPUTS = (
     "shared-corridors.json", "display-lanes.json", "display-hubs.json",
@@ -84,55 +84,33 @@ def snapshot_timetable(source: Path, destination: Path) -> None:
 
 
 def build_manifest(repo: Path, bundle: Path) -> dict:
-    rail = repo / "app/public/rail"
-    shared = [(f"display-input/{name}", rail / name) for name in SHARED_DISPLAY_INPUTS]
-    # The display builder's script text is not an input: its outputs
-    # (display.bin, stations.json, display-history.json) are hashed below, so a
-    # script edit that leaves them unchanged must not invalidate stored routes.
-    # Legacy matched routes may cover any region; changes invalidate every region.
-    shared += [(name, bundle / name) for name in ("matched-routes.json", "matched-stops.json", "physical-rail-junctions.json")]
+    pack_stems = {"jp": "japan", "tw": "taiwan", "hk": "hk", "mo": "mo"}
+    shared = [("physical-rail-junctions.json", bundle / "physical-rail-junctions.json")]
     regions = {}
-    source_hashes = {name: file_digest(bundle / name) for name in
-                     ("matched-routes.json", "matched-stops.json", "physical-rail-junctions.json")
+    source_hashes = {name: file_digest(bundle / name) for name in ("physical-rail-junctions.json",)
                      if (bundle / name).is_file()}
     for region in REGIONS:
         suffix = "" if region == "jp" else f"-{region}"
-        names = [f"{region}-2025.json"] + [
+        stem = pack_stems[region]
+        names = [
+            f"{stem}.railpack",
+            f"{stem}.trippack",
+            f"{region}-2025.json",
+        ] + [
             f"{family}{suffix}.json" for family in
-            ("stations", "rail-sections", "station-readings", "station-names", "rail-history", "train-store")
-        ] + [f"rail-display-network/{region}.{ending}" for ending in
-             ("display.bin", "stations.json", "display-history.json")]
-        # topology.bin is not read by the solver, so it stays out of the revision.
+            ("station-readings", "station-names", "rail-history", "train-store")
+        ]
         inputs = shared + [(name, bundle / name) for name in names]
-        # The identity registry (app/data/registry-bundle/<region>.json, shipped
-        # as registry-<region>.json) feeds station/operator identity and
-        # junctions into every solve, so a registry-only fix must re-solve.
         registry = f"registry-{region}.json"
         inputs.append((registry, bundle / registry))
         for name in names:
             path = bundle / name
             if "/" not in name and path.is_file():
                 source_hashes[name] = file_digest(path)
-        datasets = [f"sample-data{suffix}"]
         if region == "jp":
-            datasets += ["new-year-grand-loop-data", "tokyo-limited-express-loop-data"]
             inputs += [(name, bundle / name) for name in
                        ("new-year-grand-loop.json", "tokyo-limited-express-loop.json")]
-            # The reviewed paired-track catalog decides which source paths certify.
-            inputs.append(("railcore/japan-paired-tracks.json",
-                           repo / "ios/RailKit/Sources/RailCore/Resources/japan-paired-tracks.json"))
-            # Only the jp topology file's through-service links are compiled from this catalog.
-            inputs.append(("railcore/japan-through-services.json",
-                           repo / "ios/RailKit/Sources/RailCore/Resources/japan-through-services.json"))
-        for dataset in datasets:
-            directory = bundle / dataset
-            inputs.append((dataset, directory / "manifest.json"))
-            if directory.is_dir():
-                # Sample chunks are referenced by their manifest, never conflict copies.
-                for path in sorted(directory.rglob("*.json")):
-                    if " " not in path.name and path != directory / "manifest.json":
-                        inputs.append((path.relative_to(bundle).as_posix(), path))
-        revision = [digest_inputs(inputs), display_manifest_revision(bundle, region)]
+        revision = [digest_inputs(inputs)]
         regions[region] = hashlib.sha256(json.dumps(revision).encode()).hexdigest()
     timetable = bundle / "train-service-timetable.sqlite"
     return {

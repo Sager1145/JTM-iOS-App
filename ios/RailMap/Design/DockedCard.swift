@@ -17,7 +17,9 @@ struct DockedCard<Content: View>: View {
     /// Header origin in the fixed, bottom-aligned drag container.
     var headerDragTop: CGFloat = 0
     var onStageChange: ((SheetStage) -> Void)? = nil
-    @GestureState private var dragTranslation: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragTranslation: CGFloat = 0
+    @State private var draggingHeader = false
 
     private var height: CGFloat {
         let minimum = metrics.height(of: metrics.stages.first ?? .compact)
@@ -39,6 +41,8 @@ struct DockedCard<Content: View>: View {
     private var card: some View {
         content
             .frame(width: width, height: height)
+            .scrollContentBackground(.hidden)
+            .railPanelViewport()
             .clipShape(shape)
             .railGlass(in: shape)
             .onAppear { syncMorph() }
@@ -49,14 +53,25 @@ struct DockedCard<Content: View>: View {
         // The card's own origin moves as it grows. Measuring there feeds
         // that movement back into translation and makes the height oscillate.
         DragGesture(minimumDistance: 10, coordinateSpace: .named(DockedCardDragSpace.container))
-            .updating($dragTranslation) { value, translation, _ in
-                guard beganInHeader(value) else { return }
-                translation = value.translation.height
+            .onChanged { value in
+                if !draggingHeader {
+                    guard beganInHeader(value) else { return }
+                    draggingHeader = true
+                }
+                dragTranslation = value.translation.height
             }
             .onEnded { value in
-                guard beganInHeader(value) else { return }
+                guard draggingHeader || beganInHeader(value) else { return }
+                draggingHeader = false
                 let projected = metrics.height(of: settledStage) - value.predictedEndTranslation.height
-                onStageChange?(metrics.stage(nearest: projected))
+                let target = metrics.stage(nearest: projected)
+                // Always settle `dragTranslation` on the gesture spring so a
+                // partial drag returning to the same stage eases back smoothly
+                // rather than snapping in one frame.
+                withAnimation(reduceMotion ? nil : RailMotion.gesture) {
+                    dragTranslation = 0
+                    onStageChange?(target)
+                }
             }
     }
 

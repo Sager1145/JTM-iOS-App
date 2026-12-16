@@ -127,13 +127,6 @@ public enum RideRouteStatus: Equatable, Sendable {
     /// they rode yet.
     case noRoute
 
-    /// §8.4 / §5.6: starting playback or a video export over a route that is
-    /// not whole would be a claim the data does not support.
-    public var blocksPlayback: Bool {
-        if case .resolved = self { return false }
-        return true
-    }
-
     /// §7.5: a success state is not a permanent badge. Only these states are
     /// worth taking space in a Hero for.
     public var isNoteworthy: Bool {

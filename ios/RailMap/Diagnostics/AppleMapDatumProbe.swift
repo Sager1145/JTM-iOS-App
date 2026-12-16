@@ -23,15 +23,8 @@ enum AppleMapDatumProbe {
     private enum Vote { case wgs84, gcj02 }
 
     /// Existing regional anchors were checked against the global service on
-    /// 2026-09-17. China anchors are original WGS84 station nodes from OSM's
-    /// 2026-07-28 snapshot; the runtime vote determines their MapKit datum.
+    /// 2026-09-17; the runtime vote determines their MapKit datum.
     private static let references: [Reference] = [
-        // Source: railway-sources/local/china/evidence/official-20261018/
-        // osm-corridor-stations.json; OSM nodes 3677030154 and 5369745039.
-        // https://www.openstreetmap.org/node/3677030154
-        // https://www.openstreetmap.org/node/5369745039
-        Reference(country: "cn", query: "广州南站", anchor: Coordinate(lon: 113.2640375, lat: 22.9914143)),
-        Reference(country: "cn", query: "深圳北站", anchor: Coordinate(lon: 114.0239469, lat: 22.6120365)),
         Reference(country: "tw", query: "臺中車站", anchor: Coordinate(lon: 120.686991, lat: 24.137117)),
         Reference(country: "tw", query: "新竹車站", anchor: Coordinate(lon: 120.971691, lat: 24.801403)),
         Reference(country: "tw", query: "屏東車站", anchor: Coordinate(lon: 120.486143, lat: 22.668859)),
@@ -41,9 +34,6 @@ enum AppleMapDatumProbe {
         Reference(country: "hk", query: "Sha Tin Station", anchor: Coordinate(lon: 114.18739, lat: 22.382538)),
         Reference(country: "mo", query: "Barra Station", anchor: Coordinate(lon: 113.529403, lat: 22.183615)),
         Reference(country: "mo", query: "Cotai East Station", anchor: Coordinate(lon: 113.569082, lat: 22.14827)),
-        Reference(country: "kr", query: "수원역", anchor: Coordinate(lon: 126.999704, lat: 37.266118)),
-        Reference(country: "kr", query: "광주송정역", anchor: Coordinate(lon: 126.790887, lat: 35.138142)),
-        Reference(country: "kr", query: "대전역", anchor: Coordinate(lon: 127.435002, lat: 36.332538)),
     ]
 
     /// A result counts only when it is this close to one candidate…

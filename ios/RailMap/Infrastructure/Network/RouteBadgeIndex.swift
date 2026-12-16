@@ -1,3 +1,4 @@
+import Foundation
 import RailCore
 import RailPresentation
 import SwiftUI
@@ -15,7 +16,7 @@ import SwiftUI
 /// the package and an itinerary — the id's administrative operator (東京地下鉄)
 /// or the brand one (東京メトロ), crossed with the full name (3号線銀座線) or the
 /// passenger one (銀座線) — and a record may carry any pairing of them. Storing
-/// all four costs about 2,600 entries for all five countries and removes the
+/// all four costs about 2,600 entries for all four countries and removes the
 /// entire class of "the mark is right on one screen and wrong on the next".
 struct RouteBadgeIndex: Sendable, Equatable {
     private var pathByKey: [String: String] = [:]
@@ -50,8 +51,8 @@ struct RouteBadgeIndex: Sendable, Equatable {
     /// The nine line attributes this index reads, and nothing else.
     ///
     /// Two places supply them: a package's headers, and the display-network
-    /// manifest (``RailDisplayNetworkManifest/badgeSources(region:)``), which
-    /// launch reads instead of scanning the jp and cn packages (audit A7).
+    /// manifest's badge section (``badgeSources(region:bundle:)``), which
+    /// launch reads instead of scanning the jp package (audit A7).
     /// Naming the subset here is what lets the two be compared field by field.
     ///
     /// Stored canonically, so two spellings the index cannot tell apart are
@@ -59,8 +60,8 @@ struct RouteBadgeIndex: Sendable, Equatable {
     /// `nameNorm ?? name`, and only a differing one is a passenger name);
     /// `colorDark` is `colorDark ?? color`, or `nil` with no `color` (the only
     /// way the index reads it); an empty `operatorShort` is `nil` (the index
-    /// skips empty operators). The package keeps `nameNorm` on every cn line
-    /// and leaves `colorDark` off them; the manifest writes neither.
+    /// skips empty operators). The manifest writes neither `nameNorm` nor
+    /// `colorDark`.
     struct Source: Sendable, Equatable {
         var id: String
         var name: String

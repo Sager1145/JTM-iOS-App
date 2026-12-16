@@ -30,9 +30,11 @@ final class JourneyGroupUITests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap()
         name.typeText("Rail holiday\n")
-        let picker = app.descendants(matching: .any)["journeyGroupPicker"].firstMatch
-        picker.tap()
-        let choice = app.buttons["Rail holiday"]
+        let choice = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'journeyGroupPicker-' AND label == 'Rail holiday'")).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        choice.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5))
         XCTAssertTrue(choice.waitForExistence(timeout: 5))
         choice.tap()
         XCTAssertTrue(name.waitForExistence(timeout: 5),
@@ -105,7 +107,7 @@ final class JourneyGroupUITests: XCTestCase {
         byGroup.tap()
         let filter = app.descendants(matching: .any)["statisticsJourneyGroupFilter"].firstMatch
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
-        let choice = app.buttons[name]
+        let choice = filter.buttons[name]
         XCTAssertTrue(choice.waitForExistence(timeout: 5), "The saved group must survive relaunch.")
         choice.tap()
         app.buttons["statisticsScopeClose"].tap()

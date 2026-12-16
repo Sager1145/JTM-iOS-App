@@ -53,9 +53,9 @@ struct RegressionGuardFadeTickThrottle {
         #expect(afterReset)
     }
 
-    @Test("both fade links cap the frame rate and gate ticks, and skip unchanged alpha")
+    @Test("the overlay fade link caps the frame rate and gates ticks, and skips unchanged alpha")
     func sourceGuard() throws {
-        for file in ["RailMap/Map/MapOverlayStyles.swift", "RailMap/Map/RideStationOverlay.swift"] {
+        for file in ["RailMap/Map/MapOverlayStyles.swift"] {
             let text = try SourceFiles.text(file)
             #expect(text.contains("preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60"),
                     "\(file) must cap its fade link at 60 Hz")
@@ -64,8 +64,5 @@ struct RegressionGuardFadeTickThrottle {
         }
         let styles = try SourceFiles.text("RailMap/Map/MapOverlayStyles.swift")
         #expect(styles.contains("renderer.alpha != alpha"), "applyAlpha must skip an unchanged alpha")
-        let ride = try SourceFiles.text("RailMap/Map/RideStationOverlay.swift")
-        #expect(ride.contains("circles[update.index].alpha != update.alpha"),
-                "ride fade must skip an unchanged alpha")
     }
 }

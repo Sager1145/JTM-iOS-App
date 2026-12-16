@@ -6,6 +6,21 @@ import RailCore
 /// reads them from ``AppStrings/table``.
 enum JourneyShareStrings {
     static let table: AppStrings.Table = [
+        "ios.journeyShare.stationTicketTitle": [
+            .zhHans: "乘车券", .zhHant: "乘車券", .ja: "乗車券", .en: "Passenger Ticket",
+        ],
+        "ios.journeyShare.ticket": [.zhHans: "车票", .zhHant: "車票", .ja: "きっぷ", .en: "Ticket"],
+        "ios.journeyShare.totals": [.zhHans: "统计", .zhHant: "統計", .ja: "集計", .en: "Totals"],
+        "ios.journeyShare.stations": [.zhHans: "站名", .zhHant: "站名", .ja: "駅名", .en: "Stations"],
+        "ios.journeyShare.titleField": [.zhHans: "车票标题", .zhHant: "車票標題", .ja: "きっぷのタイトル", .en: "Ticket title"],
+        "ios.journeyShare.noteField": [.zhHans: "括号内容", .zhHant: "括號內容", .ja: "括弧内の文字", .en: "(Subtitle)"],
+        "ios.journeyShare.time": [.zhHans: "时间", .zhHant: "時間", .ja: "時間", .en: "Time"],
+        "ios.journeyShare.sharedTerminal": [
+            .zhHans: "{station}（起终点）",
+            .zhHant: "{station}（起終點）",
+            .ja: "{station}（起点・終点）",
+            .en: "{station} (Start & finish)",
+        ],
         "ios.journeyShare.title": [
             .zhHans: "分享行程",
             .zhHant: "分享行程",

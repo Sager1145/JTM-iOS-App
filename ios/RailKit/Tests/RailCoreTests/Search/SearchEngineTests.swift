@@ -101,19 +101,10 @@ struct SearchNormalizerTests {
         #expect(loose("Nippombashi") != loose("Nihombashi"))
     }
 
-    @Test func koreanAndChineseRomanization() {
-        func korean(_ text: String) -> [UInt16]? {
-            SearchNormalizer.loose(fromCanonical: key(text), profile: .korean)
-        }
+    @Test func chineseRomanization() {
         func chinese(_ text: String) -> [UInt16]? {
             SearchNormalizer.loose(fromCanonical: key(text), profile: .chinese)
         }
-        #expect(korean("Busan") == korean("Pusan"))
-        #expect(korean("부산") == korean("Busan"))
-        #expect(korean("Seoul") == korean("Sŏul"))
-        #expect(korean("서울") == korean("Seoul"))
-        #expect(korean("Incheon") == korean("Inch'ŏn"))
-        #expect(korean("강남") == korean("Gangnam"))
         #expect(chinese("Kaohsiung") == chinese("gaoxiong"))
         #expect(chinese("高雄") == chinese("Gaoxiong"))
         #expect(chinese("台北") == chinese("Taipei"))
@@ -183,13 +174,7 @@ struct SearchEngineTests {
         #expect(SearchAliasTable.bundled.count > 200)
     }
 
-    @Test func koreanAndTaiwanIndexes() throws {
-        let korea = try #require(SearchEngineFixture.regionIndex("kr"))
-        let pusan = korea.query("pusan", scope: .stations, context: SearchContext(regionCode: "kr"))
-        #expect(pusan.results.first?.title == "부산")
-        let seoul = korea.query("Sŏul", scope: .stations, context: SearchContext(regionCode: "kr"))
-        #expect(seoul.results.first.map { ["서울", "서울역"].contains($0.title) } == true)
-
+    @Test func taiwanIndex() throws {
         let taiwan = try #require(SearchEngineFixture.regionIndex("tw"))
         for spelling in ["Kaohsiung", "gaoxiong", "gao1xiong2"] {
             let response = taiwan.query(spelling, scope: .stations, context: SearchContext(regionCode: "tw"))
@@ -370,6 +355,25 @@ struct SearchEngineTests {
         var title = "old"
         let firstStarted = DispatchSemaphore(value: 0)
         let releaseFirst = DispatchSemaphore(value: 0)
+    }
+
+    @Test func concurrentReadersReuseIndexUntilInvalidation() async throws {
+        let gate = Gate()
+        let engine = SearchEngine { region in
+            gate.lock.withLock { gate.builds += 1 }
+            return SearchIndex(regionCode: region, documents: [])
+        }
+        async let first = engine.index(regionCode: "jp")
+        async let second = engine.index(regionCode: "jp")
+        let (a, b) = try await (first, second)
+        let cached = try await engine.index(regionCode: "jp")
+        #expect(a === b && b === cached)
+        #expect(gate.lock.withLock { gate.builds } == 1)
+        engine.invalidate(regionCode: "jp")
+        #expect(engine.cachedIndex(regionCode: "jp") == nil)
+        let next = try await engine.index(regionCode: "jp")
+        #expect(next !== cached)
+        #expect(gate.lock.withLock { gate.builds } == 2)
     }
 
     @Test func invalidateDuringBuildDiscardsTheStaleIndex() async throws {

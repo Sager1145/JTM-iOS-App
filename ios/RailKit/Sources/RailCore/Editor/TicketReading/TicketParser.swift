@@ -8,7 +8,6 @@ public enum TicketParser {
         switch region {
         case .jp: return TicketParserJP.parse(scan)
         case .tw: return TicketParserTW.parse(scan)
-        case .kr: return TicketParserKR.parse(scan)
         }
     }
 }
@@ -102,6 +101,56 @@ enum TicketText {
         Int(text).map(String.init) ?? text
     }
 
+    static func date(in text: String, strength: Double, taiwan: Bool) -> (value: TicketDate, strength: Double)? {
+        var patterns = [
+            ("(?<!\\d)(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", 0),
+            ("(?<!\\d)(\\d{4})[/.\\-](\\d{1,2})[/.\\-](\\d{1,2})(?!\\d)", 0),
+        ]
+        if taiwan {
+            patterns += [
+                ("民國\\s*(\\d{2,3})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", 1911),
+                ("(?<!\\d)(\\d{3})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", 1911),
+                ("(?<!\\d)(\\d{3})[/.\\-](\\d{1,2})[/.\\-](\\d{1,2})(?!\\d)", 1911),
+            ]
+        }
+        for (pattern, offset) in patterns {
+            if let g = TicketText.groups(pattern, in: text), let year = Int(g[1]),
+                let month = Int(g[2]), let day = Int(g[3]),
+                let value = TicketText.validDate(year: year + offset, month: month, day: day)
+            {
+                return (value, strength)
+            }
+        }
+        if let g = TicketText.groups("(?<!\\d)(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", in: text),
+            let month = Int(g[1]), let day = Int(g[2]),
+            let value = TicketText.validDate(year: nil, month: month, day: day)
+        {
+            return (value, strength * 0.9)
+        }
+        return nil
+    }
+
+    static func departure(in text: String, markers: [String], excluding: String) -> (value: ServiceClockTime, strength: Double)? {
+        for pattern in markers {
+            if let g = TicketText.groups(pattern, in: text),
+                let time = TicketText.clock(hour: g[1], minute: g[2])
+            {
+                return (time, 1.0)
+            }
+        }
+        if let parts = TicketText.splitRoute(text),
+            let g = TicketText.groups("(\\d{1,2}):(\\d{2})", in: parts.left),
+            let time = TicketText.clock(hour: g[1], minute: g[2])
+        {
+            return (time, 0.8)
+        }
+        guard !TicketText.matches(excluding, in: text),
+            let g = TicketText.groups("(?<!\\d)(\\d{1,2}):(\\d{2})(?!\\d)", in: text),
+            let time = TicketText.clock(hour: g[1], minute: g[2])
+        else { return nil }
+        return (time, 0.5)
+    }
+
     static func validDate(year: Int?, month: Int, day: Int) -> TicketDate? {
         guard (1...12).contains(month), day >= 1 else { return nil }
         let limit = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
@@ -109,7 +158,7 @@ enum TicketText {
         return TicketDate(year: year, month: month, day: day)
     }
 
-    /// The printed arrival: a clock next to one of `markers` (着, 抵達, 도착 …),
+    /// The printed arrival: a clock next to one of `markers` (着, 抵達 …),
     /// else the clock right of the route arrow (`10:30 → 12:15`).
     static func arrival(in text: String, markers: [String]) -> (value: ServiceClockTime, strength: Double)? {
         for pattern in markers {

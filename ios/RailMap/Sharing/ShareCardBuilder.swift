@@ -2,6 +2,29 @@ import RailCore
 import RailPresentation
 import SwiftUI
 
+/// Resolve pass stations and line identities once, independently of the map snapshot.
+struct ShareTimeline: Sendable {
+    let visits: [TripTimelineVisit]
+    let intervals: [[TripTimelineStyle.Line]]
+
+    @concurrent static func prepare(_ train: Train, badges: RouteBadgeIndex?, dark: Bool) async -> Self {
+        let store = RailPackStore.shared
+        let sequence = store.riddenLines(for: train, badges: badges)
+        let expanded = store.timelineVisits(for: train, badges: badges).visits
+        return Self(train: train, sequence: sequence, expanded: expanded, badges: badges, dark: dark)
+    }
+
+    init(train: Train, sequence: RiddenLineSequence, expanded: [TripTimelineVisit] = [],
+         badges: RouteBadgeIndex? = nil, dark: Bool = false) {
+        let visits = expanded.isEmpty ? train.stops.enumerated().map {
+            TripTimelineVisit(stop: $0.element, recordedIndex: $0.offset)
+        } : expanded
+        self.visits = visits
+        intervals = TripTimelineStyle(train: train, region: Region.resolved(train).code, badges: badges,
+                                      dark: dark).intervals(sequence, visits: visits)
+    }
+}
+
 /// Turns a journey, the filtered list, or the statistics into the strings a
 /// ``ShareCardView`` prints. Reads only values computed once elsewhere (the
 /// statistics store's view and passport, including its per-journey distance
@@ -27,17 +50,19 @@ struct ShareCardBuilder {
 
     // MARK: journey
 
-    func journey(_ train: Train, stops mode: ShareStopsMode) -> ShareCardContent {
+    func journey(_ train: Train, stops mode: ShareStopsMode, timeline: ShareTimeline? = nil,
+                 showLineNames: Bool = true) -> ShareCardContent {
         // The same boarding and alighting stops as the card, detail and sort.
         let first = train.stops.boardingStopIndex.map { train.stops[$0] }
         let last = train.stops.alightingStopIndex.map { train.stops[$0] }
-        let origin = l.stationName(train.origin, in: train, code: train.originStationCode)
-        let destination = l.stationName(train.destination, in: train, code: train.destinationStationCode)
+        let rows = stopRows(train, mode: mode, timeline: timeline ?? ShareTimeline(
+            train: train, sequence: RiddenLineSequence(train: train)), showLineNames: showLineNames)
+        let origin = rows.first?.title ?? train.origin
+        let destination = rows.last?.title ?? train.destination
         // main: operator names through companyText (English operator names).
-        let company = train.company.map(JourneyBranding.companyText)
+        let company = Self.known(train.company).map(JourneyBranding.companyText)
             ?? JourneyBranding.operatorLabels(of: train).joined(separator: " / ")
-        let eyebrow = [company, train.trainType].compactMap { $0 }.filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        let eyebrow = Self.known(company) ?? ""
 
         var facts: [ShareCardContent.Fact] = []
         if let km = km(train) {
@@ -48,56 +73,195 @@ struct ShareCardBuilder {
             facts.append(.init(id: "time", value: StatisticsFormat.duration(minutes, l),
                                label: l.text("ios.share.fact.time", fallback: "On board")))
         }
-        let calls = train.stops.filter { $0.stopType != "pass_through" }.count
+        let start = train.stops.boardingStopIndex ?? 0
+        let end = train.stops.alightingStopIndex ?? 0
+        let calls = train.stops.indices.filter {
+            $0 >= start && $0 <= end
+                && train.stops[$0].callEvidence == .stop
+        }.count
         facts.append(.init(id: "stops", value: calls.formatted(),
                            label: l.text("ios.share.fact.stops", fallback: "Stops")))
 
-        let rows = stopRows(train, mode: mode)
-        let spoken = ([train.number, eyebrow, train.date ?? "", "\(origin) → \(destination)"]
-            + facts.map { "\($0.label) \($0.value)" } + rows.map { "\($0.leading) \($0.title)" })
+        var header = train
+        header.number = Self.known(train.number) ?? ""
+        header.trainType = Self.known(train.trainType)
+        let title = Self.known(JourneyTitle.compact(header)) ?? "\(origin) → \(destination)"
+        let stationText = rows.map { row in
+            let names = row.station?.captions.map(\.name).joined(separator: " → ")
+            return [row.leading, row.title, row.trailing, names].compactMap { $0 }
+                .filter { !$0.isEmpty }.joined(separator: "  ")
+        }
+        let date = Self.known(train.date)
+        let spoken = ([title, eyebrow, date ?? ""] + stationText
+            + facts.map { "\($0.label) \($0.value)" })
             .filter { !$0.isEmpty }.joined(separator: "\n")
         return ShareCardContent(
             accentHex: train.displayColorHex,
             eyebrow: eyebrow.isEmpty ? l.text("ios.share.scope.journey") : eyebrow,
             // The compact title, not the record's full name: the route is
             // the hero just below, so a name that spells it would say it twice.
-            title: JourneyTitle.compact(train),
-            subtitle: train.date.map { StatisticsFormat.spelledDate($0, localization: l) },
+            title: title,
+            subtitle: date.map { StatisticsFormat.spelledDate($0, localization: l) },
             body: .journey(
-                origin: origin, departure: first.flatMap { RideCardTimeText.departure(of: $0) },
-                destination: destination, arrival: last.flatMap { RideCardTimeText.arrival(of: $0) }),
+                origin: origin, departure: first.flatMap { Self.clock($0.actualDeparture, $0.departure) ?? Self.clock($0.actualArrival, $0.arrival) },
+                destination: destination, arrival: last.flatMap { Self.clock($0.actualArrival, $0.arrival) ?? Self.clock($0.actualDeparture, $0.departure) }),
             facts: facts,
             rows: rows,
             rowsHeading: l.text(mode.localizationKey),
             spokenText: spoken)
     }
 
-    /// Key stops: the ends, every passenger stop and each service change; or
-    /// every recorded call. Times as the record spells them.
-    private func stopRows(_ train: Train, mode: ShareStopsMode) -> [ShareCardContent.Row] {
-        let legs = JourneyServiceSections.legs(of: train)
-        let mapping = RecordedRouteMapping(
-            stops: train.stops, sections: StoreOperations.rideRouteSections(for: train))
-        let changes = Set(legs.dropFirst().compactMap {
-            mapping?.stopIndex(atSectionBoundary: $0.fromSectionIndex)
+    private static func known(_ value: String?) -> String? {
+        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        switch text.lowercased() {
+        case "", "-", "—", "?", "unknown", "unknown line", "不明", "路線不明", "未知", "未知线路", "未知路線": return nil
+        default: return text
+        }
+    }
+
+    private static func clock(_ actual: String?, _ scheduled: String?) -> String? {
+        for raw in [actual, scheduled] {
+            if let text = known(raw), Dates.parseTimeToMinutes(text) != nil {
+                return JourneyTimeText.compact(text)
+            }
+        }
+        return nil
+    }
+
+    private func stopRows(_ train: Train, mode: ShareStopsMode, timeline: ShareTimeline,
+                          showLineNames: Bool) -> [ShareCardContent.Row] {
+        let visits = timeline.visits
+        let end = train.stops.alightingStopIndex ?? train.stops.boardingStopIndex
+        guard let start = train.stops.boardingStopIndex,
+              let first = visits.firstIndex(where: { $0.recordedIndex == start }),
+              let last = visits.lastIndex(where: { $0.recordedIndex == end }),
+              first <= last else { return [] }
+        let visible = (first...last).filter { index in
+            index == first || index == last || mode == .all
+                || (mode == .key && visits[index].stop.callEvidence == .stop)
+        }
+        let overnight = Set(Dates.dayBreaks(train).compactMap { boundary in
+            train.stops.indices.first { $0 > boundary.index && train.stops[$0].callEvidence == .stop }
         })
-        let last = train.stops.count - 1
-        return train.stops.indices.compactMap { index in
-            let stop = train.stops[index]
-            let important = index == 0 || index == last || changes.contains(index)
-                || stop.stopType == "passenger_stop"
-            if mode == .key, !important { return nil }
-            let time = RideCardTimeText.departure(of: stop) ?? "—"
+        let region = Region.resolved(train)
+        var previousName: String?
+        return visible.enumerated().map { position, index in
+            let visit = visits[index], stop = visit.stop
+            let terminal = index == first || index == last
+            let next = index == last ? index : visible[position + 1]
+            var segments = [Color]()
+            var captions = [TripTimelineStyle.Line]()
+            // Hidden stations still delimit real line changes. Keep the order
+            // and draw a single multi-colour connector between visible dots.
+            for interval in timeline.intervals[index..<next] {
+                for line in interval {
+                    let name = line.name.components(separatedBy: " · ").compactMap(Self.known).joined(separator: " · ")
+                    guard !name.isEmpty else { continue }
+                    if segments.last != line.color { segments.append(line.color) }
+                    if showLineNames, name != previousName { captions.append((name, line.color)) }
+                    previousName = name
+                }
+            }
+            // A station connector indicates order, even without a known line name.
+            if index != last && segments.isEmpty { segments = [JourneyBranding.color(of: train)] }
+            let arrival = Self.clock(stop.actualArrival, stop.arrival)
+            let departure = Self.clock(stop.actualDeparture, stop.departure)
+            let time: String
+            if index == first { time = departure ?? arrival ?? "" }
+            else if index == last { time = arrival ?? departure ?? "" }
+            else if let arrival, let departure, arrival != departure { time = arrival + "–" + departure }
+            else { time = arrival ?? departure ?? "" }
             return ShareCardContent.Row(
-                id: "\(index)",
-                leading: time,
-                title: l.stationName(stop.name, in: train, code: stop.n02StationCode),
-                trailing: stop.platformNumber.map { l.platformText($0) },
-                emphasised: index == 0 || index == last || changes.contains(index))
+                id: String(index), leading: time,
+                title: l.stationName(stop.name, code: stop.n02StationCode, region: region),
+                trailing: stop.platformNumber.flatMap { $0 >= 0 ? l.platformText($0) : nil },
+                emphasised: terminal,
+                station: .init(evidence: stop.callEvidence,
+                               overnight: visit.recordedIndex.map(overnight.contains) ?? false,
+                               segments: segments, captions: captions, ridden: stop.rideSegment))
         }
     }
 
     // MARK: list
+
+    private func listMinutes(_ train: Train) -> Double? {
+        if let actual = minutes(train), actual > 0 { return actual }
+        guard TripListRules.isUpcoming(train, today: train.journeyClock.today(at: .now)),
+              let first = train.boardingStopIndex, let last = train.alightingStopIndex,
+              first < last else { return nil }
+        // A plan has no ridden stops yet. Use the statistics clock on a
+        // temporary boarding range, leaving the stored ride flags untouched.
+        var planned = train
+        planned.stops[first].rideSegment = true
+        planned.stops[last].rideSegment = true
+        return planned.rideMinutes
+    }
+
+
+    /// Use the statistics ticket with totals computed from this share selection.
+    /// The active dashboard can be showing an unrelated year or group.
+    func listTicket(_ trains: [Train], region selection: ShareRegion = .all,
+                    terminals: JourneyPoster.Terminals? = nil,
+                    customTitle: String = "", customScope: String = "") -> TicketFaceCard {
+        // Mixed groups keep all rides. A plan remains upcoming until its last planned ride is filed.
+        let now = Date()
+        let upcoming = trains.contains { TripListRules.isUpcoming($0, today: $0.journeyClock.today(at: now)) }
+        let title = terminals == nil
+            ? l.text(upcoming ? "ios.tab.upcoming" : "ios.tab.history")
+            : l.text("ios.journeyShare.stationTicketTitle")
+        let distance = trains.compactMap { km($0) }.reduce(0, +)
+        let duration = trains.compactMap { listMinutes($0) }.reduce(0, +)
+        let regions = Set(trains.map { RouteScope($0).code })
+        let region = regions.count == 1 ? Region.enabledOrdered.first { regions.contains($0.code) } : nil
+        func field(_ key: String, _ count: Int, _ unitKey: String? = nil) -> TicketField {
+            let unit = unitKey.map { l.text($0) } ?? ""
+            let value = count.formatted()
+            return TicketField(label: l.text(key), value: value, unit: unit,
+                               spoken: StatisticsFormat.ticketSpoken(value, unit), magnitude: Double(count))
+        }
+        let label = trains.contains(where: \.requiresRouteConfirmation)
+            ? l.text("ios.routeGuide.confirmedDistance") : l.text("ios.ticket.label.distance")
+        let heading = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = customScope.trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaultScope = selection == .all
+            ? StatisticsFormat.ticketScope(groups: [], groupID: nil, scopeName: nil, region: region, localization: l)
+            : selection.title(l)
+        let kmText = StatisticsFormat.km(distance)
+        let time = StatisticsFormat.duration(duration, l)
+        let displays: [TicketDisplay]
+        var fields = [
+            field("ios.ticket.label.rides", trains.count, "ios.ticket.unit.rides"),
+            field("ios.stops", trains.reduce(0) { $0 + $1.stops.count }, "ios.ticket.unit.stops")
+        ]
+        if let terminals {
+            displays = [
+                .station(label: l.text("ios.ai.departure"), name: l.stationName(
+                    terminals.start, code: terminals.startCode, region: terminals.startRegion)),
+                .station(label: l.text("ios.ai.arrival"), name: l.stationName(
+                    terminals.end, code: terminals.endCode, region: terminals.endRegion))
+            ]
+            fields += [
+                TicketField(label: label, value: kmText, unit: "KM", spoken: "\(kmText) km", magnitude: distance),
+                TicketField(label: l.text("ios.journeyShare.time"), value: time, spoken: time, magnitude: nil)
+            ]
+        } else {
+            displays = [
+                .figure(label: label, value: kmText, unit: "KM", spoken: "\(kmText) km", magnitude: distance),
+                StatisticsFormat.ticketRideTime(duration, localization: l)
+            ]
+            fields += [
+                field("ios.stats.days", Set(trains.compactMap(\.date)).count),
+                field("ios.stats.operatorsLabel", Set(trains.compactMap(\.company)).count, "ios.ticket.unit.operators")
+            ]
+        }
+        return TicketFaceCard(
+            kind: heading.isEmpty ? title : heading,
+            scope: note.isEmpty ? defaultScope : note,
+            displays: displays,
+            fields: fields,
+            span: StatisticsFormat.issuedSpan(trains: trains, localization: l),
+            issued: StatisticsFormat.ticketIssued(region: region, localization: l))
+    }
 
     func list(_ trains: [Train], title: String) -> ShareCardContent {
         let dated = trains.compactMap(\.date).sorted()
@@ -108,7 +272,7 @@ struct ShareCardBuilder {
             return a == b ? a : "\(a) – \(b)"
         }()
         let km = trains.compactMap { self.km($0) }.reduce(0, +)
-        let minutes = trains.compactMap { self.minutes($0) }.reduce(0, +)
+        let minutes = trains.compactMap { listMinutes($0) }.reduce(0, +)
         var facts: [ShareCardContent.Fact] = [
             .init(id: "count", value: trains.count.formatted(),
                   label: l.text("ios.share.fact.journeys", fallback: "Journeys")),
@@ -121,16 +285,6 @@ struct ShareCardBuilder {
             facts.append(.init(id: "time", value: StatisticsFormat.duration(minutes, l),
                                label: l.text("ios.share.fact.time", fallback: "On board")))
         }
-        let rows = trains.map { train -> ShareCardContent.Row in
-            let from = l.stationName(train.origin, in: train, code: train.originStationCode)
-            let to = l.stationName(train.destination, in: train, code: train.destinationStationCode)
-            return ShareCardContent.Row(
-                id: train.id,
-                leading: train.date.map { StatisticsFormat.dayLabel($0, localization: l) } ?? "—",
-                title: "\(JourneyTitle.compact(train))  \(from) → \(to)",
-                trailing: self.km(train).map { StatisticsFormat.km($0) + " km" },
-                emphasised: false)
-        }
         return ShareCardContent(
             accentHex: trains.first?.displayColorHex,
             eyebrow: l.text("ios.share.scope.list"),
@@ -138,10 +292,9 @@ struct ShareCardBuilder {
             subtitle: span,
             body: .list,
             facts: facts,
-            rows: rows,
+            rows: [],
             rowsHeading: nil,
-            spokenText: ([title, span ?? ""] + facts.map { "\($0.label) \($0.value)" }
-                + rows.map { "\($0.leading) \($0.title)" }).joined(separator: "\n"))
+            spokenText: ([title, span ?? ""] + facts.map { "\($0.label) \($0.value)" }).joined(separator: "\n"))
     }
 
     // MARK: statistics

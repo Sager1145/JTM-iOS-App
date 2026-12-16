@@ -40,7 +40,7 @@ enum RailSignpost {
 
     static let subsystem = "com.jtm.railmap"
 
-    /// The map: rebuild, restyle, tap resolution, playback frames.
+    /// The map: rebuild, restyle, tap resolution.
     static let map = OSSignposter(subsystem: subsystem, category: "map")
     /// Loading and solving: packages, route cache, dataset parts, the solver.
     static let data = OSSignposter(subsystem: subsystem, category: "data")
@@ -106,23 +106,6 @@ extension OSSignposter {
 #else
         guard let state = interval else { return }
         endInterval(name, state)
-#endif
-    }
-
-    /// An interval the tools treat as an animation: Instruments' Animation
-    /// Hitches and XCTest's `XCTOSSignpostMetric` count the frames dropped
-    /// inside it. For gestures the reader watches frame by frame, such as
-    /// the docked card's header drag. Ended with ``end(_:_:)`` like any other.
-    @inline(__always)
-    func beginAnimation(_ name: StaticString) -> RailSignpostInterval? {
-#if DEBUG
-        let recorded = SignpostRecorder.shared.begin(name)
-        let state = isEnabled && !RailSignpost.isSuppressed ? beginAnimationInterval(name, id: makeSignpostID()) : nil
-        guard state != nil || recorded != nil else { return nil }
-        return RailSignpostInterval(state: state, recorded: recorded)
-#else
-        guard isEnabled, !RailSignpost.isSuppressed else { return nil }
-        return beginAnimationInterval(name, id: makeSignpostID())
 #endif
     }
 

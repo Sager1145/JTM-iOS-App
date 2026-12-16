@@ -1,18 +1,18 @@
 import SwiftUI
 
-/// Liquid Glass where the system has it, a material where it does not.
-///
-/// `glassEffect(_:in:)` and `GlassEffectContainer` are iOS 26 and later
-/// (checked against the iOS 27 SDK's own interface, not remembered). The app
-/// deploys to iOS 17, so every use goes through here rather than being spelled
-/// out at each call site with its own `#available` — one place to change when
-/// the floor moves, and no chance of a control that is glass on one screen and
-/// material on the next.
-///
-/// The fallback is `.regularMaterial`, which is what glass degrades to in
-/// spirit: a surface that takes its colour from what is behind it. Over a map
-/// that is the whole point, because the same control sits over pale city fill
-/// and dark water within one pan.
+/// Keep system blue adaptive to appearance and contrast. Operator and ticket
+/// artwork supply their own colors.
+enum RailPalette {
+    static let accent = Color(uiColor: .systemBlue)
+    static let detail = Color.primary.opacity(0.74)
+    static let selection = accent.opacity(0.16)
+    static let control = Color(uiColor: .tertiarySystemFill)
+    static let field = Color(uiColor: .secondarySystemFill)
+    static let panel = Color(uiColor: .quaternarySystemFill)
+}
+
+/// Native presentations own their glass. Custom floating surfaces use the
+/// same regular material family, with one backdrop per container.
 extension View {
 
     /// A floating surface — a control capsule, a panel.
@@ -35,14 +35,43 @@ extension View {
         modifier(RailGlassSurface(shape: AnyShape(shape), interactive: interactive))
     }
 
-    /// Leave sheet and popover glass to the system on iOS 26 and later.
-    /// An explicit color here would replace the native presentation material.
-    @ViewBuilder
     func railMenuPresentationBackground() -> some View {
+        modifier(RailPresentationSurface())
+    }
+
+    /// A single sheet or dock surface extends behind the title and content.
+    /// Leave system toolbar items intact. Clip the scroll viewport so cells
+    /// cannot travel behind the transparent navigation title.
+    func railInlineNavigation() -> some View {
+        navigationBarTitleDisplayMode(.inline)
+            .scrollContentBackground(.hidden)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .railPanelViewport()
+            .clipped()
+    }
+
+    /// Navigation titles and pinned bars sit outside the scroll viewport.
+    /// Avoid an extra scroll-edge wash splitting the shared backdrop.
+    @ViewBuilder
+    func railPanelViewport() -> some View {
         if #available(iOS 26.0, *) {
-            self
+            scrollEdgeEffectHidden(true, for: .top)
         } else {
-            presentationBackground(Color.railMenuBackground)
+            self
+        }
+    }
+
+    /// Reserve real space for fixed controls. A safe-area inset lets the
+    /// scroll view draw under the controls and would require another backdrop.
+    func railPinnedBar<Bar: View>(
+        edge: VerticalEdge, @ViewBuilder bar: () -> Bar
+    ) -> some View {
+        VStack(spacing: 0) {
+            if edge == .top { bar().layoutPriority(1) }
+            self.railPanelViewport()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .clipped()
+            if edge == .bottom { bar().layoutPriority(1) }
         }
     }
 
@@ -57,26 +86,41 @@ extension View {
         }
     }
 
-    /// One neutral surface for circular commands in popup menus. The menu
-    /// itself owns the material; each command shares the same fill and edge.
+    /// Commands inside a glass panel use semantic fills so adjacent icons
+    /// share the panel's backdrop. Floating buttons own their own glass.
     func railMenuControlSurface(in shape: some Shape, isActive: Bool = false) -> some View {
-        background(
-            isActive ? AnyShapeStyle(Color.accentColor.opacity(0.16))
-                : AnyShapeStyle(.quaternary.opacity(0.5)), in: shape)
-            .overlay {
-                shape.stroke(
-                    isActive ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06),
-                    lineWidth: 0.5)
-            }
+        background(isActive ? RailPalette.selection : RailPalette.control, in: shape)
     }
 
-    /// Text menu labels use the native glass button style and its sizing.
     @ViewBuilder
     func railMenuButtonStyle() -> some View {
         if #available(iOS 26.0, *) {
-            buttonStyle(.glass)
+            buttonStyle(.glass).buttonBorderShape(.capsule)
         } else {
-            self
+            buttonStyle(.bordered).buttonBorderShape(.capsule)
+        }
+    }
+}
+
+private struct RailPresentationSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.presentationBackground(Color(uiColor: .systemBackground))
+        } else if #available(iOS 26.0, *) {
+            #if targetEnvironment(macCatalyst)
+            // Catalyst form sheets use an opaque window by default. Give the
+            // whole presentation a single native surface, including the bar.
+            content.presentationBackground {
+                Color.clear.glassEffect(.regular, in: Rectangle())
+            }
+            #else
+            content
+            #endif
+        } else {
+            content.presentationBackground(.regularMaterial)
         }
     }
 }
@@ -114,21 +158,6 @@ private struct RailGlassSurface: ViewModifier {
 // MARK: - card colours
 
 extension Color {
-    /// Keep menu content transparent above native presentation glass.
-    /// Earlier systems retain the original color at the base interface level.
-    static var railMenuBackground: Color {
-        if #available(iOS 26.0, *) { return .clear }
-        return Color(
-            UIColor { traits in
-                let semantic: UIColor = traits.userInterfaceStyle == .dark
-                    ? .secondarySystemBackground : .systemBackground
-                return semantic.resolvedColor(
-                    with: traits.modifyingTraits {
-                        $0.userInterfaceLevel = .base
-                    })
-            })
-    }
-
     /// Resolves a semantic colour at the elevated interface level.
     ///
     /// The printed passport ticket and share images use this for their fill.
@@ -147,7 +176,7 @@ extension Color {
 /// — which is what lets neighbouring capsules pick up each other's light
 /// instead of each rendering its own slab.
 ///
-/// A plain `VStack` on older systems, where there is nothing to coordinate.
+/// Older systems keep the caller’s layout and individual material surfaces.
 struct RailGlassGroup<Content: View>: View {
     var spacing: CGFloat
     @ViewBuilder var content: Content
@@ -203,8 +232,8 @@ extension EnvironmentValues {
     }
 }
 
-/// Explicit 40-point menu controls supply their own circle rather than being
-/// wrapped in another native toolbar capsule.
+/// A custom control supplies its own surface. Standard toolbar commands
+/// keep the system-provided shared background.
 extension ToolbarContent {
     @ToolbarContentBuilder
     func railMenuToolbarControl() -> some ToolbarContent {

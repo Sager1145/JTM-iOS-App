@@ -4,8 +4,7 @@ import SwiftUI
 
 // MARK: - shape and look
 
-/// The card's fixed design canvas. The preview draws it scaled to the screen;
-/// the export renders it at 3× (1080 px wide).
+/// Minimum card dimensions. Long journey exports grow vertically and scale to fit.
 enum ShareCardAspect: String, CaseIterable, Identifiable {
     case story, portrait, square
     var id: String { rawValue }
@@ -29,12 +28,11 @@ enum ShareCardAspect: String, CaseIterable, Identifiable {
         }
     }
 
-
     static let exportScale: CGFloat = 3
 }
 
 enum ShareStopsMode: String, CaseIterable, Identifiable {
-    case key, all
+    case endpoints, key, all
     var id: String { rawValue }
     var localizationKey: String { "ios.share.stops." + rawValue }
 }
@@ -56,6 +54,17 @@ struct ShareCardContent {
         let title: String
         let trailing: String?
         let emphasised: Bool
+        var station: Station?
+    }
+
+    struct Station {
+        let evidence: StopCallEvidence
+        let overnight: Bool
+        let segments: [Color]
+        let captions: [TripTimelineStyle.Line]
+        let ridden: Bool
+
+        var height: CGFloat { 36 + 15 * CGFloat(captions.count) }
     }
 
     struct Bar: Identifiable {
@@ -82,6 +91,21 @@ struct ShareCardContent {
     var rowsHeading: String?
     /// Every line the card stands for, for VoiceOver and the share text.
     var spokenText: String
+
+    var isJourney: Bool {
+        if case .journey = body { return true }
+        return false
+    }
+
+    // Shapes set the minimum canvas. A long timeline extends the image
+    // instead of quietly dropping stations from the export.
+    func canvas(_ aspect: ShareCardAspect, showsMap: Bool) -> CGSize {
+        guard isJourney else { return aspect.size }
+        let stationHeight = rows.reduce(CGFloat.zero) { $0 + ($1.station?.height ?? 0) }
+        let mapHeight = showsMap ? aspect.mapHeight + 12 : 0
+        return CGSize(width: aspect.size.width,
+                      height: max(aspect.size.height, 176 + mapHeight + stationHeight))
+    }
 }
 
 // MARK: - the card
@@ -106,6 +130,93 @@ struct ShareCardView: View {
     private var well: Color { ink.opacity(colorScheme == .dark ? 0.09 : 0.05) }
 
     var body: some View {
+        if content.isJourney {
+            journeyCard
+        } else {
+            standardCard
+        }
+    }
+
+    private var journeyCard: some View {
+        let size = content.canvas(aspect, showsMap: showsMap)
+        return VStack(alignment: .leading, spacing: 0) {
+            accent.frame(height: 6)
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(content.eyebrow).foregroundStyle(accent)
+                        Spacer(minLength: 6)
+                        if let date = content.subtitle { Text(date).foregroundStyle(muted) }
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    Text(content.title)
+                        .font(.system(size: 23, weight: .bold))
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                }
+                if showsMap {
+                    map.frame(height: aspect.mapHeight)
+                }
+                VStack(spacing: 0) {
+                    ForEach(content.rows) { row in
+                        if let station = row.station { stationRow(row, station) }
+                    }
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 12) {
+                    ForEach(content.facts) { fact in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(fact.value).font(.system(size: 16, weight: .bold)).monospacedDigit()
+                            Text(fact.label).font(.system(size: 10, weight: .medium)).foregroundStyle(muted)
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.top, 10)
+                .overlay(alignment: .top) { Rectangle().fill(ink.opacity(0.13)).frame(height: 1) }
+            }
+            .padding(.horizontal, 22).padding(.vertical, 14)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .background(paper)
+        .foregroundStyle(ink)
+    }
+
+    private func stationRow(_ row: ShareCardContent.Row, _ station: ShareCardContent.Station) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            TripTimelineRail(evidence: station.evidence, terminal: row.emphasised, overnight: station.overnight,
+                             markerColor: station.segments.first ?? accent, segments: station.segments,
+                             ridden: station.ridden)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(row.title)
+                    .font(.system(size: row.emphasised ? 16 : 14, weight: row.emphasised ? .bold : .semibold))
+                    .foregroundStyle(station.evidence == .stop ? ink : muted)
+                    .frame(height: 18)
+                ForEach(station.captions.indices, id: \.self) { index in
+                    let line = station.captions[index]
+                    HStack(spacing: 5) {
+                        Rectangle().fill(line.color).frame(width: 15, height: 3)
+                        Text(line.name).font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+                    }.frame(height: 15)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.55)
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 1) {
+                if !row.leading.isEmpty {
+                    Text(row.leading).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                        .frame(height: 18)
+                }
+                if let platform = row.trailing {
+                    Text(platform).font(.system(size: 10, weight: .medium)).foregroundStyle(muted)
+                }
+            }.lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(height: station.height, alignment: .top)
+    }
+
+    private var standardCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             accent.frame(height: 8)
             VStack(alignment: .leading, spacing: aspect == .square ? 10 : 14) {
@@ -169,15 +280,7 @@ struct ShareCardView: View {
 
     @ViewBuilder private var hero: some View {
         switch content.body {
-        case let .journey(origin, departure, destination, arrival):
-            HStack(alignment: .top, spacing: 10) {
-                endpoint(origin, time: departure, alignment: .leading)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .padding(.top, departure == nil ? 4 : 22)
-                endpoint(destination, time: arrival, alignment: .trailing)
-            }
+        case .journey: EmptyView()
         case let .statistics(hero, unit, caption, _, _, _):
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -197,23 +300,6 @@ struct ShareCardView: View {
         case .list:
             EmptyView()
         }
-    }
-
-    private func endpoint(_ name: String, time: String?, alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: 2) {
-            if let time {
-                Text(time)
-                    .font(.system(size: 15, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(muted)
-            }
-            Text(name)
-                .font(.system(size: 20, weight: .bold))
-                .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .trailing)
     }
 
     private var factsRow: some View {

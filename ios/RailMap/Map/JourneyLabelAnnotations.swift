@@ -1,55 +1,4 @@
 import MapKit
-import RailCore
-import SwiftUI
-
-final class RideLabelAnnotation: NSObject, MKAnnotation {
-    enum Side { case leading, trailing }
-    dynamic var coordinate: CLLocationCoordinate2D
-    var text: String
-    /// The same two keys the dot carries. A caption is a separate
-    /// annotation from the dot it names — see below — so a tap that
-    /// lands on the NAME must be able to answer with the same card
-    /// as a tap on the mark, without going back to the dot for it.
-    var rawName: String
-    var stationCode: String?
-    let stationID: String?
-    /// See ``RideStationAnnotation/region``.
-    let region: Region?
-    var tier: StationDisplay.RideLabelTier
-    /// Where the dot ends, so the text can sit beside it rather than
-    /// on it. A token, like every other size here.
-    var dotRadiusToken: CGFloat
-    var selected: Bool
-    var side: Side = .trailing
-    var title: String? { text }
-    init(
-        coordinate: CLLocationCoordinate2D, text: String,
-        rawName: String, stationCode: String?, region: Region?,
-        tier: StationDisplay.RideLabelTier, dotRadiusToken: CGFloat,
-        selected: Bool, stationID: String? = nil
-    ) {
-        self.coordinate = coordinate
-        self.text = text
-        self.rawName = rawName
-        self.stationCode = stationCode
-        self.stationID = stationID
-        self.region = region
-        self.tier = tier
-        self.dotRadiusToken = dotRadiusToken
-        self.selected = selected
-    }
-}
-
-/// A ride's origin / destination name card.
-final class EndpointLabelAnnotation: NSObject, MKAnnotation {
-    dynamic var coordinate: CLLocationCoordinate2D
-    var spec: MapEndpointLabels.Spec
-    var title: String? { spec.mainLine }
-    init(spec: MapEndpointLabels.Spec) {
-        self.spec = spec
-        coordinate = spec.coordinate.clLocation
-    }
-}
 
 /// One edited stop, keyed by the editor's occurrence id rather than its place.
 final class DraftStopAnnotation: NSObject, MKAnnotation {
@@ -79,5 +28,3 @@ final class DraftStopAnnotation: NSObject, MKAnnotation {
         self.stackPosition = stackPosition
     }
 }
-
-/// Always shows the 1-based index, name, stop type, and time. No callout.

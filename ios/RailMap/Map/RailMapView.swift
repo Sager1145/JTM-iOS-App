@@ -4,18 +4,27 @@ import RailPresentation
 import SwiftUI
 
 struct RailMapView: View {
-    var lines: [RailNetworkStore.DrawnLine]
-    var stations: [RailNetworkStore.DrawnStation]
     var rides: [RiddenRouteStore.DrawnRide]
     /// Every solved ride, whatever the list's scope, visibility or cap. A
     /// trip-note place pick draws its trip from here, so a trip that is
     /// selected but scoped off the map can still be picked on.
     var pickableRides: [RiddenRouteStore.DrawnRide]
-    /// The union of the countries under the camera's last request, so a 定位 tap
-    /// frames the countries being looked at rather than only what the byte
-    /// budget currently keeps in `lines`. Nil until the store has seen a
-    /// first camera request. See `RailNetworkStore.networkExtent`.
-    var networkExtent: MKCoordinateRegion?
+    /// The scoped trains for Metal trip display, built directly from the
+    /// itinerary store's trains (workspace-derived, trip-capped) so trip
+    /// display never waits on the legacy ride solve. Pick mode swaps in
+    /// the picked trip's train in `body`.
+    var tripTrains: [Train]
+    var comparingRoutes = false
+    /// Whether the itinerary (train) store is still loading — the Metal
+    /// trip inputs' loading gate. Distinct from `ridesAreLoading` below,
+    /// which keeps gating ride annotations exactly as before.
+    var tripsAreLoading: Bool = false
+    /// The definitive journey inventory (`ItineraryStore.trainIDs`), for
+    /// the Metal host's tombstone-on-delete diff — never the scoped rides
+    /// above. Nil means no signal this pass: the host baselines nothing
+    /// and tombstones nothing. A trip-note pick also sends nil (see
+    /// `body`), so no diff lands mid-pick.
+    var workingSetTrainIDs: Set<String>? = nil
     var selectedTrainID: String?
     /// The date the reader has scoped the ride list to, or `Dates.allDates`.
     ///
@@ -25,54 +34,14 @@ struct RailMapView: View {
     /// runs on the other calendar day, which `showFullCrossDay` either dashes
     /// or draws solid. Defaulted so a preview needs no date.
     var selectedDate: String = Dates.allDates
-    /// The selected train's normalized ride date (`Dates.normalizeTrainDate`),
-    /// or nil when nothing is selected or the train is undated. This is not
-    /// ``selectedDate`` — that scopes the journey list. A nil date uses the
-    /// Current era predicate.
-    var networkRideDate: String? = nil
-    /// Whether the network is drawn. Kept separate from `lines` on purpose:
-    /// hiding the network used to be expressed by passing an empty list, which
-    /// made showing it again indistinguishable from loading a country, so the
-    /// map re-framed itself and threw away wherever the reader had panned to.
     var showsNetwork: Bool
-    /// The N02 edge indexes the ridden-line category filter classifies
-    /// against, one per region, and only for the regions that have rides.
-    ///
-    /// Handed in rather than reached for: building one parses the whole rail
-    /// network, and the render path must never do that (`app-stats.js` says so
-    /// in as many words). A region that is missing here is undetermined, and
-    /// an undetermined ride stays visible — which is also the state while the
-    /// indexes are still being built, and the state whenever every category is
-    /// switched on and nothing needs classifying at all.
-    var categoryIndexes: [String: Statistics.EdgeIndex] = [:]
     /// The wire to the control bar, which lives elsewhere in the layout — at
     /// the bottom of the screen on iPhone, at the foot of the sidebar on iPad.
     var controller: RailMapController
-    var playback: PlaybackController
     /// Every ride under the tap, nearest first — empty when the tap landed on
     /// none. See ``Coordinator/handleMapTap(_:)``: a touch cannot hover, so
     /// the choice between crossing lines is handed up rather than guessed at.
     var onSelectRide: ([String]) -> Void
-    /// A tap on a network station's bead. Handed up rather than answered here,
-    /// because the answer is a sheet and a sheet presented from inside the map
-    /// is a sheet that disappears with it.
-    var onSelectStation: (StationCard) -> Void = { _ in }
-    /// Network lines under a tap that found nothing nearer, nearest first.
-    /// One opens its line card, several a list first.
-    var onSelectLines: ([RailNetworkStore.DrawnLine]) -> Void = { _ in }
-    /// The rect the map has just rebuilt for.
-    ///
-    /// The map is the only thing that knows which countries are on screen, and
-    /// `RailNetworkStore` decodes a country only when something asks for it —
-    /// so this is the ask. Reported from the rebuild rather than from every
-    /// camera callback because the rebuild is already throttled to a zoom tier
-    /// and a padded rect, and a pan inside that rect cannot bring a new
-    /// country into view. The second value is the viewport-adjusted network
-    /// visibility zoom; loading uses the same scale as line and station gates.
-    var onBuildRect: (MKMapRect, Double) -> Void = { _, _ in }
-    /// Reports back what the renderer actually did, so the numbers on screen
-    /// are measurements rather than estimates.
-    var onRender: (RenderStats) -> Void
 
     /// The 顯示調節 numbers.
     ///
@@ -102,66 +71,6 @@ struct RailMapView: View {
     /// initialiser, like the two above.
     @Environment(RiddenRouteStore.self) private var riddenRoutes: RiddenRouteStore?
 
-    /// A snapshot of the 顯示調節 values, taken during a SwiftUI update and
-    /// then carried by value.
-    ///
-    /// The renderer runs off `MKMapView` delegate callbacks that are not
-    /// SwiftUI updates, so it must not hold the observable object and re-read
-    /// it whenever a region changes — that is how one redraw ends up mixing
-    /// two generations of settings. It also gives the coordinator something it
-    /// can compare, which is what tells a settings change from a pan.
-    struct DisplayValues: Equatable {
-        var routeWidthScale = DisplaySettings.Defaults.routeWidthScale
-        var riddenOpacity = DisplaySettings.Defaults.riddenOpacity
-        var dimOpacity = DisplaySettings.Defaults.dimOpacity
-        var focusBoost = DisplaySettings.Defaults.focusBoost
-        var showFullCrossDay = DisplaySettings.Defaults.showFullCrossDay
-        var networkEra = DisplayNetworkEra.current
-        var markers = MapRideMarkers.Settings(
-            terminalRadius: DisplaySettings.Defaults.terminalRadius,
-            passRadius: DisplaySettings.Defaults.passRadius,
-            stopCentreRadius: DisplaySettings.Defaults.stopRadius
-                * DisplaySettings.stopCentreSliderScale,
-            markerStrokeScale: DisplaySettings.Defaults.markerStrokeScale,
-            focusBoost: DisplaySettings.Defaults.focusBoost)
-
-        init() {}
-
-        /// `DisplaySettings` is main-actor state; a SwiftUI update is on the
-        /// main actor, and this is the moment the values leave it.
-        @MainActor
-        init(_ settings: DisplaySettings) {
-            routeWidthScale = settings.routeWidthScale
-            riddenOpacity = settings.riddenOpacity
-            dimOpacity = settings.dimOpacity
-            focusBoost = settings.focusBoost
-            showFullCrossDay = settings.showFullCrossDay
-            networkEra = settings.networkEra
-            markers = MapRideMarkers.Settings(
-                terminalRadius: settings.terminalRadius,
-                passRadius: settings.passRadius,
-                stopCentreRadius: settings.stopCentreRadius,
-                markerStrokeScale: settings.markerStrokeScale,
-                focusBoost: settings.focusBoost)
-        }
-    }
-
-    struct RenderStats: Equatable {
-        var zoom: Double
-        var visibilityZoom: Double
-        var visibleLines: Int
-        var overlays: Int
-        var vertices: Int
-        var buildMilliseconds: Int
-        /// Lines whose bounding box never met the build rect. A large number
-        /// here is the off-screen cull earning its keep; a zero at a city zoom
-        /// would mean it is not working.
-        var culledOffScreen: Int = 0
-        /// The threshold actually in force. Below `visibilityZoom` when the vertex
-        /// budget had to raise the bar — worth seeing rather than guessing at.
-        var threshold: Double = 0
-    }
-
     /// The environment read happens HERE, in a `body`.
     ///
     /// A `UIViewRepresentable` has no body, and `updateUIView` is not a scope
@@ -172,43 +81,42 @@ struct RailMapView: View {
     /// as a plain value, exactly the way it already takes the lines and the
     /// rides.
     var body: some View {
-        // Picking a trip note's place: the map draws that trip alone, its
-        // stations shown, with no network under it. Only the Surface's inputs
-        // change, so ending the pick restores the reader's own map exactly.
+        // Pick only from this trip. The workspace manages the temporary
+        // network switch independently of which rides are selectable.
         let pickID = controller.tripNotePickTrainID
         let pickRides = controller.tripNotePickRides(from: pickableRides)
         Surface(
-            lines: lines,
-            stations: stations,
             rides: pickRides ?? rides,
-            networkExtent: networkExtent,
+            // Pick mode draws the picked trip alone, trains included. The
+            // picked ride's PackInput is the only Train this view holds
+            // for a pickable ride, so its train is recovered from there;
+            // a not-yet-drawn pick hands no trains, as it handed no rides.
+            tripTrains: pickID == nil
+                ? tripTrains
+                : (pickRides?.compactMap { $0.packInput?.train } ?? []),
+            tripsAreLoading: tripsAreLoading,
+            // Paused while picking: the pick draws 0–1 rides and the host
+            // must not diff (or adopt a new baseline) mid-pick.
+            workingSetTrainIDs: pickID == nil ? workingSetTrainIDs : nil,
             selectedTrainID: selectedTrainID,
             selectedDate: selectedDate,
-            networkRideDate: networkRideDate,
-            showsNetwork: pickID == nil && showsNetwork,
+            showFullCrossDay: displaySettings?.showFullCrossDay ?? DisplaySettings.Defaults.showFullCrossDay,
+            showsNetwork: showsNetwork,
             // Read HERE, in a body, for the same reason the 顯示調節 numbers
             // are: `updateUIView` is not a scope SwiftUI installs observation
             // tracking around, so a switch first read down there might never
             // schedule the update that redraws it.
-            layers: pickID == nil ? controller.layers : Self.pickLayers,
+            layers: pickID == nil && !comparingRoutes ? controller.layers : Self.pickLayers,
             draftMap: controller.draftMap,
             tripNoteMap: controller.tripNoteMap,
             tripNotePickRevision: controller.tripNotePickRevision,
-            categoryIndexes: categoryIndexes,
             autoFocusRequest: controller.autoFocusRequest,
             isMapReady: controller.isMapReady,
-            // Read HERE, in a body, so a load settling schedules an update.
-            ridesAreLoading: riddenRoutes?.isLoading ?? false,
             controller: controller,
-            playback: playback,
-            display: displaySettings.map(DisplayValues.init) ?? DisplayValues(),
-            naming: localization.map(MapNaming.init) ?? MapNaming(),
             localization: localization,
-            onSelectRide: onSelectRide,
-            onSelectStation: onSelectStation,
-            onSelectLines: onSelectLines,
-            onBuildRect: onBuildRect,
-            onRender: onRender
+            labelLanguage: localization?.language,
+            riddenRoutes: riddenRoutes,
+            onSelectRide: onSelectRide
         )
         .overlay {
             if let pickID {
@@ -230,35 +138,29 @@ struct RailMapView: View {
 
     /// The `MKMapView` itself, and everything that draws into it.
     struct Surface: UIViewRepresentable {
-        var lines: [RailNetworkStore.DrawnLine]
-        var stations: [RailNetworkStore.DrawnStation]
         var rides: [RiddenRouteStore.DrawnRide]
-        var networkExtent: MKCoordinateRegion?
+        /// Forwarded to the coordinator's PackInput memo; see
+        /// `RailMapView.tripTrains`.
+        var tripTrains: [Train]
+        var tripsAreLoading: Bool
+        /// Forwarded to the coordinator/host tombstone diff; nil = no
+        /// signal this pass (see `RailMapView.workingSetTrainIDs`).
+        var workingSetTrainIDs: Set<String>?
         var selectedTrainID: String?
         var selectedDate: String
-        var networkRideDate: String?
+        var showFullCrossDay: Bool
         var showsNetwork: Bool
         var layers: MapLayers
         var draftMap: DraftMapSnapshot
         var tripNoteMap: TripNoteMapSnapshot
         var tripNotePickRevision: Int
-        var categoryIndexes: [String: Statistics.EdgeIndex]
         var autoFocusRequest: MapCameraPolicy.FocusRequest?
         var isMapReady: Bool
-        var ridesAreLoading: Bool
         var controller: RailMapController
-        var playback: PlaybackController
-        var display: DisplayValues
-        /// What the reader's language settles, as a value the renderer can
-        /// compare — see ``MapNaming``. The lookups themselves go through
-        /// `localization`.
-        var naming: MapNaming
         var localization: AppLocalization?
+        var labelLanguage: Localization.Language? = nil
+        var riddenRoutes: RiddenRouteStore?
         var onSelectRide: ([String]) -> Void
-        var onSelectStation: (StationCard) -> Void
-        var onSelectLines: ([RailNetworkStore.DrawnLine]) -> Void
-        var onBuildRect: (MKMapRect, Double) -> Void = { _, _ in }
-        var onRender: (RenderStats) -> Void
 
         /// MapKit need not send a camera callback when only the window size
         /// changes. Report layout separately so Stage Manager and Mac resizing
@@ -336,7 +238,7 @@ struct RailMapView: View {
             }
         }
 
-        func makeUIView(context: Context) -> MKMapView {
+        func makeUIView(context: Context) -> MetalRailHostView {
             let mapView = ViewportMapView()
             mapView.preservesCameraOnResize = { [weak coordinator = context.coordinator] in
                 guard let coordinator else { return false }
@@ -398,25 +300,15 @@ struct RailMapView: View {
             let configuration = MKStandardMapConfiguration(emphasisStyle: .default)
             configuration.pointOfInterestFilter = .excludingAll
             mapView.preferredConfiguration = configuration
+            // A light wash over Apple's roads, land and rail lines (not its
+            // labels, not our railway) so the railway reads first; see
+            // `BaseMapDimming`.
+            BaseMapDimming.install(on: mapView)
 
             context.coordinator.mapView = mapView
             context.coordinator.observeMemoryWarnings()
             context.coordinator.onSelectRide = onSelectRide
-            context.coordinator.onSelectStation = onSelectStation
-            context.coordinator.onSelectLines = onSelectLines
-            context.coordinator.onBuildRect = onBuildRect
             context.coordinator.controller = controller
-            context.coordinator.playback = playback
-            playback.mapRenderer = context.coordinator
-            playback.mapRendererViewSize = mapView.bounds.size
-            // The smallest hook `PlaybackController` needs to draw a ride on
-            // the same offset pixels the map itself draws it on — see
-            // `PlaybackController.drawnCoordinates`.
-            playback.drawnCoordinates = { [weak coordinator = context.coordinator] ride, segment in
-                coordinator?.drawnCoordinates(of: segment, ride: ride).map {
-                    Coordinate(lon: $0.longitude, lat: $0.latitude)
-                } ?? segment.coordinates
-            }
             controller.mapView = mapView
 #if DEBUG
             controller.answerTapForUITest = { [weak coordinator = context.coordinator, weak mapView] point, doubleTap in
@@ -515,51 +407,45 @@ struct RailMapView: View {
             mapView.registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
                 (view: MKMapView, _: UITraitCollection) in
                 context.coordinator.appearanceChanged(on: view)
+                BaseMapDimming.appearanceChanged(on: view)
             }
-            return mapView
+            // The container owns this exact mapView (all wiring above stays on
+            // it) and adds the Metal sibling above it; it also locks pitch,
+            // which the Metal camera probes require. See MetalRailHost.swift.
+            // Interim stacking: ride overlays/annotations draw inside this
+            // MKMapView, under the Metal network, until trips move to Metal.
+            let host = MetalRailHostView(mapView: mapView)
+            riddenRoutes?.attachMetalHost(host)
+            return host
         }
 
-        func updateUIView(_ mapView: MKMapView, context: Context) {
-            context.coordinator.onRender = onRender
+        func updateUIView(_ container: MetalRailHostView, context: Context) {
+            riddenRoutes?.attachMetalHost(container)
+            let mapView = container.mapView
             context.coordinator.controller = controller
-            context.coordinator.playback = playback
             context.coordinator.onSelectRide = onSelectRide
-            context.coordinator.onSelectStation = onSelectStation
-            context.coordinator.onSelectLines = onSelectLines
-            context.coordinator.onBuildRect = onBuildRect
             context.coordinator.localization = localization
+            container.setLabelLanguage(labelLanguage)
             context.coordinator.reconcileDraftPins(draftMap, on: mapView)
-            playback.mapRenderer = context.coordinator
-            playback.mapRendererViewSize = mapView.bounds.size
-            context.coordinator.ridesLoadingChanged(ridesAreLoading)
-            context.coordinator.playbackStateChanged(on: mapView)
-            playback.drawnCoordinates = { [weak coordinator = context.coordinator] ride, segment in
-                coordinator?.drawnCoordinates(of: segment, ride: ride).map {
-                    Coordinate(lon: $0.longitude, lat: $0.latitude)
-                } ?? segment.coordinates
-            }
             context.coordinator.update(
-                lines: lines,
-                stations: stations,
                 rides: rides,
-                networkExtent: networkExtent,
+                tripTrains: tripTrains,
+                tripsAreLoading: tripsAreLoading,
+                workingSetTrainIDs: workingSetTrainIDs,
                 selectedTrainID: selectedTrainID,
                 selectedDate: selectedDate,
-                networkRideDate: networkRideDate,
+                showFullCrossDay: showFullCrossDay,
                 showsNetwork: showsNetwork,
                 layers: layers,
-                categoryIndexes: categoryIndexes,
                 autoFocusRequest: isMapReady ? autoFocusRequest : nil,
-                display: display,
-                naming: naming,
                 on: mapView
             )
             context.coordinator.reconcileTripNotes(tripNoteMap, on: mapView)
             context.coordinator.syncTripNotePick(revision: tripNotePickRevision, on: mapView)
         }
 
-        static func dismantleUIView(_ mapView: MKMapView, coordinator: Coordinator) {
-            coordinator.tearDown(mapView)
+        static func dismantleUIView(_ container: MetalRailHostView, coordinator: Coordinator) {
+            coordinator.tearDown(container.mapView)
         }
 
         func makeCoordinator() -> Coordinator { Coordinator() }

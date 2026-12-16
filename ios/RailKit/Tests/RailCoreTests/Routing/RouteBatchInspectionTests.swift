@@ -153,8 +153,8 @@ struct RouteBatchInspectionTests {
     }
 
     @Test func selectionStructureRetainsSourceIDsWithoutClaimingIntervalProof() {
-        let source = Inspection.Selection(fromCode: "CN-OSM-N1588514426",
-            toCode: "CN-OSM-N1588514327", intervals: [], provenance: "matchedGeometry")
+        let source = Inspection.Selection(fromCode: "tw-official-1588514426",
+            toCode: "tw-official-1588514327", intervals: [], provenance: "matchedGeometry")
         #expect(source.isStructurallyValid)
         let result = Inspection.Result(trainID: "ride", expectedSectionCount: 1,
             resolvedSectionCount: 1, isResolved: true, segments: [segment(selection: source)])

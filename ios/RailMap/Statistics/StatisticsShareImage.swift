@@ -4,11 +4,78 @@ import RailCore
 import RailPresentation
 import SwiftUI
 import UIKit
+import TransitCore
 
 /// A fresh map for the passport's selected date and region. The caller passes
 /// exactly the rides counted by that scope, so the image never inherits the
 /// reader's unrelated pan or zoom on the live workspace map.
 enum StatisticsMapSnapshot {
+    struct Route: Sendable {
+        let colorHex: String
+        let lines: [[CLLocationCoordinate2D]]
+        var lineID: String?
+    }
+
+    struct Geometry: Sendable {
+        var routes: [Route] = []
+        var distances: [String: Double] = [:]
+        var bounds = MKMapRect.null
+        var stations: [String: JourneyPoster.Station] = [:]
+        var terminals = JourneyPoster.Terminals([])
+    }
+
+    @concurrent static func geometry(for trains: [Train], poster: Bool = false) async -> Geometry {
+        var result = Geometry()
+        let visible = !poster && trains.count > MapTripCap.limit
+            ? MapTripCap.capped(trains, id: \.id, selectedID: nil, dates: MapTripCap.dates(trains))
+            : trains
+        let sorted = Dates.sortByDateAndDeparture(visible)
+        if poster { result.terminals = JourneyPoster.Terminals(sorted) }
+        var seen = Set<JourneyPoster.Span>()
+        for train in sorted {
+            guard !Task.isCancelled else { break }
+            guard !train.requiresRouteConfirmation,
+                  let entry = RailPackStore.shared.entry(for: RouteScope(train).code),
+                  let trip = entry.compiledJourney(train) else { continue }
+            var lines = [[CLLocationCoordinate2D]]()
+            var cm: Int64 = 0
+            let ids = poster ? entry.lineIDs : [:]
+            var byLine: [Int32: [[CLLocationCoordinate2D]]] = [:]
+            if poster {
+                JourneyPoster.collectStations(train: train, trip: trip, pack: entry.pack,
+                    first: train.id == sorted.first?.id, last: train.id == sorted.last?.id,
+                    into: &result.stations)
+            }
+            for ref in trip.refs {
+                if poster {
+                    cm += abs(Int64(ref.endCm) - Int64(ref.startCm))
+                    guard seen.insert(JourneyPoster.Span(region: entry.country, ref: ref)).inserted else { continue }
+                }
+                let points = entry.pack.riddenPolyline(ref, lod: 1)
+                guard points.count > 1 else { continue }
+                if !poster { cm += abs(Int64(ref.endCm) - Int64(ref.startCm)) }
+                let path = points.map { point in
+                    let mp = MKMapPoint(x: point.x, y: point.y)
+                    result.bounds = result.bounds.union(MKMapRect(origin: mp, size: MKMapSize(width: 0.001, height: 0.001)))
+                    return mp.coordinate
+                }
+                if poster { byLine[ref.n02Line, default: []].append(path) }
+                else { lines.append(path) }
+            }
+            if poster {
+                result.distances[train.id] = Double(cm) / 100_000
+                for line in byLine.keys.sorted() {
+                    result.routes.append(Route(colorHex: train.displayColorHex, lines: byLine[line]!, lineID: ids[line]))
+                }
+                continue
+            }
+            guard !lines.isEmpty else { continue }
+            result.distances[train.id] = Double(cm) / 100_000
+            result.routes.append(Route(colorHex: train.displayColorHex, lines: lines))
+        }
+        return result
+    }
+
     private struct SnapshotBox: @unchecked Sendable {
         let value: MKMapSnapshotter.Snapshot?
     }
@@ -44,20 +111,27 @@ enum StatisticsMapSnapshot {
 
     @MainActor
     static func render(
-        rides: [RiddenRouteStore.DrawnRide],
+        geometry: Geometry,
         fallback: MKCoordinateRegion?,
         colorScheme: ColorScheme,
         size: CGSize = CGSize(width: 736, height: 736),
         zoom: Double = 1,
         name: String? = nil,
-        minimumSpan: Double = 1_000_000
+        minimumSpan: Double = 1_000_000,
+        railRegion: String? = nil,
+        poster: JourneyPoster? = nil
     ) async -> UIImage? {
-        let segments = rides.flatMap(\.segments).filter { !$0.boundingRect.isNull }
-        let bounds = segments.reduce(MKMapRect.null) { $0.union($1.boundingRect) }
+        let bounds = geometry.bounds
         let options = MKMapSnapshotter.Options()
         options.size = size
         options.traitCollection = UITraitCollection(
             userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+        if poster != nil {
+            let style = MKStandardMapConfiguration(emphasisStyle: .muted)
+            style.pointOfInterestFilter = .excludingAll
+            options.preferredConfiguration = style
+            options.traitCollection = options.traitCollection.modifyingTraits { $0.displayScale = 1 }
+        }
         let baseRect: MKMapRect
         if let fallback {
             baseRect = MapProjection.mapRect(of: fallback)
@@ -66,10 +140,17 @@ enum StatisticsMapSnapshot {
         } else {
             return placeholder(size: size, colorScheme: colorScheme, name: name)
         }
-        options.mapRect = fitted(
-            baseRect, aspect: size.width / max(size.height, 1), zoom: zoom, minimumSpan: minimumSpan)
+        let top = poster.map { JourneyPoster.topInset * size.height / $0.mapSize.height } ?? 0
+        let height = max(1, size.height - top)
+        var fittedRect = fitted(
+            baseRect, aspect: size.width / height, zoom: zoom, minimumSpan: minimumSpan)
+        let extra = fittedRect.height * top / height
+        fittedRect.origin.y -= extra
+        fittedRect.size.height += extra
+        options.mapRect = fittedRect
 
         let snapshotSize = options.size
+        let mapRect = options.mapRect
         let snapshotter = MKMapSnapshotter(options: options)
         let resumeOnce = SnapshotContinuation()
         let result: SnapshotBox = await withTaskCancellationHandler {
@@ -90,38 +171,50 @@ enum StatisticsMapSnapshot {
         }
         guard !Task.isCancelled else { return nil }
         guard let snapshot = result.value else {
-            return placeholder(size: snapshotSize, colorScheme: colorScheme, name: name)
+            return poster != nil ? nil : placeholder(size: snapshotSize, colorScheme: colorScheme, name: name)
         }
 
+        let rails = await networkLines(region: railRegion, in: mapRect)
+        guard !Task.isCancelled else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: snapshotSize, format: format).image { context in
-            snapshot.image.draw(at: .zero)
+            snapshot.image.draw(in: CGRect(origin: .zero, size: snapshotSize))
             let cg = context.cgContext
             cg.setLineCap(.round)
             cg.setLineJoin(.round)
-            for ride in rides {
+            if !rails.isEmpty {
+                let tone = colorScheme == .dark ? UIColor.white : UIColor.black
+                cg.setStrokeColor(tone.withAlphaComponent(0.34).cgColor)
+                cg.setLineWidth(max(1, size.width / 430))
+                cg.beginPath()
+                for line in rails {
+                    guard let start = line.first else { continue }
+                    cg.move(to: snapshot.point(for: start))
+                    for coordinate in line.dropFirst() { cg.addLine(to: snapshot.point(for: coordinate)) }
+                }
+                cg.strokePath()
+            }
+            if let poster {
+                poster.draw(geometry, on: snapshot, context: cg, size: snapshotSize)
+                return
+            }
+            for ride in geometry.routes {
                 guard let color = UIColor(railHex: ride.colorHex) else { continue }
                 cg.setStrokeColor(color.cgColor)
-                let lineWidth = max(2, min(size.width, size.height) / 180)
+                let lineWidth = max(2, min(size.width, size.height) / 180, rails.isEmpty ? 0 : size.width / 170)
                 cg.setLineWidth(lineWidth)
-                let unproven = ride.unprovenSegmentIndices
-                for segment in ride.segments where segment.coordinates.count > 1 {
-                    // Unproven sections keep the map's dotted mark here too.
-                    cg.setLineDash(phase: 0, lengths: unproven.contains(segment.segmentIndex)
-                        ? RailStyle.historyDot(atScale: lineWidth / RailStyle.dashReferenceWidth)
-                            .map { CGFloat(truncating: $0) }
-                        : [])
-                    let points = segment.coordinates.map {
-                        snapshot.point(for: CLLocationCoordinate2D(
-                            latitude: $0.lat, longitude: $0.lon))
+                // Each proven span is a separate path. Gaps never get a straight connector.
+                cg.beginPath()
+                for line in ride.lines {
+                    guard let start = line.first else { continue }
+                    cg.move(to: snapshot.point(for: start))
+                    for coordinate in line.dropFirst() {
+                        cg.addLine(to: snapshot.point(for: coordinate))
                     }
-                    cg.beginPath()
-                    cg.move(to: points[0])
-                    for point in points.dropFirst() { cg.addLine(to: point) }
-                    cg.strokePath()
                 }
+                cg.strokePath()
             }
             if let name {
                 let font = UIFont.systemFont(ofSize: max(12, min(size.width, size.height) / 24),
@@ -145,6 +238,25 @@ enum StatisticsMapSnapshot {
                                         withAttributes: attributes)
             }
         }
+    }
+
+    /// Only the current physical network inside the journey's map frame.
+    /// Cull and simplify before projecting onto the snapshot on the UI thread.
+    @concurrent static func networkLines(region: String?, in rect: MKMapRect) async -> [[CLLocationCoordinate2D]] {
+        guard let region, !rect.isNull, let pack = RailPackStore.shared.entry(for: region)?.pack else { return [] }
+        let bounds = Rect2(minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY)
+        let lod = rect.width > 500_000 ? 0 : 1
+        var result: [[CLLocationCoordinate2D]] = []
+        for slot in 0..<pack.nSecSlots {
+            guard !Task.isCancelled else { return [] }
+            guard pack.hasSection(slot), pack.sectionBounds(slot).intersects(bounds) else { continue }
+            let points = pack.alignedSubPolyline(sec: slot, loCm: 0,
+                hiCm: Int(pack.sectionLengthCm(Int32(slot))), reversed: false, lod: lod)
+            if points.count > 1 {
+                result.append(points.map { MKMapPoint(x: $0.x, y: $0.y).coordinate })
+            }
+        }
+        return result
     }
 
     private static func placeholder(

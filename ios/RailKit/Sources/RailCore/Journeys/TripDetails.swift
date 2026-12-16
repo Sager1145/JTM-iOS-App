@@ -106,17 +106,15 @@ public struct Ticket: Codable, Equatable, Sendable {
         seat == nil && seatClass == nil && fare == nil && currency == nil && kind == nil
     }
 
-    /// Currencies accepted for a region code (`jp`, `tw`, `hk`, `mo`, `kr`,
-    /// `cn`). A missing or unknown region accepts the union.
+    /// Currencies accepted for a region code (`jp`, `tw`, `hk`, `mo`).
+    /// A missing or unknown region accepts the union.
     public static func currencies(forRegion region: String?) -> Set<String> {
         switch region?.lowercased() {
         case "jp": ["JPY"]
         case "tw": ["TWD"]
         case "hk": ["HKD"]
         case "mo": ["MOP", "HKD"]
-        case "kr": ["KRW"]
-        case "cn": ["CNY"]
-        default: ["JPY", "TWD", "HKD", "MOP", "KRW", "CNY"]
+        default: ["JPY", "TWD", "HKD", "MOP"]
         }
     }
 

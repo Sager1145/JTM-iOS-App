@@ -20,12 +20,13 @@ struct EditorVehicleSection: View, JourneyEditorLabelling {
                                  source: model.filledBy[.vehicleType]) {
                     Text(model.draft.vehicleType.flatMap { $0.isEmpty ? nil : $0 }
                          ?? text("vehicleAdd", fallback: "Add"))
-                        .foregroundStyle(missing.vehicleType ? Color.accentColor : Color.primary)
+                        .foregroundStyle(missing.vehicleType ? RailPalette.accent : Color.primary)
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
             .accessibilityIdentifier("newTripVehicleType")
+            .id(EditorAnchor.vehicle.rawValue)
             if model.draft.vehicleType?.isEmpty ?? true, let suggested = suggestions[.vehicleType] {
                 EditorSuggestionChip(value: suggested, identifier: "newTripSuggestVehicle") {
                     model.optionalText(.vehicleType, \.vehicleType).wrappedValue = suggested
@@ -84,7 +85,7 @@ struct EditorVehicleSection: View, JourneyEditorLabelling {
                     .accessibilityIdentifier("newTripNeedsDetails")
             }
         } header: {
-            Text(text("vehicle", fallback: "Train and car"))
+            EditorSectionHeading(text("vehicle", fallback: "Train and car"), "tram.fill")
         }
     }
 
@@ -95,7 +96,7 @@ struct EditorVehicleSection: View, JourneyEditorLabelling {
     ) -> some View {
         VStack(alignment: .leading, spacing: RailSpacing.labelValueGap) {
             HStack(spacing: RailSpacing.s4) {
-                Text(title).railText(.tertiary).lineLimit(1)
+                Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(2)
                 if model.filledBy[field] != nil {
                     Image(systemName: model.filledBy[field]?.symbol ?? "")
                         .font(.caption2)
@@ -141,7 +142,7 @@ struct EditorCarNumbersView: View, JourneyEditorLabelling {
             }
         }
         .navigationTitle(text("carNumbers", fallback: "Car numbers"))
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
     }
 }
 
@@ -168,6 +169,7 @@ struct EditorTicketSection: View, JourneyEditorLabelling {
                         .accessibilityIdentifier("newTripSeatClass")
                 }
             }
+            .id(EditorAnchor.ticket.rawValue)
             EditorCompactRow(title: text("fare", fallback: "Fare"), source: model.filledBy[.fare]) {
                 HStack(spacing: RailSpacing.s4) {
                     EditorInlineTextField(title: "0", text: model.fareText, keyboard: .numberPad)
@@ -177,21 +179,23 @@ struct EditorTicketSection: View, JourneyEditorLabelling {
                     }
                 }
             }
-            EditorCompactRow(title: text("ticketKind", fallback: "Ticket"), source: model.filledBy[.ticketKind]) {
-                Picker(text("ticketKind", fallback: "Ticket"), selection: model.readerBinding(
+            let kindTitle = text("ticketKind", fallback: "Ticket")
+            let unset = text("ticketKindNone", fallback: "Not set")
+            NavigationLink {
+                TripChoiceList(title: kindTitle, values: [""] + kindOptions, selection: model.readerBinding(
                     .ticketKind, get: { model.draft.ticket?.kind ?? "" },
                     set: { value in model.updateTicket { $0.kind = value.isEmpty ? nil : value } })) {
-                    Text(text("ticketKindNone", fallback: "Not set")).tag("")
-                    ForEach(kindOptions, id: \.self) { kind in
-                        Text(kindLabel(kind)).tag(kind)
-                    }
+                    $0.isEmpty ? unset : kindLabel($0)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .accessibilityIdentifier("newTripTicketKind")
+            } label: {
+                EditorCompactRow(title: kindTitle, source: model.filledBy[.ticketKind]) {
+                    Text(model.draft.ticket?.kind.flatMap { $0.isEmpty ? nil : kindLabel($0) } ?? unset)
+                        .foregroundStyle(.primary)
+                }
             }
+            .accessibilityIdentifier("newTripTicketKind")
         } header: {
-            Text(text("ticket", fallback: "Ticket"))
+            EditorSectionHeading(text("ticket", fallback: "Ticket"), "ticket")
         }
     }
 

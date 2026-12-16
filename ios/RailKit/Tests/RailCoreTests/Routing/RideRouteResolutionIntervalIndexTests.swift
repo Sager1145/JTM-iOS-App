@@ -3,7 +3,7 @@ import Testing
 @testable import RailCore
 
 /// The official-interval index only serves `RouteSolver.solveOfficialInterval`,
-/// which answers for tw/hk/mo/cn alone. Japan must never pay to build it.
+/// which answers for tw/hk/mo alone. Japan must never pay to build it.
 struct RideRouteResolutionIntervalIndexTests {
     private let a = Coordinate(lon: 139, lat: 35)
     private let bend = Coordinate(lon: 139.01, lat: 35.0008)
@@ -21,7 +21,7 @@ struct RideRouteResolutionIntervalIndexTests {
     }
 
     @Test("Official-interval countries still build the index on the legacy path",
-          .mainlandChinaEnabled, arguments: ["tw", "hk", "mo", "cn"])
+          arguments: ["tw", "hk", "mo"])
     func officialCountriesBuildIntervalIndex(country: String) throws {
         let source = inputs()
         var resolution = RideRouteResolution(inputs: source, country: country)

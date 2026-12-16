@@ -33,17 +33,15 @@ enum ArrayGeneration {
 /// `RailWorkspaceView` is one struct, and everything it shows is a computed
 /// property on it. That is legible, and it means a single body evaluation asks
 /// the same expensive question several times: on the search destination
-/// `filteredDays` runs three times over — once for the header's count, once
-/// for the list, once for `playbackScope`, which the play button's `disabled`
-/// reads — and `filteredDays` with a query is a locale-aware substring search
+/// `filteredDays` runs more than once over — once for the header's count and
+/// once for the list — and `filteredDays` with a query is a locale-aware substring search
 /// over every field of every journey. Measured over the national sample in
-/// release (`ios/tools/bench`, Apple silicon): **4.9 ms per pass**, so 15 ms
-/// of a frame spent answering one question three times.
+/// release (`ios/tools/bench`, Apple silicon): **4.9 ms per pass**, so a
+/// frame spent answering one question more than once.
 ///
 /// A body evaluation is not a rare event. A sheet drag is one per frame; so
-/// was every published playback tick until the transport moved into its own
-/// view. `todayByRegion` builds five `Calendar`s per call and is called twice
-/// by `launchRegion` alone.
+/// was every published store update. `todayByRegion` builds four `Calendar`s
+/// per call and is called twice by `launchRegion` alone.
 ///
 /// ## Why a class, and why writing to it inside `body` is safe
 ///
@@ -104,7 +102,7 @@ final class WorkspaceDerived {
         return value
     }
 
-    // MARK: - what day it is, on five clocks
+    // MARK: - what day it is, on four clocks
 
     // `todayByRegion` used to be memoised here. It moved to ``RegionToday``,
     // which is reachable from every view that asks rather than only from this
@@ -122,27 +120,35 @@ final class WorkspaceDerived {
     }
 
     private var upcomingKey: UpcomingKey?
-    private var upcomingValue: [Train] = []
-    /// The same answer as a set of ids — what the Upcoming destination's map
-    /// filter wants, and the reason this returns a pair the way
-    /// ``statisticsScope(trains:region:date:)`` does: the list and the
-    /// map ask the same question of the same pass.
-    private var upcomingIDs: Set<String> = []
+    /// The map, date dividers and list share the same filtered rides. Group
+    /// only on a cache miss, never on the minute tick for overdue markers.
+    struct Upcoming {
+        let trains: [Train]
+        let ids: Set<String>
+        let days: [JourneyDay]
+
+        init(_ trains: [Train]) {
+            self.trains = trains
+            ids = Set(trains.map(\.id))
+            let buckets = Dictionary(grouping: trains, by: Dates.trainDate)
+            days = Dates.availableDates(trains).map { JourneyDay(date: $0, trains: buckets[$0] ?? []) }
+        }
+    }
+    private var upcomingValue = Upcoming([])
 
     func upcoming(
         trains: [Train], today: [Region: String], region: Region?, date: String,
         compute: () -> [Train]
-    ) -> (trains: [Train], ids: Set<String>) {
+    ) -> Upcoming {
         if let upcomingKey, upcomingKey.today == today,
            upcomingKey.region == region, upcomingKey.date == date,
            ArrayGeneration.same(upcomingKey.trains, trains) {
-            return (upcomingValue, upcomingIDs)
+            return upcomingValue
         }
-        upcomingValue = compute()
-        upcomingIDs = Set(upcomingValue.map(\.id))
+        upcomingValue = Upcoming(compute())
         upcomingKey = UpcomingKey(
             trains: trains, today: today, region: region, date: date)
-        return (upcomingValue, upcomingIDs)
+        return upcomingValue
     }
 
     // MARK: - the map's trip cap (MapTripCap)
@@ -158,40 +164,33 @@ final class WorkspaceDerived {
         return idsValue
     }
 
-    private var capKey: (rides: [RiddenRouteStore.DrawnRide], selected: String?)?
-    private var capValue: [RiddenRouteStore.DrawnRide] = []
+    private var previewKey: (trains: [Train], scope: JourneyGroupPreview)?
+    private var previewValue: [Train] = []
 
-    /// At most ``MapTripCap/limit`` rides, the selected one first, then the
-    /// most recent. Recomputed only when the scoped rides or the selection
-    /// change; under the cap it is the input array itself.
-    func cappedRides(
-        _ rides: [RiddenRouteStore.DrawnRide], selectedID: String?, trains: [Train]
-    ) -> [RiddenRouteStore.DrawnRide] {
-        guard rides.count > MapTripCap.limit else { return rides }
-        if let capKey, ArrayGeneration.same(capKey.rides, rides) {
-            // A new selection that was already drawn changes nothing: keep the
-            // same array so the map stays on its identity fast path.
-            if capKey.selected == selectedID
-                || selectedID.map({ id in capValue.contains { $0.id == id } }) ?? true {
-                return capValue
-            }
+    func previewTrains(_ trains: [Train], scope: JourneyGroupPreview) -> [Train] {
+        if let previewKey, previewKey.scope == scope, ArrayGeneration.same(previewKey.trains, trains) {
+            return previewValue
         }
-        let dates = MapTripCap.dates(trains)
-        capValue = MapTripCap.capped(rides, id: \.id, selectedID: selectedID, dates: dates)
-        capKey = (rides, selectedID)
-        return capValue
+        previewValue = trains.filter(scope.includes)
+        previewKey = (trains, scope)
+        return previewValue
     }
 
-    private var queueKey: [Train]?
-    private var queueValue: [Train] = []
+    private var scopedTrainsKey: (trains: [Train], ids: Set<String>)?
+    private var scopedTrainsValue: [Train] = []
 
-    /// Playback's queue through the same cap, once per queue generation.
-    func cappedQueue(_ queue: [Train]) -> [Train] {
-        guard queue.count > MapTripCap.limit else { return queue }
-        if let queueKey, ArrayGeneration.same(queueKey, queue) { return queueValue }
-        queueValue = MapTripCap.capped(queue, id: \.id, selectedID: nil, dates: MapTripCap.dates(queue))
-        queueKey = queue
-        return queueValue
+    /// Memoised `trains.filter { ids.contains($0.id) }` so repeated SwiftUI
+    /// `body` evaluations (e.g. sheet drags) return the exact same array buffer
+    /// and hit `ArrayGeneration.same` O(1) in `RailWorkspaceView.metalTripTrains`.
+    func trains(_ trains: [Train], scopedTo ids: Set<String>) -> [Train] {
+        if let scopedTrainsKey,
+           scopedTrainsKey.ids == ids,
+           ArrayGeneration.same(scopedTrainsKey.trains, trains) {
+            return scopedTrainsValue
+        }
+        scopedTrainsValue = trains.filter { ids.contains($0.id) }
+        scopedTrainsKey = (trains, ids)
+        return scopedTrainsValue
     }
 
     // MARK: - Upcoming / History partition (UI reorganization pass 3)
@@ -201,8 +200,9 @@ final class WorkspaceDerived {
         let ahead: Set<String>
         let wantsAhead: Bool
     }
-    private var listDaysKey: ListDaysKey?
-    private var listDaysValue: [ItineraryStore.Loaded.Day] = []
+    // Search, filtered list and header can have different inputs in one update.
+    // Keep their day buffers stable so search does not restart as the list draws.
+    private var listDaysCache: [(key: ListDaysKey, days: [ItineraryStore.Loaded.Day])] = []
 
     /// One list's days (Upcoming or History), held so the SAME array comes
     /// back until the store or the today line changes — the journey search
@@ -211,17 +211,19 @@ final class WorkspaceDerived {
     func listDays(
         _ days: [ItineraryStore.Loaded.Day], ahead: Set<String>, wantsAhead: Bool
     ) -> [ItineraryStore.Loaded.Day] {
-        if let listDaysKey, listDaysKey.wantsAhead == wantsAhead, listDaysKey.ahead == ahead,
-           ArrayGeneration.same(listDaysKey.days, days) {
-            return listDaysValue
-        }
-        listDaysValue = days.compactMap { day in
+        if ahead.isEmpty { return wantsAhead ? [] : days }
+        if let hit = listDaysCache.first(where: {
+            $0.key.wantsAhead == wantsAhead && ArrayGeneration.same($0.key.days, days) && $0.key.ahead == ahead
+        }) { return hit.days }
+        let value = days.compactMap { day -> ItineraryStore.Loaded.Day? in
             var day = day
             day.trains = day.trains.filter { ahead.contains($0.id) == wantsAhead }
             return day.trains.isEmpty ? nil : day
         }
-        listDaysKey = ListDaysKey(days: days, ahead: ahead, wantsAhead: wantsAhead)
-        return listDaysValue
+        let key = ListDaysKey(days: days, ahead: ahead, wantsAhead: wantsAhead)
+        listDaysCache.insert((key, value), at: 0)
+        if listDaysCache.count > 4 { listDaysCache.removeLast() }
+        return value
     }
 
     private struct AheadKey {
@@ -287,54 +289,6 @@ final class WorkspaceDerived {
         scopeIDs = Set(scopeValue.map(\.id))
         scopeKey = ScopeKey(memberIDs: memberIDs, areaKey: areaKey, dates: dates, groupID: groupID, year: year, trains: trains, region: region, date: date)
         return (scopeValue, scopeIDs)
-    }
-
-    // MARK: - geometry-aware statistics membership
-
-    private var ridesDigestKey: [RiddenRouteStore.DrawnRide]?
-    private var ridesDigestValue = 0
-
-    private func ridesDigest(_ rides: [RiddenRouteStore.DrawnRide]) -> Int {
-        if let ridesDigestKey, ArrayGeneration.same(ridesDigestKey, rides) {
-            return ridesDigestValue
-        }
-        var hasher = Hasher()
-        hasher.combine(rides.count)
-        for ride in rides {
-            hasher.combine(ride.id)
-            hasher.combine(ride.geometryDigest)
-        }
-        ridesDigestValue = hasher.finalize()
-        ridesDigestKey = rides
-        return ridesDigestValue
-    }
-
-    private struct MemberIDsKey {
-        let scopeKey: String
-        let trains: [Train]
-        let ridesDigest: Int
-    }
-
-    private var memberIDsKey: MemberIDsKey?
-    private var memberIDsValue: Set<String> = []
-    private var memberIDsGeneration = 0
-
-    /// Geometry-aware scope membership and a generation suitable for downstream memo keys.
-    func memberIDs(
-        scope: StatisticsScope, trains: [Train], rides: [RiddenRouteStore.DrawnRide]
-    ) -> (ids: Set<String>, key: Int) {
-        let digest = ridesDigest(rides)
-        if let memberIDsKey, memberIDsKey.scopeKey == scope.key,
-           memberIDsKey.ridesDigest == digest,
-           ArrayGeneration.same(memberIDsKey.trains, trains) {
-            return (memberIDsValue, memberIDsGeneration)
-        }
-        let ids = Set(scope.filter(trains, rides: rides).map(\.id))
-        RailSignpost.ui.mark("derived.memberIDs", ids.count)
-        if ids != memberIDsValue { memberIDsValue = ids; memberIDsGeneration &+= 1 }
-        memberIDsKey = MemberIDsKey(
-            scopeKey: scope.key, trains: trains, ridesDigest: digest)
-        return (memberIDsValue, memberIDsGeneration)
     }
 
     // MARK: - the drawn rides
@@ -443,7 +397,7 @@ final class WorkspaceDerived {
 
     /// The ids of every journey in one region — the same narrowing the list
     /// applies, so the map under All Journeys draws what that list holds
-    /// (§4.2) rather than five networks under a one-region list.
+    /// (§4.2) rather than four networks under a one-region list.
     func trainIDs(inRegion region: Region, in trains: [Train]) -> Set<String> {
         if let regionScopeKey, regionScopeKey.region == region,
            ArrayGeneration.same(regionScopeKey.trains, trains) {

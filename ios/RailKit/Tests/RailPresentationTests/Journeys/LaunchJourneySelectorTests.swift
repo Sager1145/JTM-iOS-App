@@ -30,7 +30,6 @@ struct LaunchJourneySelectorTests {
         "tw": "2026-08-29",
         "hk": "2026-08-29",
         "mo": "2026-08-29",
-        "kr": "2026-08-29",
     ]
 
     private func first(in trains: [Train]) -> Train? {
@@ -53,9 +52,9 @@ struct LaunchJourneySelectorTests {
         let later = train(
             "tw-later", date: "2026-09-03", region: "tw", departure: "09:00")
         let first = train(
-            "kr-first", date: "2026-08-30", region: "kr", departure: "10:00")
+            "hk-first", date: "2026-08-30", region: "hk", departure: "10:00")
 
-        #expect(self.first(in: [later, first])?.id == "kr-first")
+        #expect(self.first(in: [later, first])?.id == "hk-first")
     }
 
     @Test("departure time orders journeys on the same future date")
@@ -73,7 +72,7 @@ struct LaunchJourneySelectorTests {
         let history = train(
             "history", date: "2020-01-01", region: "jp", departure: "08:00")
         let future = train(
-            "future", date: "2026-09-01", region: "kr", departure: "08:00")
+            "future", date: "2026-09-01", region: "hk", departure: "08:00")
 
         #expect(first(in: [history, future])?.id == "future")
     }

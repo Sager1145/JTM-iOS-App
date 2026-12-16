@@ -79,7 +79,6 @@ actor RideStorage {
             throw RideLibrary.LibraryError.missingSample(resource)
         }
         let store = try JSONDecoder().decode(TrainStore.self, from: Data(contentsOf: url))
-        for train in store.trains { try TrainValidation.validateSupportedRegions(train) }
         return store
     }
 
@@ -93,7 +92,6 @@ actor RideStorage {
             return TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [])
         }
         let store = try JSONDecoder().decode(TrainStore.self, from: Data(contentsOf: url))
-        for train in store.trains { try TrainValidation.validateSupportedRegions(train) }
         return upgraded(store)
     }
 
@@ -149,7 +147,7 @@ actor RideStorage {
             return upgradeOnce(train)
         }
         guard zip(store.trains, trains).contains(where: identityFieldsChanged) else { return }
-        try? writeStore(TrainStore(schemaVersion: store.schemaVersion, trains: trains))
+        _ = try? writeStore(TrainStore(schemaVersion: store.schemaVersion, trains: trains))
     }
 
     /// Outputs of earlier upgrades by train id. A train that is already such an
@@ -183,7 +181,6 @@ actor RideStorage {
     func writeStore(_ store: TrainStore) throws -> Date {
         var store = store
         store.trains = store.trains.map(upgradeOnce)
-        for train in store.trains { try TrainValidation.validateSupportedRegions(train) }
         try createDirectory()
         // The settle upgrade and the itinerary commit both write the same
         // bytes; the second one finds them already on disk and stops here.
@@ -202,7 +199,6 @@ actor RideStorage {
     }
 
     func writeBackup(_ store: TrainStore, meta: RideLibrary.Backup) throws {
-        for train in store.trains { try TrainValidation.validateSupportedRegions(train) }
         try createDirectory()
         let previous = try currentBackupGeneration()
         let generation = BackupGeneration(id: UUID())
@@ -279,7 +275,6 @@ actor RideStorage {
                   let store = try? JSONDecoder().decode(TrainStore.self, from: data)
             else { continue }
             for train in store.trains {
-                try TrainValidation.validateSupportedRegions(train)
                 var copy = train
                 copy.region = region.code
                 // Two regions could have written the same id — nothing stopped
@@ -301,7 +296,6 @@ actor RideStorage {
             return nil
         }
         let store = TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: trains)
-        for train in store.trains { try TrainValidation.validateSupportedRegions(train) }
         try writeExport(store, to: storeURL())
         FileManager.default.createFile(atPath: marker.path, contents: nil)
         return Date()

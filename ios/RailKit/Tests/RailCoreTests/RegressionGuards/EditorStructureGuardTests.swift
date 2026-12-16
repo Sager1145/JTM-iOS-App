@@ -1,6 +1,5 @@
 import Foundation
 import RailTestSupport
-import RailTestSupport
 import Testing
 
 /// Source-structure guards for the journey editor and the timetable pages
@@ -12,12 +11,15 @@ struct RegressionGuardEditorStructure {
         try SourceFiles.text("RailMap/JourneyEditor/\(name)")
     }
 
-    @Test func theEditorPushesItsSearchableListsAndKeepsOneSheetForFillDetails() throws {
+    @Test func theEditorPushesListsAndQuickFillInsideThePanel() throws {
         let editor = try Self.editor("JourneyEditorView.swift")
         #expect(!editor.contains(".sheet(item: $model.picking)"))
         #expect(!editor.contains(".sheet(isPresented: $model.showsVehiclePicker)"))
         let fill = try Self.editor("EditorFillDetailsSheet.swift")
-        #expect(!fill.contains(".sheet(isPresented: $model.showsCompletion)"))
+        #expect(editor.contains(".navigationDestination(isPresented: $model.showsFillDetails)"))
+        #expect(editor.contains(".navigationDestination(isPresented: $model.showsTicketScan)"))
+        #expect(fill.contains(".navigationDestination(isPresented: $model.showsTimetablePicker)"))
+        #expect(fill.contains(".navigationDestination(isPresented: $model.showsCompletion)"))
     }
 
     @Test func saveErrorsLiveInTheStatusRowNotAtTheBottomOfTheForm() throws {
@@ -40,9 +42,11 @@ struct RegressionGuardEditorStructure {
         #expect(details.contains("LabeledContent(localization.countryText(\"field.id\""))
     }
 
-    @Test func theCompletionPageResetsWhenTheFillSheetGoesAway() throws {
-        let fill = try Self.editor("EditorFillDetailsSheet.swift")
-        #expect(fill.contains(".onDisappear { model.showsCompletion = false }"))
+    @Test func nestedPagesResetWhenFillDetailsCloses() throws {
+        let editor = try Self.editor("JourneyEditorView.swift")
+        #expect(editor.contains(".onChange(of: model.showsFillDetails)"))
+        #expect(editor.contains("model.showsCompletion = false"))
+        #expect(editor.contains("model.showsTimetablePicker = false"))
     }
 
     @Test func scrollAnchorsAreOnRowsNotSections() throws {

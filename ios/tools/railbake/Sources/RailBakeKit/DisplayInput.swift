@@ -12,7 +12,7 @@ import RailPresentation
 ///
 /// Also read here: `{region}.display-history.json` when present, for the date span each part
 /// carries (a region without one has no dated parts). Which spans draw, and solid or dashed, is
-/// decided on the device by the era; the pack only stores the spans.
+/// decided on the device by the era; the spans are carried through for that decision.
 public enum DisplayInput {
 
     /// A half-open day range in the topology file's day numbers (`RailTopologyFormat.dayNumber`).

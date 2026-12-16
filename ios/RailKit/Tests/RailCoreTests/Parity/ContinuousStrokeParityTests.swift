@@ -6,7 +6,7 @@ import Testing
 /// `RailCore.ContinuousStroke` against `port-fixtures/continuous-stroke.json`.
 ///
 /// Every expected answer is what `rail-stroke.js` returns today, produced by
-/// calling its exported functions over real North American parts projected at
+/// calling its exported functions over real parts projected at
 /// several zooms and over synthetic probes for the branches a real corridor
 /// may not reach. Pixel space in, pixel space out, compared to 1e-6 px.
 struct ContinuousStrokeParityTests {

@@ -5,7 +5,7 @@ import os
 
 import UniformTypeIdentifiers
 
-/// Owns the shared stores, map controller and playback transport for all destinations.
+/// Owns the shared stores and map controller for all destinations.
 /// The resident workspace preserves these objects while navigation and scope change.
 struct AppShell: View {
     let localization: AppLocalization
@@ -26,8 +26,6 @@ struct AppShell: View {
     /// Hidden regions, years and months: one scope for the map, the lists
     /// and Stats (see ``TripHideFilter``).
     @State private var tripHide = TripHideFilter(storageID: AppShell.launchStorageID)
-    /// One transport for the whole app. See the type note above.
-    @State private var playback = PlaybackController()
     /// Published into the environment rather than passed down: the two places
     /// that care are the settings panel that edits these numbers and the map
     /// that draws with them, and they sit in different branches of the tree.
@@ -54,7 +52,7 @@ struct AppShell: View {
     /// networks and has not been asked to narrow to one.
     ///
     /// `"all"` is the exception, and it is a real one rather than a label:
-    /// the five networks are geographically disjoint, so their indexes can be
+    /// the four networks are geographically disjoint, so their indexes can be
     /// laid side by side into a single denominator and a single set of
     /// category rows. See `EdgeIndexCache.merged`.
     @AppStorage("region-scope") private var regionScopeCode = Self.allRegionsCode
@@ -121,7 +119,6 @@ struct AppShell: View {
             library: library,
             riddenRoutes: riddenRoutes,
             controller: mapController,
-            playback: playback,
             statistics: mileageStatistics,
             regionScope: regionScope,
             statisticsArea: statisticsArea,
@@ -129,6 +126,7 @@ struct AppShell: View {
             appearance: $appearance
         )
         .background { presentationHost.anchor }
+        .tint(RailPalette.accent)
         .environment(presentationHost)
         .environment(\.searchPreferences, preferences)
         .environment(localization)
@@ -136,7 +134,6 @@ struct AppShell: View {
         .environment(displaySettings)
         .environment(itineraries)
         .environment(riddenRoutes)
-        .environment(riddenRoutes.lineDetector)
         .environment(tripHide)
         // A phone that is short of memory ends the app outright. The decoded
         // packages and indexes held for speed are pure memos of bundled
@@ -147,16 +144,14 @@ struct AppShell: View {
             // holds or shows leave the network store first.
             network.trimForMemoryPressure()
             Task.detached(priority: .utility) {
-                await RiddenRouteStore.releaseCachesForMemoryPressure()
-                await EdgeIndexCache.shared.releaseForMemoryPressure()
-                // Non-routing display networks go first; jp stays resident.
+                RailPackStore.shared.purgeMemory()
                 await DisplayNetworkCache.shared.releaseForMemoryPressure()
             }
         }
         .task {
             Task.detached(priority: .utility) {
                 _ = TrainServicePatterns.patterns
-                _ = TrainServiceBranding.services
+                TrainServiceBranding.prepareIndexes()
                 _ = OperatorIdentity.displayName(code: "", language: "en")
                 _ = JapanAreaGrid.shared.isAvailable
             }
@@ -178,6 +173,8 @@ struct AppShell: View {
                 AppleMapDatum.applySavedVerdict()
                 Task { await AppleMapDatumProbe.run(within: .seconds(30)) }
             }
+            // Load lightweight line/operator badge headers only (no geometry;
+            // MetalRailHost renders precompiled `.railpack` files directly).
             network.loadAll()
             // An empty store never names a region, so the file reader does not
             // start a decode. Preload the default region anyway: imports that
@@ -188,19 +185,6 @@ struct AppShell: View {
                 rule: Region.scopeRule)
             BundledRegistry.preload(regions: [launchRegion])
             itineraries.load(from: library)
-            // Playback bakes its station names when it compiles a path, so it
-            // needs the readings tables rather than only the records. See
-            // `PlaybackController.localization`.
-            playback.localization = localization
-        }
-        .task(id: routeLoadKey) {
-            guard let loaded = itineraries.loaded else {
-                riddenRoutes.clear()
-                return
-            }
-            riddenRoutes.load(
-                trains: loaded.trains,
-                preferredTrainID: itineraries.lastViewedTrainID)
         }
         // Keyed on the destination as well as on the record, because these
         // numbers are the most expensive thing the app can be asked for and
@@ -228,12 +212,11 @@ struct AppShell: View {
         // and `EdgeIndexCache` holds the indexes for the life of the process.
         .task(id: StatisticsLoadTrigger(shows: selection == .stats, key: statisticsLoadKey)) {
             guard selection == .stats, let loaded = itineraries.loaded else { return }
-            guard !riddenRoutes.isLoading, riddenRoutes.hasSettledRoutes(in: loaded.trains, matching: { _ in true }) else { return }
-            // Stats follow the hidden regions and months, like the map and
-            // the lists: one scope everywhere.
-            mileageStatistics.load(
-                scope: StatisticsScope(region: regionScope.wrappedValue, area: statisticsArea.wrappedValue),
-                trains: tripHide.scoped(loaded).trains, rides: riddenRoutes.rides)
+            // Stats and the map share visible records and compiled journey references.
+            await mileageStatistics.load(
+                region: regionScope.wrappedValue, area: statisticsArea.wrappedValue,
+                trains: tripHide.scoped(loaded).trains,
+                reload: riddenRoutes.reloadsFinished)
         }
 #if DEBUG
         // Test control channel (railmap-test:// URLs and the container inbox).
@@ -255,25 +238,27 @@ struct AppShell: View {
             let log = Logger(subsystem: RailSignpost.subsystem, category: "harness")
             @MainActor func settled() async {
                 for _ in 0..<2400 {
-                    if case .loading = riddenRoutes.state {} else if !riddenRoutes.requestedIsEmpty { return }
+                    if itineraries.loaded != nil, riddenRoutes.routesSettled { return }
                     try? await Task.sleep(for: .milliseconds(250))
                 }
             }
             await settled()
-            log.notice("reloadAll ready rides=\(riddenRoutes.rides.count, privacy: .public)")
+            log.notice("reloadAll ready rides=\(UserTripTileStore.shared.snapshot().count, privacy: .public)")
             for run in 1...runs {
                 let started = ContinuousClock.now
-                await riddenRoutes.reloadAll(mode: force ? .rebuild : .repair)
-                if run == 1, let stopAfter {
+                let trains = itineraries.loaded?.trains ?? []
+                let stopper = Task { @MainActor in
+                    guard run == 1, let stopAfter else { return }
                     try? await Task.sleep(for: .milliseconds(stopAfter))
-                    let progress = riddenRoutes.reloadProgress
+                    guard !Task.isCancelled, let progress = riddenRoutes.reloadProgress else { return }
                     riddenRoutes.cancelReloadAll()
-                    log.notice("reloadAll run=\(run, privacy: .public) stopped done=\(progress?.done ?? -1, privacy: .public)/\(progress?.total ?? -1, privacy: .public)")
-                    continue
+                    log.notice("reloadAll run=\(run, privacy: .public) stopped done=\(progress.done, privacy: .public)/\(progress.total, privacy: .public)")
                 }
+                await riddenRoutes.reloadAll(mode: force ? .rebuild : .repair, trains: trains)
+                stopper.cancel()
                 await settled()
                 let elapsed = ContinuousClock.now - started
-                log.notice("reloadAll run=\(run, privacy: .public) ms=\(Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000), privacy: .public) rides=\(riddenRoutes.rides.count, privacy: .public)")
+                log.notice("reloadAll run=\(run, privacy: .public) ms=\(Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000), privacy: .public) rides=\(UserTripTileStore.shared.snapshot().count, privacy: .public)")
             }
             log.notice("reloadAll finished")
         }
@@ -316,6 +301,8 @@ struct AppShell: View {
         // `AppLocalization.variantKey`), so the launch value has to be pushed
         // rather than assumed to already agree.
         .onChange(of: regionScopeCode, initial: true) { _, code in
+            // A startup scope can change before the initial observation is delivered.
+            guard code == regionScopeCode else { return }
             if code != Region.jp.rawValue { statisticsAreaCode = "" }
             // The eleven country-variant catalog keys — 捷運 / 地下鐵 and the
             // rest — all belong to the statistics vocabulary, so they follow
@@ -361,9 +348,8 @@ struct AppShell: View {
     /// an import can overwrite one under the id it already had — so a key made
     /// of ids and visibility says "nothing changed" for edits that changed
     /// everything the map draws. The list then showed the new record while the
-    /// map drew the old line in the old colour, playback followed the old
-    /// path, and the statistics counted the old stops, until something else
-    /// happened to move the key.
+    /// map drew the old line in the old colour and the statistics counted the
+    /// old stops, until something else happened to move the key.
     ///
     /// `[Train]` is `Equatable`, so this is exact rather than a proxy for
     /// exactness, and it is cheap where it has to be: SwiftUI compares the id
@@ -377,47 +363,20 @@ struct AppShell: View {
     /// routes, and the second must.
     private var routeLoadKey: [Train]? { itineraries.loaded?.trains }
 
-    /// The same, plus what the statistics additionally depend on: which region
-    /// Passport is reporting on, and the drawn geometry the coverage is
-    /// measured against.
-    ///
-    /// `geometryDigest` rather than `vertexCount`: the digest covers the
-    /// section count, each section's index and each section's canonical WGS84
-    /// coordinates, and it is hashed once when the ride is decoded. Counting
-    /// vertices says "nothing changed" for a route that was re-solved onto a
-    /// different path with the same number of points — the store's own entry
-    /// cache has always keyed on the digest for exactly that reason, and a
-    /// load key that cannot see the change never gives it the chance.
-    ///
-    /// What is NOT here is the date, in any form. Whether a journey counts is
-    /// a stated fact on the record (`ride_segment`, read through
-    /// `RideLedger`), so it moves only when the record does — and the record
-    /// is already in `trains`. A key that carried today as well would re-run
-    /// this load at five midnights a day to produce the same answer.
-    ///
-    /// The key stays deliberately coarse — a colour change still re-keys it —
-    /// because `MileageStatisticsStore.load` now fingerprints its own inputs
-    /// and returns without touching anything when they are unchanged. The
-    /// duty here is to be a SUPERSET of what the numbers depend on; deciding
-    /// whether they actually moved belongs to the store that knows.
+    /// Rebuild geographical membership after an explicit route rebuild
+    /// even if it did not change the saved journey record.
     private var statisticsLoadKey: StatisticsLoadKey {
         StatisticsLoadKey(
-            year: mileageStatistics.selectedYear,
-            groupID: mileageStatistics.selectedJourneyGroupID,
-            dates: mileageStatistics.dateSelection,
-            classification: mileageStatistics.classification,
+            requestRevision: mileageStatistics.requestRevision,
             region: regionScopeCode,
             area: statisticsAreaCode,
             trains: routeLoadKey,
-            ridesGeneration: riddenRoutes.isLoading ? -1 : riddenRoutes.ridesKeyGeneration,
+            ridesGeneration: riddenRoutes.reloadsFinished,
             hidden: "\(tripHide.hiddenRegions.sorted())|\(tripHide.hiddenYears.sorted())|\(tripHide.hiddenMonths.sorted())")
     }
 
     private struct StatisticsLoadKey: Equatable {
-        var year: Int?
-        var groupID: String?
-        var dates: StatisticsDateSelection
-        var classification: MileageStatisticsStore.Classification
+        var requestRevision: Int
         var region: String
         var area: String
         var trains: [Train]?

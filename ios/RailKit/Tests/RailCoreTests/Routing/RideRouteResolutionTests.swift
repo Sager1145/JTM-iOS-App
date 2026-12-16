@@ -199,39 +199,6 @@ struct RideRouteResolutionTests {
         #expect(result.physicalGaps.isEmpty)
     }
 
-    @Test("Name-only stops retain the solver's source station IDs as geometry-matched metadata", .mainlandChinaEnabled)
-    func nameOnlySourceStationIdentitySurvives() throws {
-        let fromCode = "CN-OSM-N1588514426"
-        let toCode = "CN-OSM-N1588514327"
-        let coordinates = [a, bend, b]
-        var from = station(a, code: fromCode)
-        var to = station(b, code: toCode)
-        from.properties["station_name"] = .string("刘沟")
-        to.properties["station_name"] = .string("代湾")
-        let source = inputs([rail(coordinates)], stations: [from, to])
-        let network = try network(source: coordinates, drawn: coordinates,
-                                  stationCodes: [fromCode, toCode])
-        let section = RouteSection(from: "刘沟", to: "代湾")
-        let recorded = Train(id: "name-only-source", date: "2026-10-18", number: "5619",
-            company: "", origin: "刘沟", destination: "代湾", routeSections: [section],
-            stops: [Stop(name: "刘沟", rideSegment: true), Stop(name: "代湾", rideSegment: false)],
-            region: "cn")
-        var resolution = RideRouteResolution(inputs: source, country: "cn",
-            network: .init(network: network, inputs: source))
-        let result = try resolution.resolve(.init(train: recorded))
-
-        #expect(result.disposition == .geometry)
-        #expect(result.expectedSections == [section])
-        let segment = try #require(result.segments.first)
-        #expect(segment.sourceCoordinates == coordinates)
-        #expect(segment.drawnCoordinates == coordinates)
-        let selection = try #require(segment.physicalRoute)
-        #expect(selection.fromStationCode == fromCode)
-        #expect(selection.toStationCode == toCode)
-        #expect(selection.provenance == .matchedGeometry)
-        #expect(selection.intervals.isEmpty)
-    }
-
     @Test("Display-only geometry without known endpoints has no physical selection")
     func unknownDisplayEndpointsStayUnproven() throws {
         let coordinates = [a, bend, b]
@@ -240,38 +207,45 @@ struct RideRouteResolutionTests {
             hints: RouteHints(), network: network, sourceCoordinates: coordinates) == nil)
     }
 
-    @Test("CN source-node paths cannot be redrawn or identified as a nearby untraversed metro", .mainlandChinaEnabled)
-    func sourceNodePathRejectsNearbyCanonicalIdentity() throws {
-        var resolution = try sourceCanonicalFixture()
-        let result = try resolution.resolve(.init(train: unconstrainedTrain(country: "cn")))
-        let segment = try #require(result.segments.first)
-        #expect(result.disposition == .geometry)
-        #expect(result.physicalGaps.isEmpty)
-        #expect(result.sourcePhysicalPathKeys[0]?.contains { $0.hasSuffix("@source-node:osm-node-2") } == true)
-        #expect(segment.sourceCoordinates == [a, bend, b])
-        #expect(segment.drawnCoordinates == [a, bend, b])
-        #expect(segment.physicalRoute == nil)
-    }
+    @Test("A Result rebuilt from cache-payload data keeps its source path keys")
+    func rebuiltResultFromCachePayloadKeepsSourcePathKeys() throws {
+        // The persisted segment payload shape (RiddenRouteStore's
+        // CachedSegment): coordinate pairs plus the section's keys. This
+        // file imports RailCore without @testable, so constructing
+        // Segment/Result here also proves their inits are public — the
+        // access a cache-hit rebuild in the app target depends on.
+        struct Payload: Codable {
+            var segmentIndex: Int
+            var coordinates: [[Double]]
+            var drawnCoordinates: [[Double]]
+            var sourcePhysicalPathKeys: [String]?
+        }
+        let source = [a, bend, b]
+        let drawn = [a, b]
+        let keys = ["edge-1", "edge-2"]
+        let payload = Payload(segmentIndex: 0, coordinates: source.map(\.pair),
+            drawnCoordinates: drawn.map(\.pair), sourcePhysicalPathKeys: keys)
+        let decoded = try JSONDecoder().decode(Payload.self, from: JSONEncoder().encode(payload))
 
-    @Test("A CN canonical line actually traversed by the source-node path keeps its drawing and identity", .mainlandChinaEnabled)
-    func sourceNodePathKeepsMatchingCanonicalIdentity() throws {
-        var resolution = try sourceCanonicalFixture(canonicalIsSource: true)
-        let result = try resolution.resolve(.init(train: unconstrainedTrain(country: "cn")))
-        let segment = try #require(result.segments.first)
-        #expect(segment.sourceCoordinates == [a, bend, b])
-        #expect(segment.drawnCoordinates == [a, Coordinate(lon: 139.01, lat: 35.0015), b])
-        #expect(segment.physicalRoute?.lines.map(\.lineID) == ["cn-rail"])
-        #expect(segment.physicalRoute?.lines.map(\.operatorName) == ["Rail Operator"])
-        #expect(result.physicalGaps.isEmpty)
-    }
+        let segment = RideRouteResolution.Segment(
+            segmentIndex: decoded.segmentIndex, partIndex: 0, from: "A", to: "B",
+            coordinates: decoded.drawnCoordinates.compactMap(Coordinate.init(pair:)),
+            sourceCoordinates: decoded.coordinates.compactMap(Coordinate.init(pair:)),
+            country: "jp", physicalRoute: nil)
+        let result = RideRouteResolution.Result(
+            disposition: .geometry, segments: [segment], physicalGaps: [],
+            expectedSections: [leg("A", "B")], requiresPrecomputedRejection: false,
+            sourcePhysicalPathKeys: decoded.sourcePhysicalPathKeys.map { [0: $0] } ?? [:])
 
-    @Test("CN paths without original node IDs retain the existing canonical display contract", .mainlandChinaEnabled)
-    func unqualifiedPathKeepsLegacyCanonicalDisplay() throws {
-        var resolution = try sourceCanonicalFixture(sourceNodeIDs: false)
-        let result = try resolution.resolve(.init(train: unconstrainedTrain(country: "cn")))
-        let segment = try #require(result.segments.first)
-        #expect(segment.drawnCoordinates == [a, Coordinate(lon: 139.01, lat: 35.0015), b])
-        #expect(segment.physicalRoute?.lines.map(\.lineID) == ["cn-metro"])
+        #expect(segment.sourceCoordinates == source)
+        #expect(segment.drawnCoordinates == drawn)
+        #expect(result.sourcePhysicalPathKeys == [0: keys])
+
+        // A cache file written before the field existed decodes with nil
+        // keys: no retained result for that journey.
+        let legacy = try JSONDecoder().decode(Payload.self, from: Data(
+            #"{"segmentIndex":0,"coordinates":[[139,35],[139.02,35]],"drawnCoordinates":[[139,35],[139.02,35]]}"#.utf8))
+        #expect(legacy.sourcePhysicalPathKeys == nil)
     }
 
     @Test("Other countries retain their existing canonical display contract with source-node paths")
@@ -280,7 +254,7 @@ struct RideRouteResolutionTests {
         let result = try resolution.resolve(.init(train: unconstrainedTrain(country: "jp")))
         let segment = try #require(result.segments.first)
         #expect(segment.drawnCoordinates == [a, Coordinate(lon: 139.01, lat: 35.0015), b])
-        #expect(segment.physicalRoute?.lines.map(\.lineID) == ["cn-metro"])
+        #expect(segment.physicalRoute?.lines.map(\.lineID) == ["metro-line"])
     }
 
     private func unconstrainedTrain(country: String) -> Train {
@@ -290,26 +264,26 @@ struct RideRouteResolutionTests {
         return recorded
     }
 
-    private func sourceCanonicalFixture(country: String = "cn", sourceNodeIDs: Bool = true,
+    private func sourceCanonicalFixture(country: String = "jp", sourceNodeIDs: Bool = true,
                                         canonicalIsSource: Bool = false) throws -> RideRouteResolution {
         let sourceCoordinates = [a, bend, b]
         let drawn = [a, Coordinate(lon: 139.01, lat: 35.0015), b]
         let rail = RouteGraph.SectionFeature(properties: .init(lineName: "National Rail", operator: "Rail Operator",
-            institutionTypeCode: "1", railwayClassCode: "12", trackID: "cn-rail"), lines: [sourceCoordinates],
+            institutionTypeCode: "1", railwayClassCode: "12", trackID: "rail-line"), lines: [sourceCoordinates],
             sourceNodeIDs: sourceNodeIDs ? [["osm-node-1", "osm-node-2", "osm-node-3"]] : nil)
         let metro = RouteGraph.SectionFeature(properties: .init(lineName: "Metro", operator: "Metro Operator",
-            institutionTypeCode: "3", railwayClassCode: "11", trackID: "cn-metro"), lines: [drawn],
+            institutionTypeCode: "3", railwayClassCode: "11", trackID: "metro-line"), lines: [drawn],
             sourceNodeIDs: sourceNodeIDs ? [["osm-node-4", "osm-node-5", "osm-node-6"]] : nil)
         let stations = [(a, "A", 1), (b, "B", 3)].map { coordinate, code, anchor in
             var feature = station(coordinate, code: code, line: "National Rail")
             feature.properties["operator"] = .string("Rail Operator")
-            feature.properties["line_id"] = .string("cn-rail")
+            feature.properties["line_id"] = .string("rail-line")
             feature.properties["railway_class_code"] = .string("12")
             if sourceNodeIDs { feature.properties["source_anchor_node_id"] = .number(Double(anchor)) }
             return feature
         }
         let source = inputs([rail, metro], stations: stations)
-        let id = canonicalIsSource ? "cn-rail" : "cn-metro"
+        let id = canonicalIsSource ? "rail-line" : "metro-line"
         let name = canonicalIsSource ? "National Rail" : "Metro"
         let op = canonicalIsSource ? "Rail Operator" : "Metro Operator"
         let row: [String: Any] = ["id": id, "name": name, "operator": op, "rank": 3,

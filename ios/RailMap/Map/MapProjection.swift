@@ -82,36 +82,6 @@ enum MapProjection {
         return scale
     }
 
-    /// The widest mark ``RailStyle/scale(atZoom:)`` is ever multiplied into, in
-    /// points at full weight.
-    ///
-    /// A bound rather than a measurement, and deliberately generous: it only
-    /// decides how finely the shared factor is rounded, and being too large
-    /// costs a redraw nobody needed while being too small costs a visible step.
-    /// A station bead is 6 pt, a ride stroke with the reader's 線路粗細 at its
-    /// widest and the focus boost on top is under 10, and a playback head is a
-    /// multiple of the bead's radius.
-    private static let widestScaledMark: CGFloat = 12
-
-    /// The shared factor, rounded to the finest step the screen can actually
-    /// show on ``widestScaledMark``.
-    @MainActor
-    static func quantised(_ scale: CGFloat, on mapView: MKMapView) -> CGFloat {
-        let pixel = 1 / max(mapView.traitCollection.displayScale, 1)
-        let step = pixel / widestScaledMark
-        return (scale / step).rounded() * step
-    }
-
-    static func metresPerPixel(zoom: Double, latitude: Double) -> Double {
-        156_543.03392 * cos(latitude * .pi / 180) / pow(2, zoom)
-    }
-
-    /// The box that holds every stroke of these lines, with the margin the
-    /// framing convention wants.
-    static func region(covering lines: [RailNetworkStore.DrawnLine]) -> MKCoordinateRegion? {
-        RailMapController.region(covering: lines.flatMap(\.intervals))
-    }
-
     /// The box that holds these strokes — ``RailMapController/region(covering:)``.
     ///
     /// The controller owns it because the workspace frames strokes as well now

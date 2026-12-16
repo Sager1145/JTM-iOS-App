@@ -10,7 +10,6 @@ struct OperatorIdentityTests {
             "tw.tra": ["台鐵", "臺鐵", "台铁", "TRA", "Taiwan Railway"],
             "tw.taipei-metro": ["台北捷運", "台北捷运", "Taipei Metro", "타이베이 지하철"],
             "hk.mtr": ["港鐵", "港铁", "MTR"],
-            "kr.korail": ["코레일", "KORAIL", "韩国铁道", "韓國鐵道"],
             "jp.toei": ["都営地下鉄", "Toei", "都营地铁"]
         ]
         for (code, names) in cases {
@@ -31,16 +30,14 @@ struct OperatorIdentityTests {
         }
         #expect(OperatorIdentity.englishLabel(code: "jp.jr-east") == "JR East")
         #expect(OperatorIdentity.englishLabel(code: "jp.tokyo-metro") == "Tokyo Metro")
-        #expect(OperatorIdentity.englishLabel(code: "kr.korail") == "Korail")
         #expect(OperatorIdentity.englishLabel(code: "tw.tra") == "Taiwan Railway")
         #expect(OperatorIdentity.englishLabel(code: "hk.mtr") == "MTR")
         #expect(OperatorIdentity.displayName(code: "jp.jr-west", language: "en") == "JR West")
     }
 
-    @Test func everyNonCnOperatorHasAnEnglishLabel() {
-        // cn is excluded because the region is disabled; no allowlist for other regions.
+    @Test func everyOperatorHasAnEnglishLabel() {
         let missing = OperatorIdentity.registry.operators
-            .filter { $0.region != "cn" && OperatorIdentity.englishLabel(code: $0.code) == nil }
+            .filter { OperatorIdentity.englishLabel(code: $0.code) == nil }
             .map(\.code)
         #expect(missing.isEmpty, "Operators without an English label: \(missing)")
     }
@@ -122,7 +119,7 @@ struct OperatorIdentityTests {
                 if !name.isEmpty { sources[name, default: []].insert(source) }
             }
         }
-        for region in ["jp", "tw", "hk", "mo", "kr"] {
+        for region in ["jp", "tw", "hk", "mo"] {
             let data = try #require(json("app/public/rail/\(region)-2025.json") as? [String: Any])
             let lines = try #require(data["lines"] as? [[String: Any]])
             for line in lines {
@@ -130,8 +127,9 @@ struct OperatorIdentityTests {
                 add(line["operatorShort"], source: "compactShort:\(region)")
             }
         }
+        let supportedStationFiles: Set<String> = ["stations.json", "stations-tw.json", "stations-hk.json", "stations-mo.json"]
         let stationFiles = try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "app/data").path)
-            .filter { $0.hasPrefix("stations") && $0.hasSuffix(".json") }
+            .filter { supportedStationFiles.contains($0) }
         #expect(!stationFiles.isEmpty)
         for file in stationFiles {
             let data = try #require(json("app/data/\(file)") as? [String: Any])

@@ -238,7 +238,7 @@ enum RailNetworkStore {
     /// at load time from `RailDisplayNetworkFile.families` — see
     /// `prepareDisplayLine`). `isLandlord` false (tenant): this chain's own
     /// stroke is withheld over the window; the chain is still built whole
-    /// underneath, so a ride or playback can still slice it there.
+    /// underneath, so a ride can still slice it there.
     struct FamilyWindow: Sendable, Hashable {
         let from: Double
         let to: Double
@@ -287,7 +287,7 @@ struct RailDisplayNetworkFile: Decodable, Sendable {
         /// family stroke over the window, in that group's colour
         /// (`RailDisplayNetworkFile.families`); role 1 withholds this
         /// chain's own stroke over the window — the chain is still built
-        /// whole underneath, for a ride or playback to slice, only what the
+        /// whole underneath, for a ride to slice, only what the
         /// network overlay draws there changes. Absent or empty for a chain
         /// with no family collapse.
         var familyWindows: [FamilyWindowRow]?

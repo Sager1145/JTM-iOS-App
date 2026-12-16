@@ -39,47 +39,29 @@ enum MapDateScope {
         }
     }
 
+    /// Local compiled ref indices for the legs outside a partial date selection.
+    /// The solver stores one stop per non-pass call, while segment dates use original stop indices.
+    nonisolated static func dashedRefs(train: Train, trip: CompiledTrip, selected: Set<String>) -> Set<Int> {
+        guard !selected.isEmpty, !selected.contains(Dates.allDates) else { return [] }
+        let span = Dates.daySpan(train)
+        guard !span.breaks.isEmpty, !selected.isDisjoint(with: span.dates),
+              !selected.isSuperset(of: span.dates) else { return [] }
+        let calls = train.stops.indices.filter { train.stops[$0].stopType != "pass_through" }
+        guard calls.count == trip.stops.count else { return [] }
+        var dashed = Set<Int>()
+        for i in calls.indices.dropLast() {
+            let first = Int(trip.stops[i].legOutRef), last = Int(trip.stops[i + 1].legInRef)
+            guard first >= 0, last >= first, last < trip.refs.count,
+                  !selected.contains(Dates.segmentDate(span, segmentIndex: calls[i])) else { continue }
+            dashed.formUnion(first...last)
+        }
+        return dashed
+    }
+
     /// Whether a ride runs on the scoped day at all — `["in", "|date|",
     /// ["get", "dspan"]]`, which is `trainSpansDate` by another spelling.
     static func inScope(_ span: Dates.DaySpan, _ scope: Scope) -> Bool {
         guard scope.isActive else { return true }
         return span.dates.contains(scope.date)
-    }
-
-    /// `_xDaySelector` — the parts of a cross-day ride that run on a day other
-    /// than the selected one, while the ride itself is still in scope.
-    ///
-    /// With no day selected nothing is dashed: there is no other day to
-    /// contrast against, and dashing an overnight ride's second half in the
-    /// combined view would say something about a distinction the reader has
-    /// not drawn.
-    static func isCrossDayContinuation(
-        _ span: Dates.DaySpan, segmentIndex: Int, scope: Scope
-    ) -> Bool {
-        guard scope.isActive, scope.crossDayDash, inScope(span, scope) else { return false }
-        return Dates.segmentDate(span, segmentIndex: segmentIndex) != scope.date
-    }
-
-    /// `chain(["get", "alpha"])` for the two wraps this app has.
-    ///
-    /// The order is the web app's — `selWrap(dateWrap(own))` — and both wraps
-    /// REPLACE the alpha rather than multiplying into it. That is spelled out
-    /// in `_applyDimPaint` for the selection ("NOT multiplied into their
-    /// alpha, or off-date trains would end up dimmer than same-day ones") and
-    /// the date dim behaves the same way, so a ride that is both off-date and
-    /// unselected lands on the selection's flat value rather than on the
-    /// product of the two.
-    ///
-    /// - Parameter own: the mark's own alpha, before any scope is applied —
-    ///   `DisplaySettings.riddenOpacity` for a ride's stroke, the record's own
-    ///   alpha for a dot.
-    static func alpha(
-        own: CGFloat, span: Dates.DaySpan, scope: Scope,
-        isSelected: Bool, hasSelection: Bool
-    ) -> CGFloat {
-        var value = own
-        if scope.isActive, !inScope(span, scope) { value = scope.dimOpacity }
-        guard hasSelection else { return value }
-        return isSelected ? 1 : RailStyle.selectDim
     }
 }

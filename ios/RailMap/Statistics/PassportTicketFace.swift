@@ -59,8 +59,7 @@ import UIKit
 ///   - **Nothing is set in a size that cannot condense.** The four languages
 ///     set the same field at very different widths, so every string takes
 ///     `minimumScaleFactor` — allowed here, and only here, because there is no
-///     `ViewThatFits` on this card for a self-shrinking candidate to lie to
-///     (see `RailType`'s first rule).
+///     `ViewThatFits` on this card for a self-shrinking candidate to lie to.
 ///
 /// Every other card on the statistics screen keeps the contract in full. This
 /// is one card, and it is the one that is a picture.
@@ -494,8 +493,9 @@ extension View {
 
 /// One of the two 大字 figures across the top of the face.
 enum TicketDisplay {
+    case station(label: String, name: String)
     /// 「12,480 KM」 — a figure and its unit.
-    case figure(label: String, value: String, unit: String, spoken: String)
+    case figure(label: String, value: String, unit: String, spoken: String, magnitude: Double?)
     /// 「268 時間 40 分」 — the split組版 a duration is set in, where the hours
     /// are 大字 and the minutes 分数値 at 24 px. The one place on the face a
     /// single value is printed as two, which is why it cannot be a formatted
@@ -506,14 +506,16 @@ enum TicketDisplay {
 
     var label: String {
         switch self {
-        case .figure(let label, _, _, _): label
+        case .station(let label, _): label
+        case .figure(let label, _, _, _, _): label
         case .duration(let label, _, _, _, _, _): label
         }
     }
 
     var spoken: String {
         switch self {
-        case .figure(_, _, _, let spoken): spoken
+        case .station(_, let name): name
+        case .figure(_, _, _, let spoken, _): spoken
         case .duration(_, _, _, _, _, let spoken): spoken
         }
     }
@@ -531,8 +533,55 @@ struct TicketField: Identifiable {
     /// string for it and nothing is drawn. See `ios.ticket.unit.rides`.
     var unit: String = ""
     let spoken: String
+    var magnitude: Double? = nil
 
     var id: String { label }
+}
+
+/// Keep glyph height constant. Only the last line can overflow at minimum scale.
+@MainActor struct TicketStationLayout {
+    static let size: CGFloat = 28
+    static let twoLineSize: CGFloat = 20
+    static let font = TicketFace.font(size, weight: .semibold)
+    private static let measurementFont: UIFont = {
+        if TicketFace.hasUnifont, let font = UIFont(name: TicketFace.family, size: size) { return font }
+        return UIFont.monospacedSystemFont(ofSize: size, weight: .semibold)
+    }()
+    static let width: CGFloat = 180
+    static let minimum: CGFloat = 0.72
+    let lines: [String]
+    let scale: CGFloat
+
+    init(_ name: String) {
+        let text = name.isEmpty ? "—" : name
+        func fit(_ line: String, size: CGFloat = Self.twoLineSize) -> CGFloat {
+            let width = (line as NSString).size(withAttributes: [.font: Self.measurementFont.withSize(size)]).width
+            return min(1, (Self.width - 1) / max(1, width))
+        }
+        let single = fit(text, size: Self.size)
+        if single >= Self.minimum {
+            lines = [text]
+            scale = single
+            return
+        }
+        // Measure grapheme boundaries, preferring word breaks at equal scale.
+        var best = [text]
+        var bestScale: CGFloat = 0
+        for cut in text.indices.dropFirst() {
+            let first = String(text[..<cut]).trimmingCharacters(in: .whitespaces)
+            let firstScale = fit(first)
+            if firstScale < Self.minimum { break }
+            let last = String(text[cut...]).trimmingCharacters(in: .whitespaces)
+            let candidate = min(firstScale, fit(last))
+            if candidate > bestScale || (candidate == bestScale && text[cut].isWhitespace) {
+                best = [first, last]
+                bestScale = candidate
+            }
+            if candidate == 1 && text[cut].isWhitespace { break }
+        }
+        lines = best
+        scale = max(Self.minimum, bestScale)
+    }
 }
 
 // MARK: - the face
@@ -544,6 +593,7 @@ struct TicketField: Identifiable {
 /// terminal does, and what keeps both of this app's faces on one grid instead
 /// of two that drifted apart.
 struct TicketFaceCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.passportInk) private var ink
     @Environment(\.colorScheme) private var colorScheme
 
@@ -561,6 +611,7 @@ struct TicketFaceCard: View {
     let span: String?
     /// 最下行の左: 集計日 and the issuer.
     let issued: String
+    @Environment(\.passportPoster) private var poster
 
     var body: some View {
         // One artboard, scaled by one factor to whatever width the card has.
@@ -588,6 +639,14 @@ struct TicketFaceCard: View {
 
             head
             displayRow
+            if case .station = displays.first {
+                Text(verbatim: "→")
+                    .font(TicketStationLayout.font)
+                    .foregroundStyle(ink.title)
+                    .frame(width: TicketFace.width)
+                    .ticketMiddle(133)
+                    .accessibilityHidden(true)
+            }
             fieldRows
             spanLine
             footer
@@ -596,19 +655,44 @@ struct TicketFaceCard: View {
         .clipped()
     }
 
+    private func stationName(_ name: String) -> some View {
+        let layout = TicketStationLayout(name)
+        return VStack(spacing: 0) {
+            ForEach(layout.lines.indices, id: \.self) { index in
+                Text(verbatim: layout.lines[index])
+                    .font(TicketFace.font(layout.lines.count == 1 ? TicketStationLayout.size : TicketStationLayout.twoLineSize, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(1)
+                    .truncationMode(.tail)
+                    .frame(width: TicketStationLayout.width / layout.scale)
+                    .scaleEffect(x: layout.scale, y: 1)
+                    .frame(width: TicketStationLayout.width)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name))
+    }
+
     // MARK: 券種名, 罫, 識別文字, 集計範囲
 
     @ViewBuilder private var head: some View {
+        // Give up extra letter spacing before shrinking long printed titles.
+        // Unifont uses half an em per ASCII glyph, including spaces.
+        let normal = TicketFace.kind * TicketFace.Tracking.kind
+        let titleWidth: CGFloat = 205
+        let count = CGFloat(kind.count)
+        let tracking = poster && kind.utf8.allSatisfy({ $0 < 128 })
+            ? min(normal, max(0, (titleWidth - TicketFace.kind * 0.5 * count - 2) / (count + 1)))
+            : normal
         Text(verbatim: kind)
             .font(TicketFace.font(TicketFace.kind, weight: .semibold))
-            .tracking(TicketFace.kind * TicketFace.Tracking.kind)
-            // `tracking` puts a space after the LAST glyph too, so the block
-            // sits half a letter-space left of true centre. The artboard
-            // compensates with `padding-left:0.34em`; so does this.
-            .padding(.leading, TicketFace.kind * TicketFace.Tracking.kind)
+            .tracking(tracking)
+            // Balance the trailing space SwiftUI adds after the last glyph.
+            .padding(.leading, tracking)
             .foregroundStyle(ink.title)
             .ticketPrinted()
             .ticketCompressed(.center)
+            .frame(maxWidth: poster ? titleWidth : nil)
             .frame(width: TicketFace.width)
             .ticketBaseline(TicketFace.kindBaseline)
             .accessibilityAddTraits(.isHeader)
@@ -645,6 +729,7 @@ struct TicketFaceCard: View {
                 .foregroundStyle(ink.title)
                 .ticketPrinted()
                 .ticketCompressed(.trailing)
+                .frame(maxWidth: poster ? 106 : nil, alignment: .trailing)
                 .padding(.trailing, TicketFace.margin)
                 .frame(width: TicketFace.width, alignment: .trailing)
                 .ticketBaseline(TicketFace.scopeBaseline)
@@ -695,7 +780,15 @@ struct TicketFaceCard: View {
     @ViewBuilder private func displayFigure(_ index: Int) -> some View {
         if displays.indices.contains(index) {
             let display = displays[index]
-            displayValue(display)
+            if case .station(_, let name) = display {
+                stationName(name)
+                    .foregroundStyle(ink.title)
+                    .ticketAnchored(centre: TicketFace.displayCentre(index), width: TicketStationLayout.width)
+                    .ticketMiddle(133)
+                    .accessibilityLabel(Text(display.label))
+                    .accessibilityValue(Text(verbatim: name))
+            } else {
+                displayValue(display)
                 .ticketAnchored(
                     centre: TicketFace.displayCentre(index),
                     width: TicketFace.displayWidth(index))
@@ -703,43 +796,41 @@ struct TicketFaceCard: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(display.label))
                 .accessibilityValue(Text(display.spoken))
+            }
         }
     }
 
     private func displayValue(_ display: TicketDisplay) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: TicketFace.displayGap) {
             switch display {
-            case .figure(_, let value, let unit, _):
-                bigFigure(value)
+            case .station: EmptyView()
+            case .figure(_, let value, let unit, _, let magnitude):
+                bigFigure(value, magnitude: magnitude)
                 unitText(unit)
             case .duration(_, let hours, let minutes, let hourUnit, let minuteUnit, _):
+                // Keep the leading counter mounted when crossing the one-hour boundary.
+                let primary = hours > 0 ? hours : minutes
+                let total = Double(hours * 60 + minutes)
+                bigFigure(primary.formatted(), magnitude: total)
                 if hours > 0 {
-                    bigFigure(hours.formatted())
                     unitText(hourUnit)
-                    bigFigure(minutes.formatted(), size: TicketFace.displayMinor)
-                } else {
-                    // Under an hour the minutes ARE the headline, which is what
-                    // `StatisticsFormat.duration` does with the same figure.
-                    bigFigure(minutes.formatted())
+                    bigFigure(minutes.formatted(), magnitude: total, size: TicketFace.displayMinor)
                 }
                 unitText(minuteUnit)
             }
         }
         .ticketPrinted()
+        // Units follow the changing width of the counter, including 59 min ↔ 1 h.
+        .animation(reduceMotion ? nil : RailMotion.statisticsCounter, value: display.spoken)
     }
 
-    private func bigFigure(_ text: String, size: CGFloat = TicketFace.display) -> some View {
+    private func bigFigure(_ text: String, magnitude: Double?, size: CGFloat = TicketFace.display) -> some View {
         Text(text)
             .font(TicketFace.font(size, weight: .semibold))
             .tracking(size * TicketFace.Tracking.figure)
             .foregroundStyle(ink.title)
             .ticketCompressed()
-            // Inert unless the change arrives inside an animated transaction,
-            // and these land from an async store that has none — so the token
-            // is spelled here. §9.4 keeps numeric updates out of
-            // `RailMotion.animation`'s Reduce Motion path on purpose.
-            .contentTransition(.numericText())
-            .animation(RailMotion.replace, value: text)
+            .statisticsNumber(text, value: magnitude)
     }
 
     @ViewBuilder private func unitText(
@@ -802,11 +893,11 @@ struct TicketFaceCard: View {
                     .alignmentGuide(.firstTextBaseline) {
                         $0[.firstTextBaseline] - TicketFace.figureDrop
                     }
-                    .contentTransition(.numericText())
-                    .animation(RailMotion.replace, value: field.value)
+                    .statisticsNumber(field.value, value: field.magnitude)
                 unitText(field.unit, size: TicketFace.fieldLabel)
             }
             .ticketPrinted()
+            .animation(reduceMotion ? nil : RailMotion.statisticsCounter, value: field.value)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(field.label))
             .accessibilityValue(Text(field.spoken))

@@ -29,32 +29,28 @@ struct TicketScanView: View {
     @State private var readTask: Task<Void, Never>?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                sourceSection
-            }
-            .accessibilityIdentifier("ticketScanForm")
-            .navigationTitle(localization.text("ios.ticket.title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                RailEditingToolbar(cancelTitle: Text(localization.text("ios.cancel", fallback: "Cancel")), onCancel: { dismiss() })
-            }
-            .fullScreenCover(isPresented: $showsCamera) {
-                DocumentCameraPicker(
-                    onScan: { images in
-                        showsCamera = false
-                        read(images)
-                    },
-                    onCancel: { showsCamera = false })
-                .ignoresSafeArea()
-            }
-            .onChange(of: photo) { _, item in
-                guard let item else { return }
-                photo = nil
-                loadPhoto(item)
-            }
-            .onDisappear { readTask?.cancel() }
+        Form {
+            sourceSection
         }
+        .accessibilityIdentifier("ticketScanForm")
+        .navigationTitle(localization.text("ios.ticket.title"))
+        .railInlineNavigation()
+        .tripEntryForm()
+        .fullScreenCover(isPresented: $showsCamera) {
+            DocumentCameraPicker(
+                onScan: { images in
+                    showsCamera = false
+                    read(images)
+                },
+                onCancel: { showsCamera = false })
+            .ignoresSafeArea()
+        }
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            photo = nil
+            loadPhoto(item)
+        }
+        .onDisappear { readTask?.cancel() }
     }
 
     // MARK: source
@@ -74,8 +70,9 @@ struct TicketScanView: View {
                 Text(localization.text("ios.ticket.cameraUnavailable"))
                     .railText(.secondary)
             }
+            let photosTitle = localization.text("ios.ticket.photos")
             PhotosPicker(selection: $photo, matching: .images) {
-                Label(localization.text("ios.ticket.photos"), systemImage: "photo.on.rectangle")
+                Label(photosTitle, systemImage: "photo.on.rectangle")
             }
             .disabled(isReading)
             .accessibilityIdentifier("ticketScanPhotos")

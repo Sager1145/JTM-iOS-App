@@ -5,6 +5,176 @@ import RailCore
 /// after this table is merged in `AppStrings`.
 enum NewTripStrings {
     static let table: [String: [Localization.Language: String]] = [
+        "ios.newTrip.findRoutes": [.en: "Show possible routes", .ja: "経路候補を見る", .zhHans: "查看可能的路线", .zhHant: "查看可能的路線"],
+        "ios.newTrip.beforeRoutes": [
+            .en: "Preview routes now, or use + to add stops first. Each section is searched separately.",
+            .ja: "経路候補を見るか、先に＋で停車駅を追加してください。区間ごとに検索します。",
+            .zhHans: "可以先查看路线，也可以先用 ＋ 添加停车站。系统将逐段搜索。",
+            .zhHant: "可以先查看路線，也可以先用 ＋ 加入停車站。系統將逐段搜尋。"],
+        "ios.newTrip.addSectionStop": [.en: "Add a stop in this section", .ja: "この区間に停車駅を追加", .zhHans: "在此区间添加停车站", .zhHant: "在此區間加入停車站"],
+        "ios.newTrip.fork": [.en: "Which way from {station}?", .ja: "{station}からどちらへ進みますか？", .zhHans: "从{station}往哪个方向？", .zhHant: "從{station}往哪個方向？"],
+        "ios.newTrip.branchVia": [.en: "Via {station}", .ja: "{station}経由", .zhHans: "经由{station}", .zhHant: "經由{station}"],
+        "ios.newTrip.forkHelp": [
+            .en: "Choose a branch to narrow the search, or pick a whole route below. A via does not add a passenger stop.",
+            .ja: "経由駅で絞り込むか、下の経路を選んでください。経由駅は停車駅にはなりません。",
+            .zhHans: "选择分支缩小搜索范围，或直接选择下方的路线。经由站不标记为停车站。",
+            .zhHant: "選擇分支縮小搜尋範圍，或直接選擇下方的路線。經由站不標記為停車站。"],
+        "ios.newTrip.passengerVia": [.en: "Scheduled stop", .ja: "停車駅", .zhHans: "停车站", .zhHant: "停車站"],
+        "ios.newTrip.stepBasics": [.en: "Trip", .ja: "基本情報", .zhHans: "基本信息", .zhHant: "基本資訊"],
+        "ios.newTrip.stepPath": [.en: "Route", .ja: "経路", .zhHans: "交路与车站", .zhHant: "交路與車站"],
+        "ios.newTrip.stepFinish": [.en: "Review", .ja: "確認", .zhHans: "确认行程", .zhHant: "確認行程"],
+        "ios.newTrip.advance": [.en: "Next", .ja: "次へ", .zhHans: "下一步", .zhHant: "下一步"],
+        "ios.newTrip.allNetworks": [.en: "Show all lines", .ja: "全路線を表示", .zhHans: "显示全部线路", .zhHant: "顯示全部路線"],
+        "ios.newTrip.searchBoth": [.en: "Station or line + station", .ja: "駅名、または路線名と駅名", .zhHans: "站名，或线路名和站名", .zhHant: "站名，或線路名和站名"],
+        "ios.newTrip.otherPaths": [.en: "Include routes with line changes", .ja: "他路線に直通する経路も表示", .zhHans: "也显示跨线路径", .zhHant: "也顯示跨線路徑"],
+        "ios.newTrip.dateRequired": [
+            .en: "Confirm the departure date", .ja: "出発日を確認してください",
+            .zhHans: "请确认出发日期", .zhHant: "請確認出發日期",
+        ],
+        "ios.newTrip.departureRequired": [
+            .en: "Enter the departure time", .ja: "出発時刻を入力してください",
+            .zhHans: "请输入出发时间", .zhHant: "請輸入出發時間",
+        ],
+        "ios.newTrip.arrivalRequired": [
+            .en: "Enter the arrival time and date", .ja: "到着日時を入力してください",
+            .zhHans: "请输入到达日期和时间", .zhHant: "請輸入抵達日期和時間",
+        ],
+        "ios.newTrip.typeRequired": [
+            .en: "Choose a train type", .ja: "列車種別を選択してください",
+            .zhHans: "请选择列车类型", .zhHant: "請選擇列車類型",
+        ],
+        "ios.newTrip.serviceRequired": [
+            .en: "Choose or enter a service name", .ja: "列車名を選択または入力してください",
+            .zhHans: "请选择或输入列车名称", .zhHant: "請選擇或輸入列車名稱",
+        ],
+        "ios.newTrip.mismatch": [
+            .en: "Review the train and route", .ja: "列車と経路を確認してください",
+            .zhHans: "请核对列车和线路", .zhHant: "請核對列車與路線",
+        ],
+        "ios.newTrip.checking": [
+            .en: "Checking the timetable…", .ja: "時刻表を確認中…",
+            .zhHans: "正在核对时刻表…", .zhHant: "正在核對時刻表…",
+        ],
+        "ios.newTrip.customService": [
+            .en: "Enter a name", .ja: "列車名を入力",
+            .zhHans: "自定义名称", .zhHant: "自訂名稱",
+        ],
+        "ios.newTrip.servesBoth": [
+            .en: "Calls at both stations", .ja: "両駅に停車する列車",
+            .zhHans: "有班次停靠起终点", .zhHant: "有班次停靠起訖站",
+        ],
+        "ios.newTrip.multipleServices": [
+            .en: "Multiple trains match. Review timetables.", .ja: "候補が複数あります。時刻表を確認",
+            .zhHans: "匹配到多个班次，查看时刻表", .zhHant: "符合多個班次，查看時刻表",
+        ],
+        "ios.newTrip.keepRoute": [
+            .en: "Keep my selection", .ja: "選択した内容を使う",
+            .zhHans: "保留我的选择", .zhHant: "保留我的選擇",
+        ],
+        "ios.newTrip.typeMismatch": [
+            .en: "The service is listed under another train type for this date.", .ja: "この日の列車種別が登録内容と異なります。",
+            .zhHans: "这一天该列车的登记类型与所选车种不符。", .zhHant: "這一天該列車的登記類型與所選車種不符。",
+        ],
+        "ios.newTrip.stationMismatch": [
+            .en: "Check the stations and direction against the published stops.", .ja: "停車駅と進行方向を確認してください。",
+            .zhHans: "起终点或方向与已公布的停站不符。", .zhHant: "起訖站或方向與已公布的停站不符。",
+        ],
+        "ios.newTrip.lineMismatch": [
+            .en: "The selected line differs from the published route. Check the track and train type.", .ja: "選択した路線が運行経路と異なります。路線と列車種別を確認してください。",
+            .zhHans: "所选线路与列车经由不符，请核对轨道和车种。", .zhHant: "所選路線與列車經由不符，請核對軌道與車種。",
+        ],
+        "ios.newTrip.editCalls": [
+            .en: "Edit these stops", .ja: "停車駅を編集",
+            .zhHans: "编辑已填车站", .zhHant: "編輯已填車站",
+        ],
+        "ios.newTrip.fillCalls": [
+            .en: "Fill scheduled stops", .ja: "停車駅を入力",
+            .zhHans: "选择交路并填入停车站", .zhHant: "選擇交路並填入停車站",
+        ],
+        "ios.newTrip.fillPasses": [
+            .en: "Fill pass-through stations", .ja: "通過駅を入力",
+            .zhHans: "填入通过站", .zhHant: "填入通過站",
+        ],
+        "ios.newTrip.fillConflict": [
+            .en: "Check the route and station order. Existing stops have been kept.", .ja: "経路と駅順を確認してください。既存の駅は保持されます。",
+            .zhHans: "请检查线路和站序，已保留原有车站。", .zhHant: "請檢查路線和站序，已保留原有車站。",
+        ],
+        "ios.newTrip.stopsEditable": [
+            .en: "Review and edit individual stations below.", .ja: "下の駅一覧で各駅を編集できます。",
+            .zhHans: "可在下方逐站核对和修改。", .zhHant: "可在下方逐站核對和修改。",
+        ],
+        "ios.newTrip.partialPattern": [
+            .en: "Only known regular stops are listed. Check the calls for your train.", .ja: "主な停車駅のみです。列車ごとの停車駅をご確認ください。",
+            .zhHans: "仅列出已知的固定停车站，请核对实际班次。", .zhHant: "僅列出已知的固定停車站，請核對實際班次。",
+        ],
+        "ios.newTrip.noPattern": [
+            .en: "No matching pattern. Check the service, stations or date.", .ja: "列車名、駅、日付に一致する経路がありません。",
+            .zhHans: "没有匹配的交路，请检查列车名、车站和日期。", .zhHant: "沒有符合的交路，請檢查列車名、車站和日期。",
+        ],
+        "ios.newTrip.chooseOnMap": [
+            .en: "Choose on map", .ja: "地図で経路を選択",
+            .zhHans: "在地图上选路", .zhHant: "在地圖上選路",
+        ],
+        "ios.newTrip.insertStation": [
+            .en: "Insert station or section", .ja: "駅・区間を追加",
+            .zhHans: "插入车站或区间", .zhHant: "插入車站或區間",
+        ],
+        "ios.newTrip.searchStation": [
+            .en: "Search for one station", .ja: "駅を検索",
+            .zhHans: "搜索单个车站", .zhHant: "搜尋單一車站",
+        ],
+        "ios.newTrip.insertHint": [
+            .en: "Select a station or add every station on a route below. Check the stopping pattern afterwards.", .ja: "駅を選ぶか、下の経路で区間内の全駅を追加します。停車駅はあとで確認できます。",
+            .zhHans: "可插入单站，或按下方路径加入沿途各站。请再核对哪些站停车。", .zhHant: "可插入單站，或按下方路徑加入沿途各站。請再核對哪些站停車。",
+        ],
+        "ios.newTrip.insertSection": [
+            .en: "Add an entire section", .ja: "区間内の駅を一括追加",
+            .zhHans: "加入整个区间", .zhHant: "加入整個區間",
+        ],
+        "ios.newTrip.recommended": [
+            .en: "Recommended", .ja: "おすすめ",
+            .zhHans: "推荐", .zhHant: "推薦",
+        ],
+        "ios.newTrip.invalidOrder": [
+            .en: "This order doubles back or conflicts with the track direction.", .ja: "駅の重複または進行方向の矛盾があります。",
+            .zhHans: "站序重复折返，或与轨道通行方向不符。", .zhHant: "站序重複折返，或與軌道通行方向不符。",
+        ],
+        "ios.newTrip.orderStations": [
+            .en: "Reorder stations", .ja: "駅順を変更",
+            .zhHans: "调整车站顺序", .zhHant: "調整車站順序",
+        ],
+        "ios.newTrip.allowOutside": [
+            .en: "Include stations outside suggested routes", .ja: "候補経路外の駅も表示",
+            .zhHans: "允许选择推荐路径以外的车站", .zhHant: "允許選擇建議路徑以外的車站",
+        ],
+        "ios.newTrip.outsideRoute": [
+            .en: "This station is outside the suggested routes. Check the adjacent sections.", .ja: "候補経路外の駅です。前後の区間を確認してください。",
+            .zhHans: "该站不在推荐路径上，请核对前后两个区间。", .zhHant: "該站不在建議路徑上，請核對前後兩個區間。",
+        ],
+        "ios.newTrip.entryHint": [
+            .en: "Choose stations, scan a ticket or find a train.", .ja: "駅を選択、きっぷの読み取り、列車検索から始めます。", .zhHans: "选择车站、扫描车票或查找列车。", .zhHant: "選擇車站、掃描車票或尋找列車。",
+        ],
+        "ios.newTrip.importHeading": [
+            .en: "Import a journey", .ja: "旅程を読み込む", .zhHans: "导入行程", .zhHant: "匯入行程",
+        ],
+        "ios.newTrip.jumpTo": [
+            .en: "Jump to section", .ja: "項目に移動", .zhHans: "跳转到分区", .zhHant: "跳至區段",
+        ],
+        "ios.newTrip.ready": [
+            .en: "Ready to save", .ja: "保存できます", .zhHans: "可以保存", .zhHant: "可以儲存",
+        ],
+        "ios.newTrip.schedule": [
+            .en: "Schedule", .ja: "発着時刻", .zhHans: "出发与到达时间", .zhHant: "出發與抵達時間",
+        ],
+        "ios.newTrip.rideSettings": [
+            .en: "Trip settings", .ja: "旅程の設定", .zhHans: "行程设置", .zhHant: "行程設定",
+        ],
+        "ios.newTrip.autofillHint": [
+            .en: "Your edits take priority over autofill.", .ja: "手入力した内容は自動入力で上書きされません。", .zhHans: "自动填充会保留你修改过的内容。", .zhHant: "自動填入會保留你修改過的內容。",
+        ],
+        "ios.newTrip.elapsed": [
+            .en: "Journey time", .ja: "所要時間", .zhHans: "行程时长", .zhHant: "行程時間",
+        ],
         "ios.newTrip.ridden": [
             .en: "I have ridden this journey", .ja: "この行程に乗車済み",
             .zhHant: "我已搭乘此行程", .zhHans: "我已乘坐此行程",
@@ -216,11 +386,39 @@ enum NewTripStrings {
             .zhHans: "请选择两个不同的车站。", .zhHant: "請選擇兩個不同的車站。",
             .ja: "別々の駅を2つ選んでください。", .en: "Choose two different stations.",
         ],
+        "ios.newTrip.hsrBreak": [
+            .en: "No connected Shinkansen route. Split at the transfer.",
+            .ja: "新幹線がつながっていません。乗換駅で行程を分けてください。",
+            .zhHans: "没有连通的新干线路径。请核对车站，或在转乘站拆分行程。",
+            .zhHant: "沒有連通的新幹線路徑。請核對車站，或在轉乘站拆分行程。",
+        ],
+        "ios.newTrip.refineRoute": [
+            .zhHans: "请用 ＋ 添加途经站或转乘站", .zhHant: "請用 ＋ 加入途經站或轉乘站",
+            .ja: "＋ で経由駅または乗換駅を追加してください", .en: "Use + to add a via or transfer station",
+        ],
+        "ios.newTrip.connectedLimit": [
+            .en: "These stations are connected, but the route search reached its limit. Add a stop between them to narrow the search.",
+            .ja: "この区間は線路でつながっていますが、経路検索が上限に達しました。途中の停車駅を追加してください。",
+            .zhHans: "两站之间的轨道已确认连通，但路径搜索已达上限。请添加中途停车站，缩小搜索范围。",
+            .zhHant: "兩站之間的軌道已確認連通，但路徑搜尋已達上限。請加入中途停靠站，縮小搜尋範圍。",
+        ],
+        "ios.newTrip.connectedUnresolved": [
+            .en: "These stations are connected, but we couldn’t verify a route for this train. Add an intermediate stop or check the train details.",
+            .ja: "この区間は線路でつながっていますが、この列車の経路を確認できませんでした。途中の停車駅を追加するか、列車情報を確認してください。",
+            .zhHans: "两站之间的轨道已确认连通，但无法确定这趟列车的路径。请添加中途停车站或检查列车信息。",
+            .zhHant: "兩站之間的軌道已確認連通，但無法確定這班列車的路徑。請加入中途停靠站或檢查列車資訊。",
+        ],
         "ios.newTrip.truncated": [
-            .zhHans: "搜索范围太大。请选择公司，或更换列车类型。",
-            .zhHant: "搜尋範圍太大。請選擇公司，或更換列車類型。",
-            .ja: "検索範囲が広すぎます。会社を選ぶか、列車種別を変えてください。",
-            .en: "The search was too large. Try choosing a company or a different train type.",
+            .zhHans: "区间太长或路径过多，已停止搜索。请用 ＋ 添加途经站或转乘站，也可以拆成多段行程。",
+            .zhHant: "區間太長或路徑過多，已停止搜尋。請用 ＋ 加入途經站或轉乘站，也可以拆成多段行程。",
+            .ja: "区間が長いか、経路が多いため検索を終了しました。＋ で経由駅や乗換駅を追加するか、行程を分けてください。",
+            .en: "This section is too long or has too many possible routes. Use + to add a via or transfer station, or split it into separate trips.",
+        ],
+        "ios.newTrip.limitedRoutes": [
+            .zhHans: "仅显示部分推荐路线。找不到合适的路线时，请添加途经站或转乘站，或拆成多段行程。",
+            .zhHant: "僅顯示部分推薦路線。找不到合適的路線時，請加入途經站或轉乘站，或拆成多段行程。",
+            .ja: "候補を絞って表示しています。希望の経路がない場合は経由駅や乗換駅を追加するか、行程を分けてください。",
+            .en: "Showing a selection of routes. If yours is missing, add a via or transfer station, or split the trip.",
         ],
         "ios.newTrip.passStations": [
             .zhHans: "此路线上的车站（{count}）", .zhHant: "此路線上的車站（{count}）",
@@ -587,8 +785,8 @@ enum NewTripStrings {
             .zhHant: "此行程沒有可儲存的路線", .zhHans: "此行程没有可保存的路线",
         ],
         "ios.newTrip.blocker.chooseRoute": [
-            .en: "Choose a route on the map", .ja: "地図で経路を選んでください",
-            .zhHant: "請在地圖上選擇路線", .zhHans: "请在地图上选择路线",
+            .en: "Choose a route below", .ja: "下で経路を選んでください",
+            .zhHant: "請在下方選擇路線", .zhHans: "请在下方选择路线",
         ],
         "ios.newTrip.blocker.timetableStops": [
             .en: "This timetable has no stops to save", .ja: "この時刻表には保存できる停車駅がありません",

@@ -9,6 +9,7 @@ import UIKit
 /// visibility, group, colour and identifier. Part of the one journey editor.
 struct JourneyEditorDetails: View {
     @Environment(AppLocalization.self) private var localization
+    @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
     @Binding var draft: Train
     let region: Region
     /// The saved stops are the route. A replanned route shows its stations
@@ -20,6 +21,7 @@ struct JourneyEditorDetails: View {
     /// Which part this instance draws: the editor puts the stops beside the
     /// route and the rest at the end of the form.
     var part: Part = .all
+    var stationModel: TripDraftModel? = nil
 
     enum Part { case all, stops, more }
 
@@ -88,33 +90,44 @@ struct JourneyEditorDetails: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("rideEditorAutoFilledStationsNote")
             }
-            ForEach(draft.stops.indices, id: \.self) { index in
-                HStack(spacing: RailSpacing.s8) {
-                NavigationLink {
-                    StopEditorView(
-                        stop: editableStop(index), journeyDate: $draft.date,
-                        index: index, region: region, selectedLineIDs: routeLineIDs)
-                } label: {
-                    VStack(alignment: .leading, spacing: RailSpacing.s4) {
-                        StopEditorLabel(stop: draft.stops[index], journeyDate: draft.date, index: index + 1)
-                        if draft.stops[index].routeEditing?.generatedBy != nil {
-                            AutoFilledStationLabel()
-                                .accessibilityIdentifier("rideEditorAutoFilledStop-\(index)")
+            if let stationModel, draft.stops.count > 2 {
+                EditButton().accessibilityIdentifier("newTripReorder")
+                if stationModel.stationFillMessage == "invalidOrder" {
+                    Text(localization.text("ios.newTrip.invalidOrder")).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(Array(draft.stops.enumerated()), id: \.offset) { index, stop in
+                VStack(spacing: 0) {
+                    HStack(spacing: RailSpacing.s8) {
+                        NavigationLink {
+                            StopEditorView(
+                                stop: editableStop(index), journeyDate: $draft.date,
+                                index: index, region: region, selectedLineIDs: routeLineIDs)
+                        } label: {
+                            VStack(alignment: .leading, spacing: RailSpacing.s4) {
+                                StopEditorLabel(stop: stop, journeyDate: draft.date, index: index + 1)
+                                if stop.routeEditing?.generatedBy != nil {
+                                    AutoFilledStationLabel()
+                                        .accessibilityIdentifier("rideEditorAutoFilledStop-\(index)")
+                                }
+                            }
                         }
+                        .accessibilityIdentifier("rideEditorStop-\(index)")
+                        PlatformEntryBadge(
+                            platform: Binding(
+                                get: { draft.stops.indices.contains(index) ? draft.stops[index].platformNumber : nil },
+                                set: { if draft.stops.indices.contains(index) { draft.stops[index].platformNumber = $0 } }),
+                            identifier: "rideEditorStopPlatformBadge-\(index)")
+                    }
+                    issueRows(.stop(index))
+                    if let stationModel, index < draft.stops.count - 1 {
+                        InsertStationButton(model: stationModel, after: index, recorded: true)
                     }
                 }
-                .accessibilityIdentifier("rideEditorStop-\(index)")
-                // Scroll anchors live on a row, not on the Section.
+                .moveDisabled(index == 0 || index == draft.stops.count - 1)
                 .id(index == 0 ? EditorAnchor.stops.rawValue : "rideEditorStopRow-\(index)")
-                // The platform is entered here, without opening the stop.
-                PlatformEntryBadge(
-                    platform: Binding(
-                        get: { draft.stops.indices.contains(index) ? draft.stops[index].platformNumber : nil },
-                        set: { if draft.stops.indices.contains(index) { draft.stops[index].platformNumber = $0 } }),
-                    identifier: "rideEditorStopPlatformBadge-\(index)")
-                }
-                issueRows(.stop(index))
             }
+            .onMove { indices, target in stationModel?.moveCalls(indices, to: target) }
         } header: {
             Text(localization.text("sec.stops", fallback: "Stops"))
         } footer: {
@@ -239,8 +252,8 @@ struct JourneyEditorDetails: View {
     private var groupSection: some View {
         Section {
             JourneyGroupChoiceFields(
-                selection: $draft.journeyGroup,
-                groups: JourneyGroupCatalog.groups(in: suggestionTrains))
+                selection: $draft.journeyGroups,
+                groups: itineraries?.orderedJourneyGroups ?? JourneyGroupCatalog.groups(in: suggestionTrains))
         } footer: {
             Text(localization.text("ios.journeyGroup.crossRegion"))
         }

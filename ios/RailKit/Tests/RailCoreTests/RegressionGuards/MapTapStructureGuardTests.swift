@@ -37,8 +37,6 @@ struct RegressionGuardMapTap {
         #expect(c.contains("func answerTap("))
         // Reaches come from the policy, not from numbers of the app's own.
         #expect(c.contains("MapTapPolicy.stationReach"))
-        #expect(c.contains("MapTapPolicy.networkLineReach"))
-        #expect(c.contains("RailSignpost.map.begin(\"map.tap.lines\")"))
     }
 
     @Test func policyReachConstantsAreNotRedefinedInTheApp() throws {
@@ -52,15 +50,6 @@ struct RegressionGuardMapTap {
             #expect(!source.contains("static let tripReach"), "\(file) redefines tripReach")
             #expect(!source.contains("static let stationReach"), "\(file) redefines stationReach")
         }
-    }
-
-    @Test func lineHitTestReusesTheDrawnBuildsAndTheSharedDistance() {
-        let hit = SourceFiles.textRecording("RailMap/Map/NetworkLineHitTest.swift")
-        #expect(hit.contains("RideTapResolver.distance("))
-        #expect(hit.contains("boundingMapRect"))
-        let c = Self.coordinator
-        #expect(c.contains("drawnLineBuilds = fitted.kept"))
-        #expect(c.contains("NetworkLineHitTest.lineIDs("))
     }
 
     @Test func workspaceShowsTheChooserEvenWithATripCardOpen() throws {
@@ -92,8 +81,6 @@ struct RegressionGuardMapTap {
         #expect(Self.host.contains("\"cancelledByDoubleTap\""))
     }
 
-    private static var hitTest: String { SourceFiles.textRecording("RailMap/Map/NetworkLineHitTest.swift") }
-
     /// A trip dot under the finger is its own trip's tap, whatever else passes.
     @Test func tripDotOwnsItsTapAndSkipsLineReach() {
         let c = Self.coordinator
@@ -107,7 +94,7 @@ struct RegressionGuardMapTap {
     @Test func stationReachMeasuresTheBeadAndSkipsInvisibleViews() throws {
         let c = Self.coordinator
         let from = try #require(c.range(of: "private func stationAnnotation("))
-        let to = try #require(c.range(of: "private func networkLines(", range: from.upperBound..<c.endIndex))
+        let to = try #require(c.range(of: "/// A double tap zooms.", range: from.upperBound..<c.endIndex))
         let body = c[from.lowerBound..<to.lowerBound]
         #expect(body.contains("mapView.convert(annotation.coordinate, toPointTo: mapView)"))
         #expect(!body.contains("convert(view.center"))
@@ -147,20 +134,6 @@ struct RegressionGuardMapTap {
         #expect(c[began.upperBound...].prefix(300).contains("bankedTap = nil"))
     }
 
-    /// Every network polyline MapKit draws answers a tap, fallbacks and
-    /// withheld runs included, and a pitched camera still answers.
-    @Test func lineHitTestCoversEveryDrawnPolyline() {
-        let c = Self.coordinator
-        #expect(c.contains("drawnExtraPolylines = extraPolylines"))
-        #expect(c.contains("extraPolylines[build.line.lineID, default: []].append(contentsOf: kept)"))
-        #expect(c.contains("extraPolylines[build.line.lineID, default: []].append(polyline)"))
-        #expect(c.contains("extra: drawnExtraPolylines"))
-        #expect(Self.hitTest.contains("extra[build.line.lineID]?.forEach(scan)"))
-        #expect(c.contains("let local = hypot(b.x - a.x, b.y - a.y) / 10"))
-    }
-
-    /// A tap on a mounted network bead answers at once; `tapMap` selects what
-    /// MapKit would for the other annotations.
     @Test func beadAnswersAtOnceAndTapMapCoversAnnotations() {
         let c = Self.coordinator
         #expect(c.contains("measured.annotation as? StationAnnotation"))

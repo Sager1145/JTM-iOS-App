@@ -4,13 +4,9 @@ import RailCore
 /// JRM_FLIGHTY_UI_REFACTOR_SPEC.md §11.2 — the information-priority resolver.
 ///
 /// §2.1's task states run in parallel. A journey can be hidden *and* have a
-/// route that failed *and* be the one the reader just hit play on. The spec's
-/// requirement is not that the interface show all three; it is that it resolve
-/// them into one primary task ("界面必须解析出唯一的主任务"), and it names the
-/// case that makes this load-bearing rather than tidy:
-///
-/// > 例如路线正在求解且用户启动回放时，回放不能假装可用；`resolvingRoute` 的
-/// > 阻塞原因必须成为主状态。
+/// route that failed. The spec's requirement is not that the interface show
+/// both; it is that it resolve them into one primary task
+/// ("界面必须解析出唯一的主任务").
 ///
 /// So the priority is a total order applied in one place, and every view reads
 /// the answer instead of re-deriving it from a local `if`:
@@ -19,15 +15,11 @@ import RailCore
 ///                       error that blocks the task may not be a toast)
 ///   2. editing          the draft is the surface; an invalid draft is L0 too
 ///   3. hidden           §3.3 — "在地图显示" is the primary action
-///   4. playing          §5.6 — playback replaces the ordinary journey actions
-///   5. route state      §5.5
-///   6. resolved/normal  §3.3 — locate
+///   4. route state      §5.5
+///   5. resolved/normal  §3.3 — locate
 ///
-/// Two places where this deviates from the §11.2 sample, both deliberate:
+/// One place where this deviates from the §11.2 sample, deliberate:
 ///
-/// - The sample tests `playing` before `hidden`. This orders `hidden` first:
-///   playing a journey that is not on the map answers no question the reader
-///   has, and §3.3 gives a hidden record exactly one primary action, "在地图显示".
 /// - The sample has no `editing` branch. §3.3 does ("编辑草稿有效 → 保存";
 ///   "编辑草稿无效 → 无 Prominent 按钮；保存禁用"), so it is placed directly
 ///   under failure: while a draft is open the draft is what the surface is about.
@@ -41,7 +33,7 @@ public enum JourneyPresentationResolver {
     ///   - train: the canonical record. Never mutated, never re-derived here.
     ///   - route: §5.5 state, from `RideRouteStatus.journeyRouteState(reason:)`.
     ///   - phase: the selection's active sub-phase — `.failed`, `.editing`,
-    ///     `.playing`, or `nil` for a plain selection. `.loading`, `.empty`,
+    ///     or `nil` for a plain selection. `.loading`, `.empty`,
     ///     `.browsing`, `.selected`, `.resolving` and `.importing` are workspace
     ///     phases and are handled by `workspace(phase:)`; passed here they mean
     ///     nothing more than "no sub-phase".
@@ -72,16 +64,6 @@ public enum JourneyPresentationResolver {
             return hidden(number: number, endpoints: endpoints)
         }
 
-        // 4. Playback — but only over a route that actually exists.
-        //
-        //    This guard is the §2.1 rule. Falling through to the route branch
-        //    when the route is not resolved is what stops the interface from
-        //    offering a pause button for a journey it cannot draw, and it is
-        //    also §8.4 ("求解中不得让用户启动依赖完整路线的回放或视频导出").
-        if case .playing(_, let isPaused) = phase, route == .resolved {
-            return playback(number: number, endpoints: endpoints, isPaused: isPaused)
-        }
-
         return selectedRoute(train: train, route: route, number: number, endpoints: endpoints)
     }
 
@@ -99,23 +81,7 @@ public enum JourneyPresentationResolver {
                     fallback: "Showing it again does not change exported journey data."),
                 tone: .neutral),
             primaryAction: .showOnMap,
-            secondaryActions: [.edit, .duplicate, .delete],
-            blocksPlayback: true)
-    }
-
-    private static func playback(
-        number: PresentationText, endpoints: PresentationText, isPaused: Bool
-    ) -> JourneyPresentation {
-        return JourneyPresentation(
-            eyebrow: number,
-            title: isPaused
-                ? .key(Keys.playbackPaused, fallback: "Playback paused")
-                : .key(Keys.playing, fallback: "Playing journey"),
-            subtitle: endpoints,
-            status: nil,
-            primaryAction: isPaused ? .resume : .pause,
-            secondaryActions: [.stop, .inspectDetails],
-            blocksPlayback: false)
+            secondaryActions: [.edit, .duplicate, .delete])
     }
 
     private static func pendingRoute(
@@ -144,8 +110,7 @@ public enum JourneyPresentationResolver {
             // §13.2 / §3.3: nothing to press. Offering "Rebuild" against a
             // solve already in flight is a second answer to one question.
             primaryAction: nil,
-            secondaryActions: [.edit, .inspectDetails],
-            blocksPlayback: true)
+            secondaryActions: [.edit, .inspectDetails])
     }
 
     private static func reviewRoute(
@@ -166,9 +131,20 @@ public enum JourneyPresentationResolver {
             primaryAction: .repairRoute,
             // §8.4: "优先给「编辑停站」而不是「重试」死循环" — so editing the
             // stops leads the quiet group even though the primary repairs.
-            secondaryActions: [.edit, .inspectDetails],
-            blocksPlayback: true)
+            secondaryActions: [.edit, .inspectDetails])
     }
+
+    private static let routeUnavailableStatus = StatusPresentation(
+        title: .key(
+            Keys.recordUnchanged,
+            fallback: "Journey record and stops are unchanged."),
+        detail: .key(
+            Keys.routeNoPath,
+            fallback: """
+                No N02 railway path could be generated from embedded N02 data. \
+                Check station codes / route_policy. No fake straight line was drawn.
+                """),
+        tone: .critical)
 
     private static func unavailableRoute(
         reason: String, number: PresentationText, endpoints: PresentationText
@@ -177,23 +153,9 @@ public enum JourneyPresentationResolver {
             eyebrow: number,
             title: .key(Keys.routeUnavailable, fallback: "Route unavailable"),
             subtitle: reason.isEmpty ? endpoints : .value(reason),
-            status: StatusPresentation(
-                title: .key(
-                    Keys.recordUnchanged,
-                    fallback: "Journey record and stops are unchanged."),
-                // §1.1: the record is intact and no straight line was drawn
-                // in place of the railway. The existing catalog entry says
-                // exactly this, in all four languages.
-                detail: .key(
-                    Keys.routeNoPath,
-                    fallback: """
-                        No N02 railway path could be generated from embedded N02 data. \
-                        Check station codes / route_policy. No fake straight line was drawn.
-                        """),
-                tone: .critical),
+            status: routeUnavailableStatus,
             primaryAction: .rebuildRoute,
-            secondaryActions: [.edit, .inspectDetails],
-            blocksPlayback: true)
+            secondaryActions: [.edit, .inspectDetails])
     }
 
     private static func resolvedRoute(
@@ -208,8 +170,7 @@ public enum JourneyPresentationResolver {
             subtitle: endpoints,
             status: nil,
             primaryAction: .locate,
-            secondaryActions: [.play, .edit, .duplicate, .hide, .delete],
-            blocksPlayback: false)
+            secondaryActions: [.edit, .duplicate, .hide, .delete])
     }
 
     private static func selectedRoute(
@@ -247,8 +208,7 @@ public enum JourneyPresentationResolver {
                     title: .key(Keys.loadingDetail, fallback: "Reading the saved store"),
                     tone: .neutral),
                 primaryAction: nil,
-                secondaryActions: [],
-                blocksPlayback: true)
+                secondaryActions: [])
 
         case .empty:
             return emptyWorkspace(hasSearchQuery: hasSearchQuery, hasDateFilter: hasDateFilter)
@@ -259,12 +219,11 @@ public enum JourneyPresentationResolver {
         case .resolving(let completed, let total):
             return resolvingWorkspace(completed: completed, total: total)
 
-        case .browsing, .selected, .editing, .playing:
+        case .browsing, .selected, .editing:
             return JourneyPresentation(
                 title: .key(Keys.browsingTitle, fallback: "My Rides"),
                 primaryAction: .add,
-                secondaryActions: [.importData],
-                blocksPlayback: false)
+                secondaryActions: [.importData])
         }
     }
 
@@ -280,8 +239,7 @@ public enum JourneyPresentationResolver {
                     Keys.emptySearchDetail,
                     fallback: "Try a train number, a station, or an ID."),
                 primaryAction: .clearSearch,
-                secondaryActions: [.add, .importData],
-                blocksPlayback: true)
+                secondaryActions: [.add, .importData])
         }
         if hasDateFilter {
             return JourneyPresentation(
@@ -290,8 +248,7 @@ public enum JourneyPresentationResolver {
                     Keys.emptyDateDetail,
                     fallback: "The current date filter has no records."),
                 primaryAction: .add,
-                secondaryActions: [.importData],
-                blocksPlayback: true)
+                secondaryActions: [.importData])
         }
         return JourneyPresentation(
             title: .key(Keys.emptyTitle, fallback: "No journeys yet"),
@@ -299,8 +256,7 @@ public enum JourneyPresentationResolver {
                 Keys.emptyDetail,
                 fallback: "Add a journey, or import an existing JSON store."),
             primaryAction: .add,
-            secondaryActions: [.importData],
-            blocksPlayback: true)
+            secondaryActions: [.importData])
     }
 
     private static func importingWorkspace(
@@ -314,10 +270,7 @@ public enum JourneyPresentationResolver {
                     Keys.importBusy, fallback: "Loading data — please wait before editing."),
                 tone: .neutral),
             primaryAction: nil,
-            secondaryActions: [.cancel],
-            // §8.7 allows watching the map during a long import; it does not
-            // allow starting something that depends on routes not yet solved.
-            blocksPlayback: true)
+            secondaryActions: [.cancel])
     }
 
     private static func resolvingWorkspace(
@@ -330,8 +283,7 @@ public enum JourneyPresentationResolver {
                 title: .key(Keys.routePreparing, fallback: "Preparing route"),
                 tone: .neutral),
             primaryAction: nil,
-            secondaryActions: [],
-            blocksPlayback: true)
+            secondaryActions: [])
     }
 
     // MARK: - Failure
@@ -369,8 +321,7 @@ public enum JourneyPresentationResolver {
                     fallback: "Saved journey data on this device was not changed."),
                 tone: .critical),
             primaryAction: .retry,
-            secondaryActions: [.importData, .inspectDetails],
-            blocksPlayback: true)
+            secondaryActions: [.importData, .inspectDetails])
     }
 
     private static func importFailure(
@@ -387,8 +338,7 @@ public enum JourneyPresentationResolver {
                     fallback: "Nothing was imported; your existing journeys are unchanged."),
                 tone: .critical),
             primaryAction: .importData,
-            secondaryActions: [.cancel, .inspectDetails],
-            blocksPlayback: true)
+            secondaryActions: [.cancel, .inspectDetails])
     }
 
     private static func routeFailure(
@@ -403,20 +353,9 @@ public enum JourneyPresentationResolver {
                     ["section": .string(affected)],
                     fallback: "No path matched the current line constraints for {section}.")
             } ?? .value(message),
-            status: StatusPresentation(
-                title: .key(
-                    Keys.recordUnchanged,
-                    fallback: "Journey record and stops are unchanged."),
-                detail: .key(
-                    Keys.routeNoPath,
-                    fallback: """
-                        No N02 railway path could be generated from embedded N02 data. \
-                        Check station codes / route_policy. No fake straight line was drawn.
-                        """),
-                tone: .critical),
+            status: routeUnavailableStatus,
             primaryAction: .rebuildRoute,
-            secondaryActions: [.edit, .inspectDetails],
-            blocksPlayback: true)
+            secondaryActions: [.edit, .inspectDetails])
     }
 
     private static func saveFailure(
@@ -432,8 +371,7 @@ public enum JourneyPresentationResolver {
                 detail: .value(message),
                 tone: .critical),
             primaryAction: .save,
-            secondaryActions: [.cancel, .inspectDetails],
-            blocksPlayback: true)
+            secondaryActions: [.cancel, .inspectDetails])
     }
 
     // MARK: - Editing
@@ -457,8 +395,7 @@ public enum JourneyPresentationResolver {
                         fallback: "The saved journey is unchanged until you save."),
                     tone: .caution),
                 primaryAction: nil,
-                secondaryActions: [.cancel, .inspectDetails],
-                blocksPlayback: true)
+                secondaryActions: [.cancel, .inspectDetails])
         }
         return JourneyPresentation(
             eyebrow: .value(train.number),
@@ -469,8 +406,7 @@ public enum JourneyPresentationResolver {
                     title: .key(Keys.draftDirty, fallback: "Unsaved changes"), tone: .caution)
                 : nil,
             primaryAction: isDirty ? .save : nil,
-            secondaryActions: [.cancel],
-            blocksPlayback: true)
+            secondaryActions: [.cancel])
     }
 
     // MARK: - Shared text
@@ -521,8 +457,6 @@ public enum JourneyPresentationResolver {
         public static let hiddenTitle = "ios.journey.hiddenTitle"
         public static let hiddenDetail = "ios.journey.hiddenDetail"
         public static let stillSaved = "ios.journey.stillSaved"
-        public static let playing = "ios.journey.playing"
-        public static let playbackPaused = "ios.journey.playbackPaused"
         public static let routePreparing = "ios.journey.routePreparing"
         public static let routeNotReady = "ios.journey.routeNotReady"
         public static let routeBuilding = "ios.journey.routeBuilding"
@@ -571,8 +505,6 @@ extension JourneyPresentation.PrimaryAction {
         case .rebuildRoute: .key("btn.rebuildRoute", fallback: "Rebuild Route from Stops")
         case .repairRoute: .key("ios.route.repairRoute", fallback: "Repair route")
         case .save: .key("ios.save", fallback: "Save")
-        case .pause: .key("play.pause", fallback: "Pause")
-        case .resume: .key("play.resume", fallback: "Play")
         case .retry: .key("ios.journey.retry", fallback: "Try again")
         case .clearSearch: .key("ios.journey.clearSearch", fallback: "Clear search")
         }
@@ -582,8 +514,6 @@ extension JourneyPresentation.PrimaryAction {
 extension SecondaryAction {
     public var label: PresentationText {
         switch self {
-        case .play: .key("btn.play", fallback: "Play Journey")
-        case .stop: .key("play.stop", fallback: "Stop playback")
         case .edit: .key("ios.edit", fallback: "Edit")
         case .duplicate: .key("btn.duplicate", fallback: "Duplicate")
         case .hide: .key("state.hidden", fallback: "Hide from map")

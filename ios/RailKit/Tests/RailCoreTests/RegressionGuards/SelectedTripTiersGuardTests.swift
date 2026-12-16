@@ -93,14 +93,10 @@ struct RegressionGuardSelectedTripTiers {
         #expect(!Self.coordinator.contains("name + \"\\n\" + word"))
         // What is left in the coordinator is the station CARD's readings.
         #expect(Self.occurrences(of: "RegistryStationDisplay.unresolvedKey", in: Self.coordinator) == 3)
-        // Playback's station captions.
-        let playback = SourceFiles.textRecording("RailMap/Playback/PlaybackController.swift")
-        #expect(!playback.contains("unresolvedKey"))
-        #expect(!playback.contains("\"unresolved\""))
         for path in [
             "RailMap/Map/MapEndpointLabels.swift", "RailMap/Map/JourneyLabelAnnotations.swift",
             "RailMap/Map/JourneyLabelAnnotationViews.swift", "RailMap/Map/StationAnnotations.swift",
-            "RailMap/Map/StationAnnotationViews.swift", "RailMap/Map/PlaybackAnnotations.swift",
+            "RailMap/Map/StationAnnotationViews.swift",
         ] {
             #expect(!SourceFiles.textRecording(path).contains("unresolved"), "\(path)")
         }

@@ -3,6 +3,37 @@ import Testing
 
 @Suite("Timetable discovery")
 struct TimetableSearchTests {
+    @Test func indexedFieldsRespectInjectedCatalogAndServiceOrder() throws {
+        let bundled = try #require(TrainServicePatterns.patterns(for: "azusa").first)
+        let alternate = TrainServicePatterns.Pattern(
+            id: bundled.id, serviceId: "test", name: "専用試験車", company: "test", label: "test",
+            origin: "A", destination: "B", stopRefs: [], optionalStopRefs: [], via: [], confidence: nil, source: nil)
+        #expect(TimetableSearch("Azusa").matches(bundled))
+        #expect(!TimetableSearch("Azusa").matches(alternate))
+        #expect(TimetableSearch("専用試験車").matches(alternate))
+        #expect(TrainServicePatterns.patterns(for: "azusa") ==
+                TrainServicePatterns.patterns.filter { $0.serviceId == "azusa" })
+        #expect(TrainServicePatterns.search("Azusa", region: "tw").isEmpty)
+    }
+
+    @Test func sortKeysRespectRideDateThenCurrentDayAndExclusiveEnd() {
+        func sample(_ name: String, from: String?, until: String?) -> TrainServicePatterns.Pattern {
+            .init(id: name, serviceId: "test", name: name, company: "", label: "",
+                  origin: "A", destination: "B", stopRefs: [], optionalStopRefs: [], via: [],
+                  confidence: nil, source: nil, validFrom: from, validUntil: until,
+                  completeness: .init(stops: .complete, lines: .complete, validity: .complete))
+        }
+        let old = sample("Z", from: nil, until: "2026-01-01")
+        let new = sample("A", from: "2026-01-01", until: nil)
+        let both = sample("B", from: nil, until: nil)
+        let sorted = TrainServicePatterns.sortedSearchMatches([new, old, both],
+            rideDate: "2025-12-31", today: "2026-01-01")
+        #expect(sorted.map(\.name) == ["B", "Z", "A"])
+        let next = TrainServicePatterns.sortedSearchMatches([new, old, both],
+            rideDate: "2026-01-01", today: "2026-01-01")
+        #expect(next.map(\.name) == ["A", "B", "Z"])
+    }
+
     @Test func termsCanMatchDifferentFieldsAndUseFullWidthOrKana() {
         let fields = ["あずさ", "Azusa", "３号", "中央本線", "07:00"]
         let stops = ["新宿", "甲府", "松本"]

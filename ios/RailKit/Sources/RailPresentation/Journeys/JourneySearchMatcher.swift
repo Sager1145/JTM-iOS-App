@@ -59,7 +59,7 @@ public enum JourneySearchMatcher {
         return matches(train, prepared: SearchTextQuery(needle), needle: needle, alsoNamed: alsoNamed)
     }
 
-    /// A prepared query is shared across all journeys in a filter operation.
+    /// A prepared query is shared across all journeys in a scan.
     ///
     /// Matching is the shared engine's (`SearchTextQuery`): simplified/traditional
     /// and shinjitai variants, kana, romaji spelling variants and cross-language
@@ -102,54 +102,6 @@ public enum JourneySearchMatcher {
         return identity.operatorIDs(matchingQuery: query)
     }
 
-    /// Every string one journey is searchable by, in §3.2's scan order.
-    ///
-    /// The order is the order a reader reads the record in, which is not an
-    /// aesthetic choice: it is what makes the list reviewable against §5.1
-    /// without cross-referencing the struct's field order, and it is why the
-    /// identifier is last rather than first — §3.2 forbids the record id
-    /// leading the journey's identity, and a list that leads with it invites
-    /// exactly that mistake into the next surface that renders it.
-    public static func fields(
-        of train: Train, alsoNamed: (Train) -> [String] = { _ in [] }
-    ) -> [String] {
-        var fields: [String] = [train.number]
-        if let numberEn = train.numberEn, !numberEn.isEmpty {
-            fields.append(numberEn)
-        }
-        fields.append(contentsOf: [
-            train.origin,
-            train.destination,
-        ])
-        // Intermediate stops. `origin` and `destination` are the record's own
-        // two names for the ends of the ride and are NOT guaranteed to be
-        // spelled the same as the first and last stop, so both are searched.
-        fields.append(contentsOf: train.stops.map(\.name))
-        // The same stations under another language's spelling, from a caller
-        // that can reach the readings table. Here rather than at the end
-        // because that is what they are — `origin`, `destination` and the
-        // stops again — and §5.1 is reviewable only if they read that way.
-        fields.append(contentsOf: alsoNamed(train).filter { !$0.isEmpty })
-        fields.append(contentsOf: [
-            train.date,
-            train.direction,
-            train.trainType,
-            train.company,
-        ].compactMap { $0 })
-        fields.append(train.id)
-        return fields.filter { !$0.isEmpty }
-    }
-
-    /// The journeys of one day that answer a query, in store order.
-    public static func filter(
-        _ trains: [Train], query: String, alsoNamed: (Train) -> [String] = { _ in [] }
-    ) -> [Train] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return trains }
-        let prepared = SearchTextQuery(needle)
-        return trains.filter { matches($0, prepared: prepared, needle: needle, alsoNamed: alsoNamed) }
-    }
-
     /// "Did you mean …?" for a journey query: up to three of the closest station
     /// names, train names or types spelled in these journeys, when the query
     /// matches none of them. Empty when the query already matches, or nothing is close.
@@ -159,7 +111,11 @@ public enum JourneySearchMatcher {
         alsoNamed: (Train) -> [String] = { _ in [] }
     ) -> [SearchCorrection] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty, filter(trains, query: needle, alsoNamed: alsoNamed).isEmpty else { return [] }
+        guard !needle.isEmpty else { return [] }
+        let prepared = SearchTextQuery(needle)
+        guard !trains.contains(where: {
+            matches($0, prepared: prepared, needle: needle, alsoNamed: alsoNamed)
+        }) else { return [] }
         return (cached ?? vocabulary(of: trains, alsoNamed: alsoNamed))
             .query(needle, scope: .terms, context: SearchContext(regionCode: "", limit: 5)).corrections
     }
@@ -176,15 +132,6 @@ public enum JourneySearchMatcher {
         }
         return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(max(0, limit)).map(\.key)
-    }
-
-    /// Completion candidates for a journey search box: names spelled in these
-    /// journeys, ranked exact > prefix > substring > typo, frequent first.
-    public static func completions(
-        for query: String, in trains: [Train], alsoNamed: (Train) -> [String] = { _ in [] }, limit: Int = 8
-    ) -> [SearchResult] {
-        vocabulary(of: trains, alsoNamed: alsoNamed)
-            .query(query, scope: .terms, context: SearchContext(regionCode: "", limit: limit)).results
     }
 
     /// Station, train and type names in these journeys, weighted by how often they occur.

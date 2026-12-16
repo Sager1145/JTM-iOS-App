@@ -9,8 +9,8 @@ import Testing
 /// rejected under `.physicalRailway`). A missing row breaks a ride that crosses
 /// the seam: 北大阪急行 箕面船場阪大前 (南北線 class 12/21), 広電 稲荷町 (本線/皆実線).
 ///
-/// Tiers (JP, the only region with a junction registry; CN has no stations and
-/// tw/hk/mo/kr ship no registry):
+/// Tiers (JP, the only region with a junction registry; tw/hk/mo ship no
+/// registry):
 /// 1. Same operator and line, different railwayClassCode: hard failure.
 /// 2. Different lines of one operator, ratcheted against
 ///    `Resources/topology-gap-baseline.json` (an unknown hit fails, a baseline

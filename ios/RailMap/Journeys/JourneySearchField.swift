@@ -18,20 +18,25 @@ struct JourneySearchField: View {
     /// (⌘F focuses this field from anywhere), so it is bound in rather than
     /// declared here.
     @FocusState.Binding var isFocused: Bool
+    var prompt: Text? = nil
+    var fieldID = "journeySearchField"
 
     @Environment(AppLocalization.self) private var localization
     @Environment(PanelMorph.self) private var morph: PanelMorph?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let shape = Capsule()
         HStack(spacing: RailSpacing.s8) {
             Image(systemName: "magnifyingglass")
                 .railGlyph(.inline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(RailPalette.detail)
                 .accessibilityHidden(true)
-            TextField(
-                localization.countryText(
-                    "ph.search", fallback: "Train, station, or identifier"),
-                text: $query)
+            TextField(text: $query) {
+                (prompt ?? Text(localization.countryText(
+                    "ph.search", fallback: "Train, station, or identifier")))
+                    .foregroundStyle(RailPalette.detail)
+            }
                 .textFieldStyle(.plain)
                 .focused($isFocused)
                 .submitLabel(.search)
@@ -41,16 +46,22 @@ struct JourneySearchField: View {
                 }
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .accessibilityIdentifier("journeySearchField")
-            if !query.isEmpty { clearButton }
+                .accessibilityIdentifier(fieldID)
+            if !query.isEmpty {
+                clearButton.transition(RailMotion.anchoredTransition(reduceMotion: reduceMotion, anchor: .center))
+            }
         }
         .padding(.horizontal, WorkspaceMenuMetrics.fieldHorizontalInset)
         .frame(minHeight: WorkspaceMenuMetrics.touchSide)
-        .background(
-            Color(.tertiarySystemFill),
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.controlCornerRadius,
-                style: .continuous))
+        .background(RailPalette.field, in: shape)
+        .overlay {
+            if isFocused {
+                shape.strokeBorder(RailPalette.accent, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .railAnimation(RailMotion.replace, value: isFocused, reduceMotion: reduceMotion)
+        .railAnimation(RailMotion.selection, value: query.isEmpty, reduceMotion: reduceMotion)
         .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
         .padding(.top, WorkspaceMenuMetrics.contentTopInset)
         .padding(.bottom, WorkspaceMenuMetrics.contentSpacing)
@@ -68,7 +79,7 @@ struct JourneySearchField: View {
         } label: {
             Image(systemName: "xmark.circle.fill")
                 .railGlyph(.inline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(RailPalette.detail)
                 // Hit at 44, drawn at the glyph's own size — the same
                 // two-numbers rule `SheetIconButton` states, and for the same
                 // reason. A bare `Image` label gives the button the glyph's
@@ -90,3 +101,52 @@ struct JourneySearchField: View {
             Text(localization.text("ios.clear", fallback: "Clear search")))
     }
 }
+
+extension View {
+    /// Catalyst can leave the search drawer covering the previous title
+    /// when a focused picker pops. Keep the field inside that page's bounds.
+    @ViewBuilder
+    func railPageSearch(
+        text: Binding<String>, isPresented: Binding<Bool>? = nil,
+        placement: SearchFieldPlacement = .automatic, prompt: Text? = nil,
+        onSubmit: @escaping () -> Void = {}
+    ) -> some View {
+        #if targetEnvironment(macCatalyst)
+        railPinnedBar(edge: .top) {
+            PanelSearchField(query: text, presented: isPresented, prompt: prompt, submit: onSubmit)
+        }
+        #else
+        if let isPresented {
+            searchable(text: text, isPresented: isPresented, placement: placement, prompt: prompt)
+                .onSubmit(of: .search, onSubmit)
+        } else {
+            searchable(text: text, placement: placement, prompt: prompt)
+                .onSubmit(of: .search, onSubmit)
+        }
+        #endif
+    }
+}
+
+#if targetEnvironment(macCatalyst)
+private struct PanelSearchField: View {
+    @Environment(AppLocalization.self) private var localization
+    @Binding var query: String
+    var presented: Binding<Bool>?
+    var prompt: Text?
+    let submit: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        JourneySearchField(
+            query: $query, onSubmit: submit, isFocused: $focused,
+            prompt: prompt ?? Text(localization.text("sec.search", fallback: "Search")),
+            fieldID: "panelSearchField")
+            .onChange(of: presented?.wrappedValue, initial: true) { _, active in
+                if let active { focused = active }
+            }
+            .onChange(of: focused) { _, active in
+                if let presented, presented.wrappedValue != active { presented.wrappedValue = active }
+            }
+    }
+}
+#endif

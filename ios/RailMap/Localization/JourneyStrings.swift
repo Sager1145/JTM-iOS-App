@@ -14,9 +14,9 @@ import RailPresentation
 /// This table is that copy. It follows the shape `DataStrings` already uses in
 /// this port — a table plus one lookup that tries the shared web catalog FIRST
 /// — for the same reason: `AppLocalization` is another port's file, and a key
-/// the web app already spells (`status.routeNoPath`, `btn.rebuildRoute`,
-/// `play.pause`) must keep the web app's own wording in every language rather
-/// than gaining a second translation here that drifts from it.
+/// the web app already spells (`status.routeNoPath`, `btn.rebuildRoute`)
+/// must keep the web app's own wording in every language rather than gaining
+/// a second translation here that drifts from it.
 ///
 /// Two rules this table is written against:
 ///
@@ -56,39 +56,6 @@ enum JourneyStrings {
 
         // Not translated so much as arranged: the arrow is the whole string in
         // every language, and the two fills are station names the reader wrote.
-        // ── the video export options (§5.6) ──
-        // The shape/quality/bitrate CHOICES are catalog keys — `video.shape.*`
-        // and friends exist in all four languages already. These six are the
-        // read-out beside them, which the web app assembles from one
-        // `video.summary` template; split here because a `Form` lists them as
-        // rows rather than as a sentence.
-        "ios.video.output": [
-            .zhHant: "輸出", .zhHans: "输出", .ja: "書き出し", .en: "Output",
-        ],
-        "ios.video.size": [
-            .zhHant: "尺寸", .zhHans: "尺寸", .ja: "サイズ", .en: "Size",
-        ],
-        "ios.video.rate": [
-            .zhHant: "碼率", .zhHans: "码率", .ja: "ビットレート", .en: "Bitrate",
-        ],
-        "ios.video.length": [
-            .zhHant: "長度", .zhHans: "长度", .ja: "長さ", .en: "Length",
-        ],
-        "ios.video.estimate": [
-            .zhHant: "預估檔案", .zhHans: "预估文件", .ja: "推定ファイル", .en: "Estimated file",
-        ],
-        "ios.video.qualityNote": [
-            .zhHant: "畫質是上限而不是目標：地圖不會被放大超過它繪製的解析度。",
-            .zhHans: "画质是上限而不是目标：地图不会被放大超过它绘制的分辨率。",
-            .ja: "画質は上限であって目標ではありません。地図が描画解像度を超えて拡大されることはありません。",
-            .en: "Quality is a ceiling, not a target: the map is never scaled up past what it is drawn at.",
-        ],
-        "ios.video.noRun": [
-            .zhHant: "範圍內沒有已繪出路線的行程，目前沒有可錄製的內容。",
-            .zhHans: "范围内没有已绘出路线的行程，目前没有可录制的内容。",
-            .ja: "経路が描画された乗車が範囲内にないため、録画できるものがまだありません。",
-            .en: "No journey with a drawn route is in scope, so there is nothing to film yet.",
-        ],
         // What goes between two station names in a summary row's title —
         // 「東京 → 大阪」. Like `ios.journey.endpoints` below, this is not
         // translated so much as arranged: the arrow is the whole string in
@@ -131,21 +98,6 @@ enum JourneyStrings {
             .zhHans: "行程仍然保存着",
             .ja: "乗車記録は保存されたままです",
             .en: "The journey is still saved",
-        ],
-
-        // MARK: - playback (§5.6)
-
-        "ios.journey.playing": [
-            .zhHant: "正在播放行程",
-            .zhHans: "正在播放行程",
-            .ja: "行程を再生中",
-            .en: "Playing journey",
-        ],
-        "ios.journey.playbackPaused": [
-            .zhHant: "播放已暫停",
-            .zhHans: "播放已暂停",
-            .ja: "再生を一時停止中",
-            .en: "Playback paused",
         ],
 
         // MARK: - route resolution (§5.5)
@@ -479,15 +431,6 @@ enum JourneyStrings {
             .ja: "カバー率はこの地域の路線網に対する割合です。",
             .en: "Coverage is measured against this region's network.",
         ],
-        // §2.3 / §2.4: the film is a recording, not a broadcast. The sentence
-        // says so outright rather than leaving a share button on a journey
-        // screen to imply Flighty's Live Share.
-        "ios.passport.shareNote": [
-            .zhHant: "回放會輸出為影片檔案，不會即時分享任何內容。",
-            .zhHans: "回放会输出为视频文件，不会实时分享任何内容。",
-            .ja: "再生は動画ファイルとして書き出されます。リアルタイム共有は行いません。",
-            .en: "Playback is exported as a video file. Nothing is shared live.",
-        ],
         // Spoken instead of the coverage map, which a screen reader cannot
         // read. It says what the picture is OF, which is the honest answer.
         "ios.passport.coverageSpoken": [
@@ -555,27 +498,6 @@ enum JourneyStrings {
             .zhHans: "地图只显示所选日期",
             .ja: "地図は選択した日付だけ表示",
             .en: "Map shows the selected date only",
-        ],
-        "ios.journey.playbackQueue": [
-            .zhHant: "播放位置", .zhHans: "播放位置", .ja: "再生位置", .en: "Playback position",
-        ],
-        "play.focus": [
-            .zhHant: "自動跟隨", .zhHans: "自动跟随", .ja: "自動追従", .en: "Auto focus",
-        ],
-        "video.cancel": [ // ui-token-ok: distinct verb phrase "Cancel video export"
-            .zhHant: "取消影片輸出",
-            .zhHans: "取消视频导出",
-            .ja: "動画の書き出しを中止",
-            .en: "Cancel video export",
-        ],
-        "video.finishing": [
-            .zhHant: "正在完成影片",
-            .zhHans: "正在完成视频",
-            .ja: "動画を仕上げています",
-            .en: "Finishing video",
-        ],
-        "video.share": [
-            .zhHant: "分享影片", .zhHans: "分享视频", .ja: "動画を共有", .en: "Share video",
         ],
 
         "ios.route.resourceSupplementFailed": [

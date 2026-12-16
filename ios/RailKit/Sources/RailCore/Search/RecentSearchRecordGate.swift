@@ -3,7 +3,7 @@ import Foundation
 /// When a journey search counts as a "recent search": on Return (once the
 /// debounced search has caught up with the typed text) and when the reader
 /// opens a result from the search tab. Never for an empty query, a search with
-/// no results, or a selection made anywhere else (playback, map taps).
+/// no results, or a selection made anywhere else (map taps).
 public struct RecentSearchRecordGate: Sendable, Equatable {
     public struct State: Sendable, Equatable {
         public var query: String

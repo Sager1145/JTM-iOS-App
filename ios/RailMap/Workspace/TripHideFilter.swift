@@ -7,7 +7,7 @@ import RailPresentation
 ///
 /// The one cap, applied where the scoped trips feed the map
 /// (`RailWorkspaceView.mapRides`), and reused by the two other places that
-/// can draw many routes: playback's queue and the share card's map. Lists
+/// can draw many routes: the share card's map. Lists
 /// still scroll through every trip; only drawing is capped. 500 on a phone
 /// or iPad or Mac (``ResourceProfile/mapTripLimit``).
 enum MapTripCap {
@@ -177,15 +177,9 @@ final class TripHideFilter {
         return byYear.keys.sorted(by: >).map { ($0, byYear[$0]!.sorted()) }
     }
 
-    /// Whether `scoped(_:)` has anything to remove: an active filter, or trips
-    /// in a disabled region. Memoised through the trip index.
+    /// Whether `scoped(_:)` has anything to remove: an active filter.
     func needsScoping(_ loaded: ItineraryStore.Loaded) -> Bool {
-        isActive || hasDisabledRegionTrips(loaded.trains)
-    }
-
-    /// Whether the store holds trips in a disabled region (hidden everywhere).
-    func hasDisabledRegionTrips(_ trains: [Train]) -> Bool {
-        index(trains).values.contains { !$0.region.isEnabled }
+        isActive
     }
 
     /// The regions that have trips, in the interface's order.
@@ -210,8 +204,6 @@ final class TripHideFilter {
     /// Returns the SAME arrays until the store or a choice changes, so the
     /// memoised derivations downstream keep their keys.
     func scoped(_ loaded: ItineraryStore.Loaded) -> Scoped {
-        // Trips in a disabled region (RegionConnectivity) are always hidden
-        // here — display only; the store still holds, saves and exports them.
         if let scopedKey, ArrayGeneration.same(scopedKey.trains, loaded.trains),
            ArrayGeneration.same(scopedKey.days, loaded.days),
            scopedKey.regions == hiddenRegions, scopedKey.years == hiddenYears,
@@ -221,7 +213,6 @@ final class TripHideFilter {
         let index = index(loaded.trains)
         var hidden = Set<String>()
         for (id, entry) in index {
-            if !entry.region.isEnabled { hidden.insert(id); continue }
             if hiddenRegions.contains(entry.region.code) { hidden.insert(id); continue }
             if let month = entry.month, isMonthHidden(month) { hidden.insert(id) }
         }

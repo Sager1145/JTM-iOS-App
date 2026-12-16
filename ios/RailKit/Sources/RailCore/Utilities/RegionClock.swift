@@ -39,7 +39,7 @@ import Foundation
 ///
 /// The supported Asian networks make this look simpler than it is. None of them
 /// observes daylight saving, and none has for decades — Japan stopped in 1951,
-/// Taiwan, Hong Kong and Macao in 1979, Korea in 1988, China in 1991 — and each is one zone
+/// Taiwan, Hong Kong and Macao in 1979 — and each is one zone
 /// from end to end. A journey inside any of them therefore cannot be ambiguous
 /// about its day, and no stop time can land in a skipped or repeated hour.
 ///
@@ -61,7 +61,7 @@ import Foundation
 public struct RegionClock: Sendable, Hashable {
 
     /// The region this clock belongs to, spelled the way every `RailCore`
-    /// entry point spells `country` — `"jp"`, `"tw"`, `"hk"`, `"mo"`, `"kr"`, `"cn"`.
+    /// entry point spells `country` — `"jp"`, `"tw"`, `"hk"`, `"mo"`.
     public let regionCode: String
 
     /// The zone itself, resolved once from the time-zone database.
@@ -104,19 +104,9 @@ public struct RegionClock: Sendable, Hashable {
         regionCode: "mo", identifier: "Asia/Macau", fixedOffsetSeconds: 8 * 3600,
         nameKey: "ios.clock.zoneMacao", fallbackName: "Macao Time")
 
-    /// Korea — 한국 표준시, UTC+9, no summer time since 1988.
-    public static let korea = RegionClock(
-        regionCode: "kr", identifier: "Asia/Seoul", fixedOffsetSeconds: 9 * 3600,
-        nameKey: "ios.clock.zoneKorea", fallbackName: "Korea Standard Time")
-
-    /// China railway timetables use Beijing time throughout the network.
-    public static let china = RegionClock(
-        regionCode: "cn", identifier: "Asia/Shanghai", fixedOffsetSeconds: 8 * 3600,
-        nameKey: "ios.clock.zoneChina", fallbackName: "China Standard Time")
-
     /// Every clock the app can be asked for, in the region catalog's order.
     public static let all: [RegionClock] = [
-        japan, taiwan, hongKong, macao, korea, china,
+        japan, taiwan, hongKong, macao,
     ]
 
     /// The clock a region code names.

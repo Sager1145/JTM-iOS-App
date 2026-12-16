@@ -2,7 +2,7 @@ import RailPresentation
 import XCTest
 
 /// Performance of every trip operation against the full example-trip store
-/// (about 290 rides: all bundled `RideLibrary.Sample` resources).
+/// (about 286 rides: all bundled `RideLibrary.Sample` resources).
 ///
 /// Every test uses its own `RAILMAP_UI_TEST_STORAGE_ID`, so the real store is
 /// never touched. Each result is also printed as `PERF <name> <ms>` so a run
@@ -18,10 +18,10 @@ final class TripPerformanceUITests: XCTestCase {
 
     // MARK: Fixture
 
-    /// Every bundled sample, merged into the store: about 290 rides.
+    /// Every bundled sample, merged into the store: about 286 rides.
     private static let allSamples = [
         "train-store", "new-year-grand-loop", "tokyo-limited-express-loop",
-        "train-store-tw", "train-store-hk", "train-store-mo", "train-store-kr",
+        "train-store-tw", "train-store-hk", "train-store-mo",
     ].joined(separator: ",")
 
     /// Fewer than this registered rides means the samples did not all merge.
@@ -391,7 +391,7 @@ final class TripPerformanceUITests: XCTestCase {
     /// Hide trips by country (region) and by year through the filter's Hide
     /// trips sheet, then unhide: until the drawable trip count on the map
     /// changes. Notes whether the 500-trip cap notice is shown (it is not at
-    /// about 290 rides).
+    /// about 286 rides).
     func testPerf11HideAndUnhideTrips() {
         let app = seededApp()
         defer { app.terminate() }

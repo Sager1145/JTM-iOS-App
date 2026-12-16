@@ -37,8 +37,6 @@ enum SearchKeywords {
         strip(key, companySuffixes)
     }
 
-    static func hasLineSuffix(_ key: [UInt16]) -> Bool { stripLineSuffix(key) != nil }
-
     private static func strip(_ key: [UInt16], _ suffixes: [[UInt16]]) -> [UInt16]? {
         for suffix in suffixes where key.count > suffix.count && key.suffix(suffix.count).elementsEqual(suffix) {
             return Array(key.dropLast(suffix.count))
@@ -76,8 +74,6 @@ enum SearchKeywords {
         ["りんかい線", "東京臨海高速鉄道", "TWR", "Rinkai"],
         ["つくばエクスプレス", "首都圏新都市鉄道", "Tsukuba Express", "TX"],
         ["江ノ電", "江ノ島電鉄", "Enoden", "Enoshima Electric Railway"],
-        ["Korail", "코레일", "한국철도공사", "韓国鉄道公社", "韩国铁道公社", "韓國鐵道公社", "KORAIL"],
-        ["서울교통공사", "Seoul Metro", "首尔交通公社", "ソウル交通公社"],
         ["MTR", "港鐵", "港铁", "香港鐵路", "香港铁路", "MTR Corporation"],
         ["台鐵", "臺鐵", "台铁", "TRA", "臺灣鐵路", "台灣鐵路", "台湾铁路", "Taiwan Railway", "台湾鉄道"],
         ["台灣高鐵", "高鐵", "THSR", "Taiwan High Speed Rail", "台湾高铁", "台湾新幹線"],

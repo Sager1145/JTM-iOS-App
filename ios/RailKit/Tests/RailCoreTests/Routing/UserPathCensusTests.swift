@@ -86,15 +86,14 @@ struct UserPathCensusTests {
         ("train-store-tw", "app/data/train-store-tw.json"),
         ("train-store-hk", "app/data/train-store-hk.json"),
         ("train-store-mo", "app/data/train-store-mo.json"),
-        ("train-store-kr", "app/data/train-store-kr.json"),
     ]
 
     /// `Region.allCases` (RegionCatalog.swift:52-58): the catalog order.
-    static let catalog = ["jp", "tw", "hk", "mo", "kr", "cn"]
+    static let catalog = ["jp", "tw", "hk", "mo"]
     /// `Region.ordered` (RegionCatalog.swift:67).
-    static let interfaceOrder = ["mo", "hk", "tw", "kr", "jp", "cn"]
+    static let interfaceOrder = ["mo", "hk", "tw", "jp"]
     /// `Region.dataWeight == .large` (RegionCatalog.swift:134-139).
-    static let largeRegions: Set<String> = ["jp", "cn"]
+    static let largeRegions: Set<String> = ["jp"]
 
     /// Stroke deviation, in metres, above which strict mode fails a part.
     static let strictToleranceM = 25.0
@@ -546,7 +545,6 @@ struct UserPathCensusTests {
             let store = try JSONDecoder().decode(
                 TrainStore.self, from: Data(contentsOf: root.appending(path: sample.path)))
             for train in store.trains {
-                try TrainValidation.validateSupportedRegions(train)
                 // MergedStore.regionTagged / taggingRegion: every shipped
                 // sample already declares its region; an untagged one would
                 // need RegionCodeIndex, which this census does not mirror.
@@ -567,8 +565,16 @@ struct UserPathCensusTests {
         }
         let registry = Registry(bundles: bundles, identities: bundles.mapValues(RegistryIdentity.init(bundle:)))
         let identities = registry.identities
+        // Only supported regions' rows are loaded; retired-region rows in
+        // the shipped file are rejected by the registry loader.
+        var junctionDocument = try #require(JSONSerialization.jsonObject(
+            with: Data(contentsOf: data.appending(path: "physical-rail-junctions.json"))) as? [String: Any])
+        let junctionRows = try #require(junctionDocument["junctions"] as? [[String: Any]])
+        junctionDocument["junctions"] = junctionRows.filter {
+            Localization.supportedCountries.contains($0["region"] as? String ?? "")
+        }
         let junctionRegistry = try PhysicalRailJunctionRegistry(
-            data: Data(contentsOf: data.appending(path: "physical-rail-junctions.json")))
+            data: JSONSerialization.data(withJSONObject: junctionDocument))
         let timetableURL = data.appending(path: "train-service-history/derived/train-service-timetable.sqlite")
         try #require(FileManager.default.fileExists(atPath: timetableURL.path))
         let timetable = TimetableEvidence(url: timetableURL)

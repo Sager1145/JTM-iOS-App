@@ -302,13 +302,6 @@ final class ConsoleSweepTests: XCTestCase {
             XCTAssertTrue(closeMenu.waitForNonExistence(timeout: 8))
             settle()
         }
-        // Stop anything that started, so the sweep does not leave playback
-        // running under every screen after this one.
-        let stop = element("playbackStopButton", in: app)
-        if stop.exists {
-            stop.tap()
-            settle()
-        }
     }
 
     // MARK: - search

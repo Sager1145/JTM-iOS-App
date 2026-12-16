@@ -31,6 +31,7 @@ public enum ImportStaging {
         country: String,
         mode: ImportPreflight.Mode,
         sourceLabel: String = "JSON",
+        destination: JourneyGroup? = nil,
         onProgress: @escaping @Sendable (Progress) -> Void = { _ in }
     ) throws -> Snapshot {
         var session = ImportEngine.Session(
@@ -39,6 +40,19 @@ public enum ImportStaging {
             focusedTrainID: nil,
             selectedDate: Dates.allDates,
             country: country)
+
+        // Apply the destination after ID conflict resolution. A cancelled
+        // operation leaves neither a persisted group nor partial assignments.
+        func snapshot(ids: [String]) -> Snapshot {
+            var trains = session.trains
+            if let destination {
+                let incoming = Set(ids)
+                for index in trains.indices where incoming.contains(trains[index].id) {
+                    trains[index].journeyGroups += [destination]
+                }
+            }
+            return Snapshot(trains: trains, selectedTrainID: session.selectedTrainID, ids: ids)
+        }
 
         switch mode {
         case .replaceAll:
@@ -51,10 +65,7 @@ public enum ImportStaging {
                 onProgress(Progress(completed: count, total: total, trainID: nil))
             }
             try session.replaceTrainStoreFromJSONText(text, sourceLabel: sourceLabel)
-            return Snapshot(
-                trains: session.trains,
-                selectedTrainID: session.selectedTrainID,
-                ids: session.trains.map(\.id))
+            return snapshot(ids: session.trains.map(\.id))
         case .append:
             let document = try TrainValidation.parseImportedCanonicalStore(text: text)
             let result = try session.importCanonicalStoreAppendProgressive(document) { progress in
@@ -63,10 +74,7 @@ public enum ImportStaging {
                         completed: progress.count, total: progress.total,
                         trainID: progress.count == 0 ? nil : progress.id))
             }
-            return Snapshot(
-                trains: session.trains,
-                selectedTrainID: session.selectedTrainID,
-                ids: result.ids)
+            return snapshot(ids: result.ids)
         }
     }
 }

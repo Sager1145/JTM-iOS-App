@@ -87,17 +87,12 @@ public struct ResourceProfile: Sendable, Equatable {
 
     // MARK: - limits
 
-    /// Steady-state resident regional-graph nodes of a bounded route-graph
-    /// store. Compact keeps `REGIONAL_GRAPH_NODE_BUDGET`.
     public var regionalGraphNodeBudget: Int {
-        tier == .compact ? RouteGraph.regionalGraphNodeBudget : 450_000
+        tier == .compact ? 250_000 : 450_000
     }
 
-    /// Transient regional-graph nodes while a load or interactive solve is
-    /// running, and the bounded node cap of an app route-graph store.
-    /// Compact keeps `REGIONAL_GRAPH_LOAD_NODE_BUDGET`.
     public var regionalGraphLoadNodeBudget: Int {
-        tier == .compact ? RouteGraph.regionalGraphLoadNodeBudget : 900_000
+        tier == .compact ? 500_000 : 900_000
     }
 
     /// Compact trims a route-graph store back to the steady budget after each

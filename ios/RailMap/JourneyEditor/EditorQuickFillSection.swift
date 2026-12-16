@@ -16,28 +16,14 @@ struct EditorQuickFillSection: View, JourneyEditorLabelling {
 
     var body: some View {
         Section {
-            HStack(spacing: RailSpacing.s8) {
-                if model.ticketRegion != nil {
-                    Button { model.showsTicketScan = true } label: {
-                        Label(text("scanTicket", fallback: "Scan ticket"), systemImage: "ticket")
-                            .quickFillPill(prominent: true)
-                    }
-                    // Borderless: a Form row with two default-style buttons
-                    // fires both on any tap.
-                    .buttonStyle(.borderless)
-                    .disabled(model.catalog == nil)
-                    .accessibilityIdentifier("newTripScanTicket")
-                }
-                Button { model.showsFillDetails = true } label: {
-                    Label(text("findTrain", fallback: "Find train"), systemImage: "magnifyingglass")
-                        .quickFillPill(prominent: false)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("newTripFillDetails")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: RailSpacing.s8) { actions }
+                VStack(spacing: RailSpacing.s8) { actions }
             }
             .labelStyle(.titleAndIcon)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .listRowBackground(Color.clear)
+            .id(EditorAnchor.fill.rawValue)
             if Self.showsJapanOnlyTimetableNote(region: model.region) {
                 Text(text("timetableJapanOnly",
                           fallback: "Timetable autofill is available for Japan only for now."))
@@ -64,21 +50,32 @@ struct EditorQuickFillSection: View, JourneyEditorLabelling {
                     .accessibilityIdentifier("newTripTicketFilled")
             }
         } footer: {
-            Text(text("quickFillNote",
-                      fallback: "A ticket or timetable fills what it knows. Fields you change are never overwritten."))
+            Text(text("autofillHint", fallback: "Your edits take priority over autofill."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .listRowSeparator(.hidden)
     }
-}
 
-private extension View {
-    /// A full-width capsule, filled for the primary action.
-    func quickFillPill(prominent: Bool) -> some View {
-        self
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
-            .frame(maxWidth: .infinity, minHeight: RailSize.touch)
-            .background(prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(.tint.opacity(0.14)), in: Capsule())
-            .contentShape(Capsule())
+    // Give each Form button its own hit region. An intrinsic width lets the
+    // secondary layout take over before either translation gets truncated.
+    @ViewBuilder private var actions: some View {
+        if model.ticketRegion != nil {
+            Button { model.showsTicketScan = true } label: {
+                Label(text("scanTicket", fallback: "Scan ticket"), systemImage: "viewfinder")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.railSecondary(fillsWidth: true))
+            .disabled(model.catalog == nil)
+            .accessibilityIdentifier("newTripScanTicket")
+        }
+        Button { model.showsFillDetails = true } label: {
+            Label(text("findTrain", fallback: "Find train"), systemImage: "magnifyingglass")
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(.railPrimary(fillsWidth: true))
+        .accessibilityIdentifier("newTripFillDetails")
     }
 }

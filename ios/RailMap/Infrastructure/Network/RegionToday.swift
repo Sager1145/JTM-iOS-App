@@ -2,7 +2,7 @@ import Foundation
 import RailCore
 import RailPresentation
 
-/// Today, on each of the five clocks — one answer for the whole app.
+/// Today, on each of the four clocks — one answer for the whole app.
 ///
 /// ## What this is, and what it is deliberately not
 ///
@@ -20,14 +20,14 @@ import RailPresentation
 ///
 /// ## Why it is held for a second
 ///
-/// Building five `Calendar`s and reading five zones is not free, and this is
+/// Building four `Calendar`s and reading four zones is not free, and this is
 /// asked on paths that run once per body evaluation. A second rather than
 /// until midnight, and the difference shows only at midnight: being at most
 /// one second late to notice a day has turned is not something a reader can
-/// observe, and a sheet drag that rebuilt five calendars per frame very much
+/// observe, and a sheet drag that rebuilt four calendars per frame very much
 /// was.
 ///
-/// One `Date()` still serves all five regions within a call, which is the
+/// One `Date()` still serves all four regions within a call, which is the
 /// property this was written for: two journeys in one region must not land on
 /// different days by being asked a millisecond apart.
 @MainActor

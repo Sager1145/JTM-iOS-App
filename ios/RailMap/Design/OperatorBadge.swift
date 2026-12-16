@@ -9,15 +9,46 @@ import UIKit
 /// resolve a name the same way or the two disagree about which operators have
 /// a mark at all.
 ///
-/// `@MainActor` because that is where it is read from — a SwiftUI view body,
-/// and before that an `MKAnnotationView` — and because the decoded-image cache
-/// is shared mutable state that would otherwise need a lock of its own to say
-/// so. `NSCache` is thread-safe, but "thread-safe" is not what the compiler is
-/// asking; it is asking who owns it.
+/// One observable entry per bundled file. Rows share the in-flight decode and
+/// the measured result. Missing files stay cached until eviction as well.
 @MainActor
 enum OperatorBadge {
+    struct Artwork: Sendable {
+        let image: UIImage
+        let shape: Shape
+    }
 
-    /// A web path — `/rail/logos/<id>.png` — resolved in the bundle.
+    @Observable fileprivate final class Entry {
+        var artwork: Artwork?
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 512
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
+
+    static func artwork(_ path: String?) -> Artwork? {
+        guard let path, !path.isEmpty else { return nil }
+        let key = path as NSString
+        if let existing = cache.object(forKey: key) { return existing.artwork }
+        let entry = Entry()
+        cache.setObject(entry, forKey: key)
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                load(path)
+            }.value
+            guard let result else { return }
+            entry.artwork = result
+            if cache.object(forKey: key) === entry, let cg = result.image.cgImage {
+                cache.setObject(entry, forKey: key, cost: cg.bytesPerRow * cg.height)
+            }
+        }
+        return entry.artwork
+    }
+
+    /// A web path    /// A web path — `/rail/logos/<id>.png` — resolved in the bundle.
     ///
     /// The ported rule returns the path the JavaScript hands to an `<img>`, so
     /// the leading slash is stripped and the rest used as-is. Keeping the web's
@@ -35,48 +66,15 @@ enum OperatorBadge {
     /// macOS *does* decode SVG, which is why this survived review: the artwork
     /// opens in Preview, in Xcode, and under `sips`, and only the simulator and
     /// the device disagree.
-    static func image(_ path: String?) -> UIImage? {
-        guard let path, !path.isEmpty else { return nil }
-        if let cached = cache.object(forKey: path as NSString) { return cached }
+    private nonisolated static func load(_ path: String) -> Artwork? {
         let relative = path.hasPrefix("/") ? String(path.dropFirst()) : path
         let decodable = relative.hasSuffix(".svg") ? relative + ".png" : relative
         guard let url = Bundle.main.resourceURL?.appending(path: decodable),
               let image = UIImage(contentsOfFile: url.path)
         else { return nil }
-        cache.setObject(image, forKey: path as NSString)
-        return image
+        let decoded = image.preparingForDisplay() ?? image
+        return Artwork(image: decoded, shape: measure(decoded))
     }
-
-    /// A station complex can list a dozen railways and a reader opens one
-    /// station card after another, so the same handful of badges is decoded
-    /// over and over without this.
-    private static let cache = NSCache<NSString, UIImage>()
-
-    /// Whether a mark paints its own ground out to the edge of a near-square
-    /// canvas — a line badge like 東武's TN square or 台北捷運's red R — rather
-    /// than being a glyph that needs a tile behind it.
-    ///
-    /// It decides one thing in ``RouteLogoSquare``: how much of the tile the
-    /// mark is given. A block is a shape already — it brings its own ground
-    /// and its own corners — so at equal size it weighs more on the page than
-    /// a bare glyph does, and it is drawn to a wider box. It is NOT drawn out
-    /// to the tile's edge: a badge with no margin left the tile invisible
-    /// behind it, which is what made 山手線's JY run its own white border
-    /// straight into the rounded edge of the square it sits in.
-    ///
-    /// Measured from the artwork rather than listed in a table, because a
-    /// table is a second thing to update when a package ships new line art —
-    /// and the measurement is unambiguous. Every badge in the repository was
-    /// run through it (507 files): the ring coverage is bimodal, 0.0–0.40 for
-    /// glyphs and wordmarks and 0.60–1.00 for blocks, with three files in
-    /// between and none at all between 0.50 and 0.65. So the threshold sits in
-    /// a gap rather than on a slope, and the widest-cornered square in the set
-    /// (台中捷運's, at 0.65) lands on the block side where it belongs.
-    ///
-    /// The aspect bound is what keeps a long wordmark on a coloured bar out:
-    /// those are opaque to the edge too, and stretching one to fill a square
-    /// would crop the name it spells.
-    static func fillsItsBox(_ path: String?) -> Bool { shape(path).fillsItsBox }
 
     /// What the artwork's own pixels say about how to mount it.
     ///
@@ -90,7 +88,7 @@ enum OperatorBadge {
     /// which leaves a bar on the short axis, and the bar has to be the colour
     /// the badge already paints its own edge — otherwise a coloured square
     /// sits on two slivers of system grey and reads as a mistake.
-    struct Shape {
+    struct Shape: Sendable {
         var fillsItsBox: Bool
         /// The one colour the artwork paints its own border in, or `nil` where
         /// it paints its border in more than one — a glyph on transparency, or
@@ -109,15 +107,22 @@ enum OperatorBadge {
         var inkBounds: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 
-    static func shape(_ path: String?) -> Shape {
-        guard let path, !path.isEmpty else { return Shape(fillsItsBox: false) }
-        if let cached = shapeCache.object(forKey: path as NSString) { return cached.shape }
-        let answer = image(path).map(measure) ?? Shape(fillsItsBox: false)
-        shapeCache.setObject(Measured(answer), forKey: path as NSString)
-        return answer
+    private nonisolated static func rgba(_ cg: CGImage, side: Int) -> [UInt8]? {
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: side, height: side,
+                bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        return drawn ? pixels : nil
     }
 
-    private static func measure(_ image: UIImage) -> Shape {
+    private nonisolated static func measure(_ image: UIImage) -> Shape {
         guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else {
             return Shape(fillsItsBox: false)
         }
@@ -132,18 +137,7 @@ enum OperatorBadge {
         // bitmap per badge.
         let side = 24
         let border = 2
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: side, height: side,
-                bitsPerComponent: 8, bytesPerRow: side * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else { return false }
-            context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return none }
+        guard let pixels = rgba(cg, side: side) else { return none }
 
         var opaque: [(r: Double, g: Double, b: Double)] = []
         var total = 0
@@ -175,7 +169,7 @@ enum OperatorBadge {
     /// averaged into a colour that appears nowhere in it. Such a badge simply
     /// gets no bar colour and falls back to the tile, which is the honest
     /// answer rather than an invented one.
-    private static func uniformColor(
+    private nonisolated static func uniformColor(
         of samples: [(r: Double, g: Double, b: Double)]
     ) -> UIColor? {
         guard !samples.isEmpty else { return nil }
@@ -209,21 +203,10 @@ enum OperatorBadge {
     /// long tail of nearly-transparent pixels around a mark, and a cut-off
     /// high enough to ignore them would also trim the feathered edge of the
     /// mark itself and scale the artwork up past its own outline.
-    private static func measureInkBounds(_ cg: CGImage) -> CGRect {
+    private nonisolated static func measureInkBounds(_ cg: CGImage) -> CGRect {
         let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
         let side = 64
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: side, height: side,
-                bitsPerComponent: 8, bytesPerRow: side * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else { return false }
-            context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return whole }
+        guard let pixels = rgba(cg, side: side) else { return whole }
 
         var minX = side, minY = side, maxX = -1, maxY = -1
         for y in 0..<side {
@@ -247,16 +230,6 @@ enum OperatorBadge {
             y: CGFloat(minY) * unit,
             width: CGFloat(maxX - minX + 1) * unit,
             height: CGFloat(maxY - minY + 1) * unit)
-    }
-
-    /// One answer per path, for the same reason ``cache`` exists: a list
-    /// redraws its rows constantly and the shape of a badge never changes.
-    private static let shapeCache = NSCache<NSString, Measured>()
-
-    /// `NSCache` stores objects, and ``Shape`` is a value. This is the box.
-    private final class Measured {
-        let shape: Shape
-        init(_ shape: Shape) { self.shape = shape }
     }
 
     /// The matte a handful of marks need, and only they.

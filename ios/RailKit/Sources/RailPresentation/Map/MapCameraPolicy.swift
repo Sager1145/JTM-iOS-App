@@ -62,12 +62,12 @@ public struct MapCameraPolicy: Sendable {
 
     @discardableResult
     public mutating func requestFocus(
-        _ target: FocusTarget, enabled: Bool, playbackIsActive: Bool
+        _ target: FocusTarget, enabled: Bool
     ) -> FocusRequest? {
         // Even a disabled request invalidates an older, queued selection and
         // an older fit still animating (read `focusFitRunning` first to stop it).
         cancelFocus()
-        guard enabled, !playbackIsActive else { return nil }
+        guard enabled else { return nil }
         readerOwnsCamera = true
         let request = FocusRequest(target: target, revision: revision)
         pendingFocus = request

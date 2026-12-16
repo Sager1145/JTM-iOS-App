@@ -20,7 +20,6 @@ struct RegressionGuardMapDrawCompletion {
             of: coordinator, from: "private func rebuildOwed(",
             to: "/// Everything about one ride that changes what is DRAWN")
         #expect(owed.contains("MapRebuildOwedPolicy(tripsOnly: tripsOnly, lineDataOnly: lineDataOnly)"))
-        #expect(owed.contains("if policy.cancelsGeometryPreparation { cancelGeometryPreparation() }"))
         #expect(!owed.contains("\n                cancelGeometryPreparation()"))
         #expect(coordinator.contains("rebuildOwed(on: mapView, tripsOnly: ridesOnly)"))
     }

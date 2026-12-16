@@ -375,10 +375,10 @@ final class TripNotesUITests: XCTestCase {
     }
 
     /// Details from the card's More menu. A settled trip offers no Details on
-    /// main today (JourneyPresentationResolver `resolvedRoute`), and playback
-    /// closes the card, so there is no reader path to details for the seeded
-    /// trip. The test skips until the trip action menu offers Details for
-    /// every trip, then runs unchanged.
+    /// main today (JourneyPresentationResolver `resolvedRoute`), so there
+    /// is no reader path to details for the seeded trip. The test skips
+    /// until the trip action menu offers Details for every trip, then runs
+    /// unchanged.
     private func openDetails(in app: XCUIApplication) throws {
         guard let details = moreMenuItem("detail", in: app) else {
             throw XCTSkip("Enable when the trip More menu offers Details for every trip.")

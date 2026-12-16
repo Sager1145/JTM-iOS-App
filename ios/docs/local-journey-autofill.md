@@ -55,4 +55,4 @@ python3 ios/tools/import-odpt-line-services.py \
 
 旧回归中的跨公司／分段同站自动连接不再属于正确行为；相关断言须改为无证据时拒绝连接。当前验收覆盖搜索截断、覆盖未确认、有序必经站、无证据连接拒绝、推测通过站保留、待确认往返与里程排除。测试文件存在不等于本轮已通过，实际执行结果另行记录。
 
-所有地区均使用本地物理搜索，但已复核的直通目录与时刻表是部分覆盖。来源和剩余资料缺口分别见 `app/data/japan-through-services.sources.md` 与 `app/data/line-service-catalog.sources.md`。未知状态不能解释为没有列车，也不能解释为种别已全部核实。
+JP/TW/HK/MO 均使用本地物理搜索，但已复核的直通目录与时刻表是部分覆盖。来源和剩余资料缺口分别见 `app/data/japan-through-services.sources.md` 与 `app/data/line-service-catalog.sources.md`。未知状态不能解释为没有列车，也不能解释为种别已全部核实。

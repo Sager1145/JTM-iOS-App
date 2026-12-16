@@ -41,7 +41,6 @@ struct RegressionGuardAnnotationChurn {
         #expect(text.contains("if dot.drawsInOverlay { overlayDots.append(dot) }"))
         #expect(!text.contains("markerAnnotations.append(annotation)"))
         #expect(!text.contains("markerAnnotations.append(RideStationAnnotation("))
-        #expect(text.contains("Dictionary(grouping: overlayRideDots, by: \\.rideID)"))
         // Their touch target is answered on the tap, never per frame.
         #expect(text.contains("tappedOverlayRideDot(at: point, on: mapView)"))
         #expect(text.contains("DotHitTest.hit("))

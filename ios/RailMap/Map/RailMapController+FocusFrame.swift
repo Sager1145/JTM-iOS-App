@@ -9,7 +9,7 @@ import UIKit
 ///
 /// Every fit reaches the rule through two properties and nothing else:
 /// - ``framingInsets`` — the free area as insets from the map view's edges
-///   (what `fitIfNeeded`, the playback chase and the trip-note pick read);
+///   (what `fitIfNeeded` and the trip-note pick read);
 /// - ``fitPadding`` — the same area as the `edgePadding` MapKit needs.
 ///
 /// Nothing here moves the camera. The frames are only read when a fit is
@@ -87,8 +87,8 @@ extension RailMapController {
     /// on every layout seen so far) and the whole view. The current
     /// `visibleMapRect`'s corners, put back through the map's own conversion,
     /// say which one it is; the answer is kept for as long as the bounds and
-    /// margins stay the same, so the playback chase does not measure per
-    /// frame. A turned or tilted map, a camera in flight or a world-wide view
+    /// margins stay the same, so a fit does not measure per frame. A turned
+    /// or tilted map, a camera in flight or a world-wide view
     /// gives a measurement that matches neither: it is dropped, nothing is
     /// kept, and the view less its layout margins is used.
     private var fittingSpan: FocusFramePolicy.Span? {

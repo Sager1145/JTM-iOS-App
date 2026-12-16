@@ -14,22 +14,53 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
 
     var body: some View {
         Section {
-            EditorCompactRow(title: text("trainType", fallback: "Train type"), source: model.filledBy[.trainType]) {
-                Picker(text("trainType", fallback: "Train type"), selection: Binding(
-                    get: { model.trainType },
-                    set: { value in model.apply(TripDraftModel.Patch(trainType: value), source: .reader) })) {
-                    ForEach(model.trainTypeOptions, id: \.self) { type in
-                        Text(trainTypeLabel(type)).tag(type)
-                    }
+            let typeTitle = text("trainType", fallback: "Train type")
+            NavigationLink {
+                TripChoiceList(title: typeTitle, values: model.trainTypeOptions, selection: Binding(
+                    get: { model.typeChosen ? model.trainType : "" },
+                    set: { model.apply(TripDraftModel.Patch(trainType: $0), source: .reader) }),
+                    label: trainTypeLabel)
+            } label: {
+                EditorCompactRow(title: typeTitle, source: model.filledBy[.trainType]) {
+                    Text(trainTypeLabel(model.typeChosen ? model.trainType : ""))
+                        .foregroundStyle(model.typeChosen ? Color.primary : Color.secondary)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .accessibilityIdentifier("newTripTrainType")
             }
+            .accessibilityIdentifier("newTripTrainType")
             .id(EditorAnchor.service.rawValue)
-            if model.trainType.isEmpty, let suggested = suggestions[.trainType] {
+            if !model.typeChosen, let suggested = suggestions[.trainType] {
                 EditorSuggestionChip(value: trainTypeLabel(suggested), identifier: "newTripSuggestTrainType") {
                     model.apply(TripDraftModel.Patch(trainType: suggested), source: .reader)
+                }
+            }
+            if model.requiresService || !model.serviceText.isEmpty {
+                EditorCompactRow(title: text("serviceName", fallback: "Service name"),
+                                 source: model.filledBy[.serviceName]) {
+                    EditorInlineTextField(title: text("customService", fallback: "Enter a name"),
+                                          text: model.serviceBinding)
+                        .accessibilityIdentifier("newTripServiceName")
+                }
+                if model.region == .jp && model.requiresService {
+                    NavigationLink {
+                        ServiceNameChoices(model: model)
+                    } label: {
+                        Label(text("serviceSuggestions", fallback: "Service suggestions"),
+                              systemImage: "list.bullet")
+                    }
+                    .accessibilityIdentifier("newTripChooseService")
+                }
+            }
+            if let message = model.mismatchMessage {
+                RailStatusLabel(kind: .warning, text: localization.text("ios.newTrip." + message))
+                if model.acknowledgedMismatch != model.mismatchIdentity {
+                    Button(text("keepRoute", fallback: "Keep my selection")) {
+                        model.acknowledgedMismatch = model.mismatchIdentity
+                    }
+                    .accessibilityIdentifier("newTripKeepRoute")
+                }
+            } else if model.serviceGuidance.key == model.guidanceKey, model.serviceGuidance.ambiguous {
+                Button(text("multipleServices", fallback: "Multiple trains match. Review timetables.")) {
+                    model.showsFillDetails = true
                 }
             }
             EditorCompactRow(title: text("trainNumberShort", fallback: "Train"), source: model.filledBy[.number]) {
@@ -38,28 +69,20 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
                     text: model.readerBinding(.number, get: { model.trainNumber }, set: { model.trainNumber = $0 }))
                     .accessibilityIdentifier("newTripNumber")
             }
-            if model.region == .jp, !model.limitedExpressName.isEmpty || model.filledBy[.serviceName] != nil {
-                EditorCompactRow(title: text("serviceName", fallback: "Service name"),
-                                 source: model.filledBy[.serviceName]) {
-                    EditorInlineTextField(
-                        title: text("serviceName", fallback: "Service name"),
-                        text: model.readerBinding(.serviceName, get: { model.limitedExpressName },
-                                                  set: { model.limitedExpressName = $0 }))
-                        .accessibilityIdentifier("newTripServiceName")
+            let companyTitle = text("company", fallback: "Company")
+            let anyCompany = text("anyCompany", fallback: "Any company")
+            NavigationLink {
+                TripChoiceList(title: companyTitle, values: [""] + model.shownCompanyOptions,
+                               selection: model.readerBinding(
+                                .company, get: { model.companyName }, set: { model.companyName = $0 })) {
+                    $0.isEmpty ? anyCompany : $0
+                }
+            } label: {
+                EditorCompactRow(title: companyTitle, source: model.filledBy[.company]) {
+                    Text(model.companyName.isEmpty ? anyCompany : model.companyName).foregroundStyle(.primary)
                 }
             }
-            EditorCompactRow(title: text("company", fallback: "Company"), source: model.filledBy[.company]) {
-                Picker(text("company", fallback: "Company"), selection: model.readerBinding(
-                    .company, get: { model.companyName }, set: { model.companyName = $0 })) {
-                    Text(text("anyCompany", fallback: "Any company")).tag("")
-                    ForEach(model.shownCompanyOptions, id: \.self) { name in
-                        Text(name).tag(name)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .accessibilityIdentifier("newTripCompany")
-            }
+            .accessibilityIdentifier("newTripCompany")
             if model.companyName.isEmpty, let suggested = suggestions[.company],
                model.companyOptions.contains(suggested) {
                 EditorSuggestionChip(value: suggested, identifier: "newTripSuggestCompany") {
@@ -74,7 +97,7 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
                 timetableCard(timetableTrain)
             }
         } header: {
-            Text(text("service", fallback: "Service"))
+            EditorSectionHeading(text("service", fallback: "Service"), "tram")
         }
     }
 
@@ -102,5 +125,78 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
         // Keep the Remove button's own identifier reachable.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("newTripTimetableApplied")
+    }
+}
+
+/// Uses the editor stack, leaving the custom name editable in the form.
+private struct ServiceNameChoices: View, JourneyEditorLabelling {
+    @Environment(AppLocalization.self) var localization
+    @Environment(\.dismiss) private var dismiss
+    let model: TripDraftModel
+    @State private var query = ""
+    @State private var matches: [EditorServiceGuidance.Option] = []
+    @State private var finished = ""
+
+    var body: some View {
+        let options = query.isEmpty ? model.serviceGuidance.options : matches
+        List {
+            if model.serviceGuidance.key != model.guidanceKey || (!query.isEmpty && finished != query) {
+                ProgressView()
+            } else {
+                ForEach([true, false], id: \.self) { servesBoth in
+                    let group = options.filter { $0.servesBoth == servesBoth }
+                    if !group.isEmpty {
+                        Section(servesBoth ? text("servesBoth", fallback: "Calls at both stations")
+                                : text("serviceSuggestions", fallback: "Service suggestions")) {
+                            ForEach(group, id: \.name) { option in
+                                Button {
+                                    model.serviceBinding.wrappedValue = option.name
+                                    dismiss()
+                                } label: {
+                                    HStack {
+                                        Text(option.name).foregroundStyle(.primary)
+                                        Spacer()
+                                        if let label = option.aliases.first(where: { $0.first?.isUppercase == true }) {
+                                            Text(label).foregroundStyle(.secondary)
+                                        }
+                                        if model.serviceText == option.name { Image(systemName: "checkmark") }
+                                    }
+                                    .frame(minHeight: RailSize.touch)
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
+                                .accessibilityIdentifier("newTripService-" + option.name)
+                            }
+                        }
+                    }
+                }
+            }
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    model.serviceBinding.wrappedValue = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    dismiss()
+                } label: {
+                    Label(query, systemImage: "plus.circle")
+                }
+                .accessibilityIdentifier("newTripCustomService")
+            }
+        }
+        .task(id: [query, model.serviceGuidance.key]) {
+            let source = model.serviceGuidance.options
+            let input = query
+            guard !input.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled else { return }
+            let filtered = await Task.detached(priority: .userInitiated) {
+                let search = SearchFold.PreparedQuery(input)
+                return source.filter { search.matches(fields: [$0.name] + $0.aliases) }
+            }.value
+            guard !Task.isCancelled else { return }
+            matches = filtered
+            finished = input
+        }
+        .railPageSearch(text: $query, placement: .navigationBarDrawer(displayMode: .always))
+        .navigationTitle(text("serviceName", fallback: "Service name"))
+        .railInlineNavigation()
     }
 }

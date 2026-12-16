@@ -26,12 +26,12 @@ final class MapZoomPerformanceTests: XCTestCase {
         try assertRepeatedZoom(camera: .tokyo, attachmentName: "tokyo-network-zoom")
     }
 
-    func testAll287JourneysRepeatedZoomAcrossJapan() throws {
-        try assertRepeatedZoom(camera: .japan, attachmentName: "all287-japan-zoom", requiredRecords: 287)
+    func testAll286JourneysRepeatedZoomAcrossJapan() throws {
+        try assertRepeatedZoom(camera: .japan, attachmentName: "all286-japan-zoom", requiredRecords: 286)
     }
 
-    func testAll287JourneysRepeatedZoomOverDenseTokyo() throws {
-        try assertRepeatedZoom(camera: .tokyo, attachmentName: "all287-tokyo-zoom", requiredRecords: 287)
+    func testAll286JourneysRepeatedZoomOverDenseTokyo() throws {
+        try assertRepeatedZoom(camera: .tokyo, attachmentName: "all286-tokyo-zoom", requiredRecords: 286)
     }
 
     func testTokyoNetworkRemainsVisibleAfterDeviceRotation() throws {

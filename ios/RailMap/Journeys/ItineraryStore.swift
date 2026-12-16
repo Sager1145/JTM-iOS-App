@@ -35,7 +35,7 @@ final class ItineraryStore {
 
     struct Loaded {
         /// Which regions these rides touch, in the interface's order. The map
-        /// draws all five networks whatever this says; it is here because the
+        /// draws all four networks whatever this says; it is here because the
         /// screens that summarise the rides — statistics, the data screen —
         /// have to say which regions they are summarising.
         var regions: [Region]
@@ -50,11 +50,26 @@ final class ItineraryStore {
         var days: [Day]
         var elapsed: Duration
 
+        // Only the published, date-sorted snapshot is queried by ID. Statistics
+        // slices need no second index, even when their scope changes every frame.
+        fileprivate var positions: [String: Int] = [:]
+
         typealias Day = JourneyDay
     }
 
-    private(set) var state: LoadState = .idle {
-        didSet { refreshOrderedJourneyGroups() }
+    private(set) var state: LoadState = .idle
+    @ObservationIgnored private var workingPositions: [String: Int] = [:]
+
+    func workingTrain(id: String) -> Train? {
+        guard let store, let position = workingPositions[id] else { return nil }
+        return store.trains[position]
+    }
+
+    // Regrouping is asynchronous. A selected card must follow the same
+    // snapshot as its day list, even when an edit is already being saved.
+    func loadedTrain(id: String) -> Train? {
+        guard let loaded, let position = loaded.positions[id] else { return nil }
+        return loaded.trains[position]
     }
 
     /// Every id in the working set. An id edit must not silently overwrite
@@ -91,6 +106,10 @@ final class ItineraryStore {
 
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
+        if let data = preferences.data(forKey: "journey-groups.local"),
+           let saved = try? JSONDecoder().decode([JourneyGroup].self, from: data) { localGroups = saved }
+        if let data = preferences.data(forKey: "journey-groups.map"),
+           let saved = try? JSONDecoder().decode(JourneyGroupVisibility.self, from: data) { groupVisibility = saved }
         lastViewedTrainID = preferences.string(forKey: Self.lastViewedTrainKey)
         settleRegistration = BundledRegistry.SettledRegistration { [weak self] region in
             Task { @MainActor in
@@ -115,7 +134,6 @@ final class ItineraryStore {
         }
         guard changed else { return }
         _ = commitWorkingSet(current)
-        publishRecordIndex()
         regroup(self.store ?? current)
     }
 
@@ -144,23 +162,96 @@ final class ItineraryStore {
     ///
     /// The store is held here as well as decoded, because saving needs the
     /// whole `TrainStore` (schema version included) and not just the trains.
-    private(set) var store: TrainStore? {
-        didSet { refreshOrderedJourneyGroups() }
+    private(set) var store: TrainStore?
+
+    /// Empty folders and map switches belong to the active library's
+    /// preferences. Memberships travel with the trains in exported archives.
+    private var localGroups: [JourneyGroup] = []
+    private(set) var orderedJourneyGroups: [JourneyGroup] = []
+    private(set) var groupCounts: [String: Int] = [:]
+    var groupVisibility = JourneyGroupVisibility() {
+        didSet {
+            guard groupVisibility != oldValue else { return }
+            preferences.set(try? JSONEncoder().encode(groupVisibility), forKey: "journey-groups.map")
+        }
     }
 
-    /// Groups retain the first authored record for each ID, in display order.
-    ///
-    /// Stored, not computed: views read this from `body`, and the sort is
-    /// localized. Its only inputs are `store` and `state` (via `loaded`), and
-    /// both refresh it from `didSet`, so every mutation path is covered.
-    private(set) var orderedJourneyGroups: [JourneyGroup] = []
-
     private func refreshOrderedJourneyGroups() {
-        var seen = Set<String>()
-        orderedJourneyGroups = (store?.trains ?? loaded?.trains ?? [])
-            .compactMap(\.journeyGroup).filter { seen.insert($0.id).inserted }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        RailSignpost.ui.mark("derived.journeyGroups", orderedJourneyGroups.count)
+        guard let trains = store?.trains ?? loaded?.trains else { return }
+        var groups: [String: JourneyGroup] = [:]
+        var counts: [String: Int] = [:]
+        for train in trains {
+            for group in train.journeyGroups where !group.name.isEmpty {
+                if groups[group.id] == nil { groups[group.id] = group }
+                counts[group.id, default: 0] += 1
+            }
+        }
+        for group in localGroups where groups[group.id] == nil { groups[group.id] = group }
+        let ordered = groups.values.sorted {
+            $0.name == $1.name ? $0.id < $1.id : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        if orderedJourneyGroups != ordered { orderedJourneyGroups = ordered }
+        if groupCounts != counts { groupCounts = counts }
+        if groupVisibility.active { groupVisibility.retain(Set(groups.keys)) }
+        RailSignpost.ui.mark("derived.journeyGroups", ordered.count)
+    }
+
+    private func keepGroups(_ groups: [JourneyGroup]) {
+        guard localGroups != groups else { return }
+        localGroups = groups
+        preferences.set(try? JSONEncoder().encode(groups), forKey: "journey-groups.local")
+        refreshOrderedJourneyGroups()
+    }
+
+    func createGroup(named name: String) -> JourneyGroup? {
+        let group = JourneyGroup(name: name)
+        guard store != nil, !isImporting, !group.name.isEmpty,
+              !orderedJourneyGroups.contains(where: { $0.name == group.name }) else { return nil }
+        keepGroups(orderedJourneyGroups + [group])
+        return group
+    }
+
+    /// Removing a folder changes every affected train in one generation.
+    /// An unrelated edit during the save must never be overwritten on rollback.
+    func changeGroup(_ group: JourneyGroup, trainID: String? = nil,
+                     moveTo destination: JourneyGroup? = nil, deleting: Bool = false) async -> Bool {
+        guard !isImporting, !loadInFlight, let original = store,
+              orderedJourneyGroups.contains(group), deleting || trainID != nil else { return false }
+        if let destination, destination.id == group.id || !orderedJourneyGroups.contains(destination) { return false }
+        let folders = orderedJourneyGroups
+        let visibility = groupVisibility
+        var next = original
+        var changed = false
+        for index in next.trains.indices {
+            if !deleting, next.trains[index].id != trainID { continue }
+            var memberships = next.trains[index].journeyGroups
+            if next.trains[index].belongs(to: group.id) {
+                memberships.removeAll { $0.id == group.id }
+                if let destination { memberships.append(destination) }
+            } else if !deleting && destination == nil {
+                memberships.append(group)
+            } else { continue }
+            next.trains[index].journeyGroups = memberships
+            changed = true
+        }
+        if changed {
+            keepGroups(folders)
+            let save = commitWorkingSet(next)
+            let generation = storeGeneration
+            regroup(next)
+            guard await save.value.saved else {
+                if generation == storeGeneration {
+                    publishWorkingSet(original)
+                    groupVisibility = visibility
+                    regroup(original)
+                }
+                return false
+            }
+        } else if !deleting { return false }
+        if deleting {
+            keepGroups(localGroups.filter { $0.id != group.id })
+        }
+        return true
     }
 
     /// What a save actually did (§8.3).
@@ -183,8 +274,6 @@ final class ItineraryStore {
         case refusedImportRunning
         /// Nothing was written — no journey with that id is in the store.
         case notFound
-        /// Nothing was written — the draft names a region the app does not support.
-        case unsupportedRegion(String)
     }
 
     /// What `mutate` and `replaceAll` did, in the two parts a caller cannot
@@ -250,10 +339,8 @@ final class ItineraryStore {
         // the pre-import trains would be overwritten seconds later without a
         // trace of what happened to it.
         guard !isImporting else { return .refused(.refusedImportRunning) }
-        do { try TrainValidation.validateSupportedRegions(train) }
-        catch { return .refused(.unsupportedRegion(error.localizedDescription)) }
         guard var next = store,
-            let index = next.trains.firstIndex(where: { $0.id == originalID })
+            let index = workingPositions[originalID]
         else { return .refused(.notFound) }
 
         // An id edit cannot silently collide with another record. Leave the
@@ -267,17 +354,21 @@ final class ItineraryStore {
         }
         var outcome = SaveOutcome.saved
         if candidate.id != originalID,
-            next.trains.contains(where: { $0.id == candidate.id })
+            workingPositions[candidate.id] != nil
         {
             outcome = .savedKeepingID(keptID: originalID, requestedID: candidate.id)
             candidate.id = originalID
+        }
+        // Unassigning the final member in the editor must not delete its folder.
+        let removed = next.trains[index].journeyGroups.filter { !candidate.belongs(to: $0.id) }
+        if !removed.isEmpty {
+            keepGroups(localGroups + removed.filter { group in !localGroups.contains { $0.id == group.id } })
         }
         next.trains[index] = candidate.taggingRegion()
         let save = commitWorkingSet(next)
         // Editing a different row is not a navigation command. Follow an ID
         // rename only when the edited journey was already selected.
         if selectedTrainID == originalID { selectedTrainID = candidate.id }
-        publishRecordIndex()
 
         regroup(self.store ?? next)
         return Commit(outcome: outcome, save: save)
@@ -287,7 +378,6 @@ final class ItineraryStore {
     /// never leaves a blank journey in the store.
     @discardableResult
     func add(_ train: Train) -> Commit<String?> {
-        guard (try? TrainValidation.validateSupportedRegions(train)) != nil else { return .refused(nil) }
         let filed = Self.filedOnAdd(train, now: Date())
         let commit = mutate(region: Region.resolved(train)) { workspace in
             StoreOperations.addTrain(filed.taggingRegion(), in: &workspace)
@@ -296,8 +386,7 @@ final class ItineraryStore {
     }
 
     /// Inserts every accepted draft in one publication and queues one save.
-    /// A train whose region is not supported is skipped. An empty result
-    /// publishes nothing and does not write.
+    /// An empty result publishes nothing and does not write.
     @discardableResult
     func add(_ trains: [Train]) -> Commit<[String]> {
         guard !isImporting, let store, let first = trains.first else { return .refused([]) }
@@ -310,7 +399,6 @@ final class ItineraryStore {
         var ids: [String] = []
         let now = Date()
         for train in trains {
-            guard (try? TrainValidation.validateSupportedRegions(train)) != nil else { continue }
             let filed = Self.filedOnAdd(train, now: now)
             guard StoreOperations.addTrain(filed.taggingRegion(), in: &workspace) != nil,
                 let id = workspace.selectedTrainID
@@ -318,13 +406,9 @@ final class ItineraryStore {
             ids.append(id)
         }
         guard !ids.isEmpty else { return .refused([]) }
-        guard workspace.store.trains.allSatisfy({
-            (try? TrainValidation.validateSupportedRegions($0)) != nil
-        }) else { return .refused([]) }
         let next = MergedStore.tagged(workspace.store)
         let save = commitWorkingSet(next)
         selectedTrainID = workspace.selectedTrainID
-        publishRecordIndex()
         regroup(self.store ?? next, reassertingSelection: true)
         return Commit(outcome: ids, save: save)
     }
@@ -371,7 +455,7 @@ final class ItineraryStore {
     /// the wrong region would be a fact stated wrongly, and a later transition
     /// that starts reading it would inherit the mistake silently.
     private func region(of id: String) -> Region {
-        store?.trains.first { $0.id == id }.map(Region.resolved) ?? .jp
+        workingTrain(id: id).map(Region.resolved) ?? .jp
     }
 
     /// What a rebuild did, in the two parts §8.4 asks the interface to keep
@@ -401,7 +485,7 @@ final class ItineraryStore {
     /// rewritten. The route store is the caller's; this type does not keep one.
     @discardableResult
     func rebuildRoute(_ id: String, routes: RiddenRouteStore? = nil) -> RebuildOutcome? {
-        guard let train = store?.trains.first(where: { $0.id == id }) else { return nil }
+        guard let train = workingTrain(id: id) else { return nil }
         var rebuilt = train
         rebuilt.routeSections = TrainValidation.normalizeExportTrain(
             train, country: Region.resolved(train).code, stations: .empty).routeSections
@@ -410,14 +494,6 @@ final class ItineraryStore {
         let solving = routes?.resolveAgain(rebuilt) ?? false
         return RebuildOutcome(
             sections: rebuilt.routeSections?.count ?? 0, solving: solving, save: commit.save)
-    }
-
-    /// Record the ids the store holds, so the editor can see an id collision
-    /// before the save is refused rather than after (§8.3).
-    private func publishRecordIndex() {
-        let trains = store?.trains ?? []
-        trainIDs = Set(trains.map(\.id))
-        pendingConfirmationIDs = Set(trains.filter(\.requiresRouteConfirmation).map(\.id))
     }
 
     @discardableResult
@@ -492,6 +568,7 @@ final class ItineraryStore {
         region: Region,
         mode: ImportPreflight.Mode,
         sourceLabel: String = "JSON",
+        destination: JourneyGroup? = nil,
         library: RideLibrary? = nil,
         onProgress: @MainActor (ImportProgress) async -> Void,
         onCommit: @MainActor () -> Void = {}
@@ -520,7 +597,7 @@ final class ItineraryStore {
             defer { continuation.finish() }
             return try ImportStaging.stage(
                 text: text, currentTrains: current, country: region.code,
-                mode: mode, sourceLabel: sourceLabel
+                mode: mode, sourceLabel: sourceLabel, destination: destination
             ) { progress in
                 continuation.yield(
                     ImportProgress(
@@ -542,14 +619,13 @@ final class ItineraryStore {
         // The imported journeys were normalised under one region's company
         // rules, so they are tagged with that region here rather than being
         // re-derived from stops that may carry no codes at all.
-        let next = Self.keepingDisabledRegionTrips(TrainStore(
+        let next = TrainStore(
             schemaVersion: TrainValidation.schemaVersion,
             trains: commit.trains.map { train in
                 var copy = train
                 copy.region = train.region ?? region.code
                 return copy
-            }), from: baseline)
-        for train in next.trains { try TrainValidation.validateSupportedRegions(train) }
+            })
         // Finish every cancellable phase before publishing. Once this
         // operation commits, it must return its result to the caller's save
         // path even if cancellation arrives immediately after onCommit.
@@ -562,7 +638,6 @@ final class ItineraryStore {
         let saveTask = commitWorkingSet(next)
         selectedTrainID = commit.selectedTrainID
         state = .loaded(grouped)
-        publishRecordIndex()
         // Cancellation after onCommit must not skip this write. The task does
         // not throw, so a cancel that arrived in onCommit still reports the
         // disk result of the snapshot that was just published.
@@ -598,12 +673,7 @@ final class ItineraryStore {
     @discardableResult
     func deleteAll() -> Commit<Bool> {
         let commit = mutate(region: .jp, persisting: false) { workspace in
-            // Trips in a disabled region are hidden, not deletable by a bulk
-            // operation: they stay in the store.
-            let hidden = Self.disabledRegionTrips(workspace.store.trains)
-            let result = StoreOperations.deleteAllTrains(in: &workspace)
-            workspace.store.trains = hidden
-            return result
+            StoreOperations.deleteAllTrains(in: &workspace)
         }
         return Commit(outcome: commit.outcome.isCommitted, save: nil)
     }
@@ -625,7 +695,7 @@ final class ItineraryStore {
     /// Removes exactly the trips whose identifiers are listed, and nothing else.
     ///
     /// The "Remove sample trips" action: a sample's trips are the ones whose
-    /// ids it carries, so the reader's own trips and any hidden-region trips
+    /// ids it carries, so the reader's own trips
     /// are never matched. Queues one save of the result and forgets which
     /// samples were loaded, because none of their trips are left to point at.
     /// The caller takes the backup first. `outcome` is the number removed, or
@@ -662,24 +732,6 @@ final class ItineraryStore {
         } onCancel: { worker.cancel() }
     }
 
-    /// Trips whose region is disabled (see `RegionConnectivity`). They are hidden
-    /// from every surface, so a whole-store replace or delete must carry them
-    /// over rather than silently destroy what the reader cannot see.
-    nonisolated static func disabledRegionTrips(_ trains: [Train]) -> [Train] {
-        trains.filter { !Region.resolved($0).isEnabled }
-    }
-
-    /// `next` plus the old store's disabled-region trips that it lacks.
-    nonisolated static func keepingDisabledRegionTrips(_ next: TrainStore, from old: TrainStore?) -> TrainStore {
-        guard let old else { return next }
-        let present = Set(next.trains.map(\.id))
-        let kept = disabledRegionTrips(old.trains).filter { !present.contains($0.id) }
-        guard !kept.isEmpty else { return next }
-        var merged = next
-        merged.trains += kept
-        return merged
-    }
-
     /// Run one of RailCore's verified store transitions and rebuild the view
     /// model once. The selected id returned is useful for presenting a newly
     /// added or duplicated journey immediately.
@@ -706,9 +758,6 @@ final class ItineraryStore {
         // scaffold, `duplicateTrain`'s copy — arrives without a region, and
         // the scaffold's stops are the only thing that could say. Tagging the
         // whole store settles it once, here, rather than at every reader.
-        guard workspace.store.trains.allSatisfy({
-            (try? TrainValidation.validateSupportedRegions($0)) != nil
-        }) else { return .refused(.refused) }
         let next = MergedStore.tagged(workspace.store)
         // `persisting` is false only for the debug in-memory clear. Every
         // product mutation publishes and queues one save together.
@@ -720,7 +769,6 @@ final class ItineraryStore {
             save = nil
         }
         selectedTrainID = workspace.selectedTrainID
-        publishRecordIndex()
         regroup(self.store ?? next, reassertingSelection: true)
         return Commit(outcome: .committed(selectedID: workspace.selectedTrainID), save: save)
     }
@@ -765,7 +813,6 @@ final class ItineraryStore {
                 var saved = loaded
                 let migratedCaptions = ServiceCaption.migrateLegacyCaptions(loaded.trains)
                 if let migratedCaptions { saved.trains = migratedCaptions }
-                for train in saved.trains { try TrainValidation.validateSupportedRegions(train) }
                 let store = try await MergedStore.regionTagged(saved)
                 // Somebody published while this was reading the file — a
                 // sample folded in, an import committed, a journey edited.
@@ -783,7 +830,6 @@ final class ItineraryStore {
                 if migratedCaptions != nil {
                     _ = enqueueSave(saved)
                 }
-                publishRecordIndex()
                 // Taken, not bumped.
                 //
                 // This used to be `groupingTicket += 1` after the grouping,
@@ -848,9 +894,7 @@ final class ItineraryStore {
         // `.disabled` modifier on one screen — a UI accident, not an
         // invariant, and one that says nothing about the sample load already
         // in flight when the import starts.
-        guard !isImporting, incoming.trains.allSatisfy({
-            (try? TrainValidation.validateSupportedRegions($0)) != nil
-        }) else { return .refused(.refused) }
+        guard !isImporting else { return .refused(.refused) }
         let tagged = try await MergedStore.regionTagged(incoming)
         // Refused while the working set is still being read from disk, OR
         // while an import has started claiming the store since the guard
@@ -866,7 +910,6 @@ final class ItineraryStore {
         // successor reads; nothing is left to delete.
         let next = MergedStore.merging(tagged, into: current, legacyIDs: legacySampleIDs)
         let save = commitWorkingSet(next)
-        publishRecordIndex()
         regroup(self.store ?? next)
         return Commit(outcome: .committed(ids: incoming.trains.map(\.id)), save: save)
     }
@@ -877,11 +920,8 @@ final class ItineraryStore {
     @discardableResult
     func replaceAll(with incoming: TrainStore, into library: RideLibrary) async throws -> Commit<MutationOutcome> {
         // As `merge`: a running import owns the store.
-        guard !isImporting, incoming.trains.allSatisfy({
-            (try? TrainValidation.validateSupportedRegions($0)) != nil
-        }) else { return .refused(.refused) }
-        let next = Self.keepingDisabledRegionTrips(
-            try await MergedStore.regionTagged(incoming), from: store)
+        guard !isImporting else { return .refused(.refused) }
+        let next = try await MergedStore.regionTagged(incoming)
         // Re-checked after the suspension above: an import may have started claiming the
         // store, or a load may still be reading the file this would otherwise
         // overwrite, since the guard above ran.
@@ -889,7 +929,6 @@ final class ItineraryStore {
         attach(library)
         let save = commitWorkingSet(next)
         selectedTrainID = nil
-        publishRecordIndex()
         regroup(self.store ?? next)
         return Commit(outcome: .committed(selectedID: nil), save: save)
     }
@@ -927,7 +966,18 @@ final class ItineraryStore {
     /// generation at all, because `load` would then believe it was safe.
     ///
     private func publishWorkingSet(_ next: TrainStore) {
+        var positions: [String: Int] = [:]
+        positions.reserveCapacity(next.trains.count)
+        var pending: Set<String> = []
+        for (index, train) in next.trains.enumerated() {
+            if positions[train.id] == nil { positions[train.id] = index }
+            if train.requiresRouteConfirmation { pending.insert(train.id) }
+        }
+        workingPositions = positions
         store = next
+        trainIDs = Set(positions.keys)
+        pendingConfirmationIDs = pending
+        refreshOrderedJourneyGroups()
         storeGeneration &+= 1
     }
 
@@ -1028,9 +1078,12 @@ final class ItineraryStore {
         // `availableDates` names the buckets with the same `trainDate` that
         // `trains(_:inBucket:)` filters on, so collecting the rides under it
         // directly is the answer the two of them gave together.
+        var positions: [String: Int] = [:]
+        positions.reserveCapacity(sorted.count)
         var buckets: [String: [Train]] = [:]
         for (index, train) in sorted.enumerated() {
             if index.isMultiple(of: 256) { try Task.checkCancellation() }
+            if positions[train.id] == nil { positions[train.id] = index }
             buckets[Dates.trainDate(train), default: []].append(train)
         }
         let days = Dates.availableDates(sorted).map { date in
@@ -1040,7 +1093,8 @@ final class ItineraryStore {
             regions: MergedStore.regions(of: sorted),
             trains: sorted,
             days: days,
-            elapsed: ContinuousClock.now - started
+            elapsed: ContinuousClock.now - started,
+            positions: positions
         )
     }
 
@@ -1051,20 +1105,6 @@ final class ItineraryStore {
 
     var selectedTrain: Train? {
         guard let id = selectedTrainID else { return nil }
-        return loaded?.trains.first { $0.id == id }
-    }
-
-    enum LoadError: LocalizedError {
-        case missingResource(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .missingResource(let name):
-                """
-                \(name).json is not in the app bundle. Run ios/copy-rail-packages.sh — \
-                the itinerary stores are read from app/data rather than committed twice.
-                """
-            }
-        }
+        return loadedTrain(id: id)
     }
 }

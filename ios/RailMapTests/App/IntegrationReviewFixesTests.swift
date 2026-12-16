@@ -66,24 +66,13 @@ struct IntegrationReviewFixesTests {
 
     // MARK: 2. share card distance skips unproven sections
 
-    @Test("drawn km leaves out guard-rejected sections, as Stats does")
-    func drawnKmSkipsUnproven() {
-        let a = Coordinate(lon: 139.0, lat: 35.0)
-        let b = Coordinate(lon: 139.0, lat: 35.1)
-        let c = Coordinate(lon: 139.0, lat: 35.3)
-        let train = Self.ride("r")
-        var ride = RiddenRouteStore.DrawnRide(
-            id: "r", trainType: nil, country: "jp", colorHex: "#000000", visible: true,
-            segments: [
-                .init(segmentIndex: 0, from: "A", to: "B", coordinates: [a, b], country: "jp"),
-                .init(segmentIndex: 1, from: "B", to: "C", coordinates: [b, c], country: "jp"),
-            ],
-            route: .resolved, stops: train.stops, daySpan: Dates.daySpan(train), geometryDigest: 0)
-        let both = ShareComposer.drawnKm([ride])["r"] ?? 0
-        ride.physicalGaps = [.init(segmentIndex: 1, isBoundary: false, isUnproven: true)]
-        let provenOnly = ShareComposer.drawnKm([ride])["r"] ?? 0
-        #expect(both > 30)
-        #expect(abs(provenOnly - 11.1) < 0.2)
+    @Test("a trip pending confirmation contributes neither drawn km nor lines to a share")
+    func drawnKmSkipsUnproven() async {
+        var train = Self.ride("r")
+        train.routeConfirmation = .pending
+        let geometry = await StatisticsMapSnapshot.geometry(for: [train])
+        #expect(geometry.distances[train.id] == nil)
+        #expect(geometry.routes.isEmpty)
     }
 
     // MARK: 3. one ride duration for passport, share card and dashboard
@@ -125,7 +114,7 @@ struct IntegrationReviewFixesTests {
         _ outcome: TripRoutePlanner.Outcome, probe: JourneyEditorView.PlannedSection.HistoricalProbe?
     ) -> JourneyEditorView.PlannedSection {
         JourneyEditorView.PlannedSection(
-            key: "k", fromName: "A", toName: "B", outcome: outcome, geometry: [:],
+            key: "k", fromName: "A", toName: "B", outcome: outcome,
             proven: [], proofFailure: nil, removedByDate: false, historicalProbe: probe)
     }
 
@@ -148,17 +137,16 @@ struct IntegrationReviewFixesTests {
 
     private typealias PlannedSection = JourneyEditorView.PlannedSection
 
-    // MARK: 5. memory pressure releases the probe graph
+    // MARK: 5. memory pressure releases the resident network
 
-    #if DEBUG
-    @Test("memory pressure clears the historical-probe graph")
-    func memoryPressureClearsProbeGraph() async {
-        RiddenRouteStore.seedProbeGraphCacheForTesting()
-        #expect(RiddenRouteStore.probeGraphIsCached)
-        await RiddenRouteStore.releaseCachesForMemoryPressure()
-        #expect(!RiddenRouteStore.probeGraphIsCached)
+    @Test("memory pressure releases the editor’s resident network")
+    func memoryPressureClearsResidentPackage() async throws {
+        let cache = DisplayNetworkCache()
+        _ = try await cache.package(country: "hk")
+        #expect(cache.residentPackage(country: "hk") != nil)
+        await cache.releaseForMemoryPressure()
+        #expect(cache.residentPackage(country: "hk") == nil)
     }
-    #endif
 
     // MARK: share card endpoints
 

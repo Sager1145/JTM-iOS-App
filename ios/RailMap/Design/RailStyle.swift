@@ -69,28 +69,9 @@ nonisolated public enum RailStyle {
     /// quiet centre while still distinguishing a call from a pass-through by
     /// shape rather than by colour alone.
     static let stopCentreToStationRadius: CGFloat = 1.0 / 3.0
-    /// The full emphasis radius of an origin or destination on the SELECTED
-    /// ride. Unselected and wide-view endpoints are resolved by
-    /// ``endpointEmphasisProgress(atZoom:)`` at presentation time; keeping this
-    /// token as the full state preserves the reader's size setting.
+    /// Reference radius used by display settings and the map legend.
     static let stationTerminalRadius: CGFloat = stationRadius * 2
     static let stationStopCentreRadius: CGFloat = stationRadius * stopCentreToStationRadius
-
-    /// Endpoint hierarchy arrives only as the map becomes local. At a regional
-    /// view every ride endpoint is an ordinary bead; across two zoom levels it
-    /// grows into either a quiet 4/3× unselected endpoint or the selected ride's
-    /// full emphasis marker. A continuous ramp avoids a circle popping as a
-    /// pinch crosses an integer LOD boundary.
-    static let endpointEmphasisStartZoom = zoom(fromMapLibre: 10)
-    static let endpointEmphasisFullZoom = zoom(fromMapLibre: 12)
-
-    static func endpointEmphasisProgress(atZoom zoom: Double) -> CGFloat {
-        guard endpointEmphasisFullZoom > endpointEmphasisStartZoom else { return 1 }
-        return CGFloat(min(max(
-            (zoom - endpointEmphasisStartZoom)
-                / (endpointEmphasisFullZoom - endpointEmphasisStartZoom),
-            0), 1))
-    }
 
     /// A quiet edge either side of the coloured core, so railways separate from
     /// roads and from one another without becoming glowing selection strokes.
@@ -166,9 +147,9 @@ nonisolated public enum RailStyle {
     /// match the card it sits in.
     public static let controlCornerRadius: CGFloat = RailRadius.control
 
-    /// A floating chrome surface over the map: the control rail's capsules, the
-    /// playback transport. Between the control and the card, because that is
-    /// where it sits in the depth order — above the map, below the panel.
+    /// A floating chrome surface over the map: the control rail's capsules.
+    /// Between the control and the card, because that is where it sits in
+    /// the depth order — above the map, below the panel.
     ///
     /// The three surfaces this replaces were drawn at 22, 18 and 20 by three
     /// different call sites, which is §6.4's "同层组件只从 Token 取值,不临时
@@ -278,7 +259,7 @@ nonisolated public enum RailStyle {
     /// app's licence — and nothing could see it. The `DisplayParts` fixtures
     /// compare the two apps' line geometry BEFORE either of them decimates, so
     /// every parity test passed while the drawn line stood eight times further
-    /// off the track than the web app's. Measured over the five packages at
+    /// off the track than the web app's. Measured over the four packages at
     /// the setting each app held, the worst offset was 0.500 pt here against
     /// 0.062 pt there, and what a reader saw for it was curve spent on a
     /// single vertex: the web app's own audit counts 231 bends collapsing hard
@@ -286,7 +267,7 @@ nonisolated public enum RailStyle {
     ///
     /// The cost is vertices, and it was weighed against `NetworkLOD`'s budget
     /// before the change rather than after. Swept over every viewport centre
-    /// across the five packages at zooms 5–19, on the largest iPad, the worst
+    /// across the four packages at zooms 5–19, on the largest iPad, the worst
     /// non-curved build grew from 25,000 drawn vertices to 38,698. Curved
     /// continuous strokes are decimated at this same tolerance too since
     /// 2026-11-14 (`ContinuousStroke.drawnStroke`); see
@@ -340,43 +321,8 @@ nonisolated public enum RailStyle {
     /// how an OFF-DATE ride draws.
     static let selectDim: CGFloat = 0.25
 
-    // MARK: - the one dash rhythm on the map
-
-    /// A dash pair is measured in LINE WIDTHS, so the same pair on two strokes
-    /// of different weight draws two different rhythms. The rhythm is fixed in
-    /// points here and every dashed layer divides by its own width to reach it;
-    /// two dashes that differed would read as two meanings.
-    static let dashRatio: (on: CGFloat, off: CGFloat) = (1.6, 1.4)
     static let dashReferenceWidth: CGFloat = 2 * riddenWidthScale
     /// ≈ 3.78 pt on, 3.30 pt off.
-    static let dash: (on: CGFloat, off: CGFloat) = (
-        dashRatio.on * dashReferenceWidth, dashRatio.off * dashReferenceWidth
-    )
-
-    /// The dash pair, **in points**, for the scale the map is drawn at.
-    ///
-    /// This used to divide the rhythm by the stroke width, which is what
-    /// MapLibre wants and the opposite of what MapKit does.
-    /// `MKOverlayPathRenderer.lineDashPattern` reaches
-    /// `CGContextSetLineDash`, whose lengths are user-space units — points —
-    /// so dividing produced a 2.1 pt dash where 3.78 was intended, and
-    /// inverted the dependency: a thicker stroke got a SHORTER dash, when the
-    /// entire point of fixing the rhythm in pixels is that it does not move
-    /// when the stroke does.
-    ///
-    /// It rides ``scale(atZoom:)`` like every other length here, so the
-    /// on:off:width proportion — which is what makes a dash read as a dash —
-    /// holds at every zoom.
-    static func dashPattern(atScale scale: CGFloat) -> [NSNumber] {
-        [
-            NSNumber(value: Double(dash.on * scale)),
-            NSNumber(value: Double(dash.off * scale)),
-        ]
-    }
-
-    /// Historical network strokes. The on/off pair is
-    /// ``DisplayNetworkDash/history``, not ``dashRatio``, so it cannot be
-    /// read as a cross-day ride.
     static func historyDot(atScale scale: CGFloat) -> [NSNumber] {
         [
             NSNumber(value: DisplayNetworkDash.history.on * Double(dashReferenceWidth * scale)),
@@ -384,18 +330,4 @@ nonisolated public enum RailStyle {
         ]
     }
 
-    // MARK: - playback marks
-
-    /// How far the playback trail stands proud of the ride on each side, and
-    /// how far its casing stands proud of that. A covered stretch has to read
-    /// as lit against the SAME hue it is drawn in — the train's colour is
-    /// already on the map under it — so the signal is weight plus an outline.
-    static let playbackTrailEdge: CGFloat = 0.9
-    static let playbackTrailCasing: CGFloat = 0.9
-    /// Playback station beads, as multiples of an ordinary station's radius.
-    static let playbackStationScale: CGFloat = 1.5
-    static let playbackStationDoneScale: CGFloat = 1.9
-    static let playbackStationCurrentScale: CGFloat = 2.9
-    static let playbackHeadScale: CGFloat = 2.6
-    static let playbackHeadHaloScale: CGFloat = 4.4
 }

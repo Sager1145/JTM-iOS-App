@@ -33,28 +33,6 @@ final class WorkspaceEditingTests: XCTestCase {
         XCTAssertEqual(search.value as? String, "haruka")
     }
 
-    func testPlaybackCanPauseResumeAndStop() {
-        let app = XCUIApplication()
-        app.uiTestLaunch[.storageId] = UUID().uuidString
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        // Sample journeys remain playable after their calendar dates pass.
-        app.uiTestLaunch[.tab] = "all"
-        app.uiTestLaunch[.sample] = "train-store"
-        app.uiTestLaunch[.playback] = "1"
-        UITestLaunchSupport.launch(app)
-        let toggle = app.buttons["playbackPauseResume"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 60))
-        let playing = NSPredicate(format: "label == %@", "Pause")
-        expectation(for: playing, evaluatedWith: toggle)
-        waitForExpectations(timeout: 15)
-        toggle.tap()
-        XCTAssertEqual(toggle.label, "Play")
-        toggle.tap()
-        XCTAssertEqual(toggle.label, "Pause")
-        app.buttons["playbackStopButton"].tap()
-        XCTAssertTrue(toggle.waitForNonExistence(timeout: 8))
-    }
-
     func testDetailEditsSurviveVisibilityChange() {
         // Open the known saved fixture through its native row so this isolated
         // test starts with a confirmed record identity.

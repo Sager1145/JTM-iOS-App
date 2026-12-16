@@ -246,7 +246,7 @@ public struct TicketReading: Sendable, Equatable {
     public var seatClass: String?
     /// Whole units of `currency`.
     public var fare: Int?
-    /// `JPY`, `TWD`, `HKD`, `MOP`, `KRW` (or `CNY`).
+    /// `JPY`, `TWD`, `HKD` or `MOP`.
     public var currency: String?
     public var kind: String?
     public var confidence: [TripInference.Field: TripInference.Confidence]

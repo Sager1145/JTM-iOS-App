@@ -5,9 +5,7 @@ import Testing
 /// Regression guard for the Statistics UI decisions of 2026-11-11
 /// (`docs/maintenance/2026-11-11-ui-decisions.md`).
 ///
-/// - B4: Play moves to the Stats header with the `RailWorkspaceView` change
-///   (deferred); until then the Stats replay button stays and the bottom card's
-///   Export button is gone.
+/// - The bottom card's Export button is gone from Stats.
 /// - Fix-options finding 4: Export JSON is offered only by the Data Library.
 /// - Fix-options finding 3: record dates in Statistics and the station card go
 ///   through `TripDateLabel`, never a Statistics-local formatter.
@@ -24,7 +22,7 @@ struct RegressionGuardStatisticsSurface {
     }
 
     @Test("no Statistics code offers export")
-    func noPlaybackOrExport() throws {
+    func noExport() throws {
         for file in try Self.statisticsFiles() {
             let text = try SourceFiles.text(file)
             for forbidden in ["btn.exportJson", ".fileExporter("] {
@@ -53,8 +51,8 @@ struct RegressionGuardStatisticsSurface {
         #expect(station.contains("TripDateLabel.label("), "station validity dates must use TripDateLabel")
     }
 
-    @Test("the unconfirmed note offers Show trips and Replay has an interim button")
-    func unconfirmedAndPlay() throws {
+    @Test("the unconfirmed note offers Show trips")
+    func unconfirmedNote() throws {
         let dash = try SourceFiles.text("RailMap/Statistics/StatisticsDashboardContent.swift")
         #expect(dash.contains("ios.stats.showUnconfirmed"))
         let strings = try SourceFiles.text("RailMap/Localization/StatisticsStrings.swift")

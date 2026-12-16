@@ -43,14 +43,7 @@ import Testing
         #expect(response.corrections.count <= 3)
     }
 
-    @Test func koreanAndTaiwanTyposAreCorrected() throws {
-        let korea = try #require(SearchEngineFixture.regionIndex("kr"))
-        // 서을 romanizes like 서울 (soul), so the loose key resolves it as an exact
-        // match: it is found first, and an exact match carries no correction.
-        let seoul = korea.query("서을", scope: .stations, context: SearchContext(regionCode: "kr"))
-        #expect(seoul.results.first?.title.hasPrefix("서울") == true)
-        #expect(seoul.corrections.isEmpty)
-
+    @Test func taiwanTyposAreCorrected() throws {
         let taiwan = try #require(SearchEngineFixture.regionIndex("tw"))
         let kaohsiung = taiwan.query("gaoxoing", scope: .stations, context: SearchContext(regionCode: "tw"))
         #expect(kaohsiung.corrections.contains { $0.text.hasPrefix("高雄") }, "\(kaohsiung.corrections.map(\.text))")

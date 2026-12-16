@@ -31,7 +31,7 @@ nonisolated enum RailSpacing {
 /// Corner radii of spec §6.4: radius expresses depth (control < card < sheet).
 /// A pill is `Capsule()`, not a radius.
 nonisolated enum RailRadius {
-    static let control: CGFloat = 12
+    static let control: CGFloat = 14
     static let card: CGFloat = 20
     static let sheet: CGFloat = 28
 }
@@ -40,10 +40,12 @@ nonisolated enum RailRadius {
 nonisolated enum RailSize {
     /// Minimum touch target.
     static let touch: CGFloat = 44
-    static let compactControl: CGFloat = 32
+    static let compactControl: CGFloat = 36
+    static let listLogo: CGFloat = 36
     static let mapControl: CGFloat = 48
     static let glyph: CGFloat = 18
     static let mapGlyph: CGFloat = 20
     static let textEditorMinHeight: CGFloat = 120
+    static let indicator: CGFloat = 3
     static let progressBar: CGFloat = 6
 }

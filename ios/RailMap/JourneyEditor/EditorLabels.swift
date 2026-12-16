@@ -91,17 +91,25 @@ extension JourneyEditorLabelling {
         guard let catalog = model.catalog else {
             return StationLabel.caption(countryCode: station.key.regionCode.uppercased(), detail: nil)
         }
+        if line == nil, catalog.memberships(stationKey: station.key).count > 1 {
+            return StationLabel.caption(countryCode: station.key.regionCode.uppercased(), detail: nil)
+        }
+        if let line, model.region == .jp, localization.language == .en,
+           let name = JapaneseRailNames.shared?.line(id: line.id, name: line.name) {
+            return StationLabel.caption(countryCode: station.key.regionCode.uppercased(), detail: name)
+        }
         let labels = model.lineLabelByID.isEmpty
             ? StationLabel.lineLabels(in: catalog, regionCode: station.key.regionCode) : model.lineLabelByID
         return StationLabel.text(
             for: station, catalog: catalog, labels: labels, preferredLineID: line?.id).qualifier
     }
 
-    func stationSubtitle(_ station: CatalogStation, line: CatalogLine?) -> String? {
+    func stationSubtitle(_ station: CatalogStation, line: CatalogLine?, includeCountryCode: Bool) -> String? {
         let qualifier = stationQualifier(station, line: line)
-        return BracketedStationText.secondary(
+        let subtitle = BracketedStationText.secondary(
             officialName: station.name, regionCode: station.key.regionCode,
-            qualifier: qualifier, localization: localization)
+            qualifier: qualifier, localization: localization, includeCountryCode: includeCountryCode)
+        return subtitle.isEmpty ? nil : subtitle
     }
 
     func stationAccessibility(title: String, station: CatalogStation?, line: CatalogLine?) -> String {
@@ -133,8 +141,8 @@ extension JourneyEditorLabelling {
         guard let catalog = model.catalog,
               let station = catalog.station(StationKey(regionCode: model.region.code, sourceCode: visit.code))
         else {
-            if corridor.lineNames.count == 1, let name = corridor.lineNames.first {
-                return StationLabel.caption(countryCode: country, detail: name)
+            if !corridor.lineNames.isEmpty {
+                return StationLabel.caption(countryCode: country, detail: corridor.lineNames.joined(separator: " · "))
             }
             return StationLabel.caption(countryCode: country, detail: nil)
         }
@@ -146,7 +154,7 @@ extension JourneyEditorLabelling {
     }
 
     func stationCountText(_ corridor: TripRoutePlanner.Corridor) -> String {
-        let count = String(corridor.passStationCount)
+        let count = String(corridor.choice.stations.count)
         guard model.plannedIdentity == model.routeIdentity,
               model.physicallyResolvedCorridorIDs.contains(corridor.id),
               let kilometers = model.kilometerString(corridor.distanceKm) else {

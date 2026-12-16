@@ -28,7 +28,6 @@ import SwiftUI
 ///     heading and anything below it would jump as it did.
 struct MapControlBar: View {
     @Environment(AppLocalization.self) private var localization
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Supplied once `RailMapView` has an `MKMapView` — `MKCompassButton`
     /// cannot exist without one, so the caller withholds the whole stack until
     /// then rather than showing a gap where the compass will be.
@@ -140,7 +139,7 @@ struct MapControlBar: View {
             // reason to remove the only zoom a keyboard reader has.
             //
             // The workspace measures the complete rail, including the native
-            // compass, to fit it above the sheet and playback controls; see
+            // compass, to fit it above the sheet; see
             // `RailWorkspaceView.controlStackBody`.
 
             // Utilities remain separate circles because they do not change
@@ -176,9 +175,6 @@ struct MapControlBar: View {
         .frame(width: Self.side)
         .fixedSize(horizontal: false, vertical: true)
         .overlay(alignment: .leading) { refusal }
-        .railAnimation(
-            RailMotion.enter, value: controller.locationRefusal,
-            reduceMotion: reduceMotion)
         // No `accessibilityIdentifier` on this stack, and its absence is the
         // fix rather than an omission.
         //
@@ -197,7 +193,7 @@ struct MapControlBar: View {
     }
 
     private var capsule: some Shape {
-        RoundedRectangle(cornerRadius: Self.side / 2, style: .continuous)
+        Capsule(style: .continuous)
     }
 
     /// The hairlines between the controls in one vertical capsule.
@@ -250,6 +246,7 @@ private enum ControlGlyph: Equatable {
 /// The glyph carries no background of its own — the glass is on the capsule —
 /// so the hit area has to be stated, or only the drawn strokes are the target.
 private struct ControlButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// §10.5: with this on, an on state that is only a hue is not a state.
     @Environment(\.accessibilityDifferentiateWithoutColor)
     private var differentiateWithoutColor
@@ -276,8 +273,8 @@ private struct ControlButton: View {
                 // PLACE — which is exactly the form §9.4 keeps under Reduce
                 // Motion, so it takes the `replace` token directly rather
                 // than being degraded to it.
-                .animation(RailMotion.replace, value: glyph)
-                .foregroundStyle(isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary))
+                .railAnimation(RailMotion.replace, value: glyph, reduceMotion: reduceMotion)
+                .foregroundStyle(isOn ? AnyShapeStyle(RailPalette.accent) : AnyShapeStyle(Color.primary))
                 .frame(width: MapControlBar.side, height: MapControlBar.side)
                 // The selected disc, which is a SHAPE and therefore survives
                 // greyscale: a tinted fill ordinarily, and a drawn ring when
@@ -286,20 +283,21 @@ private struct ControlButton: View {
                 // is the half of the signal that works for every control on the
                 // rail, including the ones with no fill variant to swap to.
                 .background {
-                    if isOn {
-                        Circle()
-                            .fill(
-                                Color.accentColor
-                                    .opacity(differentiateWithoutColor ? 0 : 0.18))
-                            .overlay {
-                                if differentiateWithoutColor {
-                                    Circle().stroke(Color.primary, lineWidth: 2)
-                                }
+                    Circle()
+                        .fill(
+                            RailPalette.accent
+                                .opacity(differentiateWithoutColor ? 0 : 0.18))
+                        .overlay {
+                            if differentiateWithoutColor {
+                                Circle().stroke(Color.primary, lineWidth: 2)
                             }
-                            .padding(RailSpacing.s4)
-                            .allowsHitTesting(false)
-                    }
+                        }
+                        .padding(RailSpacing.s4)
+                        .opacity(isOn ? 1 : 0)
+                        .scaleEffect(isOn || reduceMotion ? 1 : 0.9)
+                        .allowsHitTesting(false)
                 }
+                .railAnimation(RailMotion.selection, value: isOn, reduceMotion: reduceMotion)
                 .contentShape(.rect)
                 // SF Symbols carry their own spoken names, which VoiceOver
                 // would read in addition to the button's label. Hide the child
@@ -324,7 +322,7 @@ private struct ControlButton: View {
                 // represent reading text, so allowing them to grow past their
                 // capsule makes the control less usable rather than more.
                 .railGlyph(.mapControl)
-                .contentTransition(.symbolEffect(.replace))
+                .railSymbolChange()
         case .route(let filled):
             // No `contentTransition` — that is the symbol machinery, and this
             // is a shape. It animates because the hole it fills in is one
@@ -360,28 +358,32 @@ struct MapLocationRefusal: View {
     @Environment(AppLocalization.self) private var localization
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @ViewBuilder
     var body: some View {
-        if let refusal = controller.locationRefusal {
-            // Resolved HERE rather than in the controller: the catalog is read
-            // at runtime by `AppLocalization`, which is a view-tier
-            // environment value. The controller names the state; this names it
-            // in the reader's language.
-            Text(localization.text(refusal.key, fallback: refusal.fallback))
-                .font(.caption)
-                .multilineTextAlignment(.trailing)
-                .padding(RailSpacing.s8)
-                .frame(maxWidth: 220)
-                .railGlass(in: RoundedRectangle(
-                    cornerRadius: RailStyle.controlCornerRadius,
-                    style: .continuous))
-                .fixedSize(horizontal: false, vertical: true)
-                .offset(x: -12)
-                .transition(
-                    RailMotion.anchoredTransition(
-                        reduceMotion: reduceMotion, anchor: .trailing))
-                .allowsHitTesting(false)
+        ZStack {
+            if let refusal = controller.locationRefusal {
+                // Resolved HERE rather than in the controller: the catalog is read
+                // at runtime by `AppLocalization`, which is a view-tier
+                // environment value. The controller names the state; this names it
+                // in the reader's language.
+                Text(localization.text(refusal.key, fallback: refusal.fallback))
+                    .font(.caption)
+                    .multilineTextAlignment(.trailing)
+                    .padding(RailSpacing.s8)
+                    .frame(maxWidth: 220)
+                    .railGlass(in: RoundedRectangle(
+                        cornerRadius: RailStyle.controlCornerRadius,
+                        style: .continuous))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .offset(x: -12)
+                    .transition(
+                        RailMotion.anchoredTransition(
+                            reduceMotion: reduceMotion, anchor: .trailing))
+                    .allowsHitTesting(false)
+            }
         }
+        .railAnimation(
+            RailMotion.enter, value: controller.locationRefusal,
+            reduceMotion: reduceMotion)
     }
 }
 

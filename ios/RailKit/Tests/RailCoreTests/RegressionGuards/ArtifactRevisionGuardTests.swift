@@ -75,9 +75,6 @@ struct RegressionGuardArtifactRevisions {
             directory: "sample-data-hk", country: "hk", store: "app/data/train-store-hk.json",
             command: "(cd app && npm run precompute:hk)"),
         Dataset(
-            directory: "sample-data-kr", country: "kr", store: "app/data/train-store-kr.json",
-            command: "(cd app && npm run precompute:kr)"),
-        Dataset(
             directory: "sample-data-mo", country: "mo", store: "app/data/train-store-mo.json",
             command: "(cd app && npm run precompute:mo)"),
         Dataset(

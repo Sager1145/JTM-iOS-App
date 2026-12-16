@@ -6,13 +6,13 @@ import Foundation
 /// fitted translation would align one station and drift along the rest of the network.
 ///
 /// This is the body that used to sit in the app's `AppleMapDatum`. Which regions are shifted
-/// on a given device is the app's per-device decision (`AppleMapDatum.gcj02Countries`); the rail
-/// pack is always WGS84 on disk and the reader shifts it when a level is mounted
-/// (`RailPackReader(data:display:)`), using ``fromWGS84(_:)`` for points and ``toWGS84(_:)`` to find
-/// where in the file a display-space rectangle lies.
+/// on a given device is the app's per-device decision (`AppleMapDatum.gcj02Countries`); the
+/// shipping RLPK/TRPK packs are always WGS84 on disk and their readers shift at decode/accessor
+/// level, using ``fromWGS84(_:)`` for points and ``toWGS84(_:)`` to find where in the file a
+/// display-space rectangle lies.
 public enum GCJ02 {
     /// The regions whose Apple basemap can be served in GCJ-02. Japan is never a candidate.
-    public static let candidateRegions: Set<String> = ["tw", "hk", "mo", "kr", "cn"]
+    public static let candidateRegions: Set<String> = ["tw", "hk", "mo"]
 
     public static func fromWGS84(_ coordinate: Coordinate) -> Coordinate {
         let longitude = coordinate.lon

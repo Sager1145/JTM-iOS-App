@@ -15,6 +15,8 @@ struct WorkspacePanelPage<Header: View, Content: View>: View {
             WorkspacePanelViewport(content: content())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .scrollContentBackground(.hidden)
+        .railPanelViewport()
         .background(TabHostTransparency())
     }
 }
@@ -206,11 +208,8 @@ private struct SystemTabBarContentEdge: ViewModifier {
     }
 }
 
-/// On iOS 26+ the system tab bar is transparent. UIKit still gives each tab's
-/// hosting view an opaque background, which would sit behind that glass and
-/// hide the menu. Clear only those hosting backgrounds, and leave the bar
-/// itself to the system. Earlier systems keep the solid bar and the views
-/// behind it.
+/// Both native glass and the older material need clear tab content.
+/// Stop at the tab controller. Never clear an unrelated window or the bar.
 struct TabHostTransparency: UIViewRepresentable {
     func makeUIView(context: Context) -> Probe { Probe() }
     func updateUIView(_ uiView: Probe, context: Context) {}
@@ -219,11 +218,15 @@ struct TabHostTransparency: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             isUserInteractionEnabled = false
-            guard #available(iOS 26.0, *) else { return }
+            var host = superview
+            while let current = host, !(current.next is UITabBarController) {
+                host = current.superview
+            }
+            guard let host else { return }
             var view = superview
             while let current = view {
                 current.backgroundColor = .clear
-                if current.next is UITabBarController { break }
+                if current === host { break }
                 view = current.superview
             }
         }

@@ -36,7 +36,7 @@ extension TripDraftModel {
 
     /// A binding for a reader-edited value: setting it marks `field` touched.
     func readerBinding<Value: Equatable>(
-        _ field: Field, get: @escaping () -> Value, set: @escaping (Value) -> Void
+        _ field: Field, get: @escaping @MainActor () -> Value, set: @escaping @MainActor (Value) -> Void
     ) -> Binding<Value> {
         Binding(get: get, set: { value in
             guard value != get() else { return }
@@ -207,9 +207,9 @@ extension TripDraftModel {
             if touched.contains(.arrival) { previousDeparture = date }
             apply(Patch(departure: date), source: .ticket)
             filledBy[.departure] = .ticket
-            filledBy[.date] = nil
+            if day != nil { filledBy[.date] = .ticket }
             written += 1
-        } else if let day, !touched.contains(.departure), day != dayString(departure),
+        } else if let day, !touched.contains(.departure),
                   let date = timetableDate(day, time: clock(departure, extraDays: 0)) {
             if touched.contains(.arrival) { previousDeparture = date }
             apply(Patch(departure: date), source: .ticket)
@@ -230,7 +230,7 @@ extension TripDraftModel {
         }
 
         let serviceName = reading.serviceName?.value
-        if region == .jp, let serviceName {
+        if let serviceName {
             count(fill(.serviceName, source: .ticket) { limitedExpressName = serviceName })
         }
         if let ticketRegion, let number = TicketServiceType.displayNumber(
@@ -260,8 +260,12 @@ extension TripDraftModel {
         }
         ticketFillCount = written
         // The day and clock on screen: the ticket's, unless the reader set them.
-        matchTicketTimetable(reading, day: dayString(departure),
-                             minutes: timeIsSet(.departure) ? clockMinutes(departure) : nil)
+        // A fully specified new journey goes through the two-clock,
+        // type-aware lookup. Retain the one-clock ticket fallback.
+        if !isNewTrip || requiredInput != nil {
+            matchTicketTimetable(reading, day: dayString(departure),
+                                 minutes: timeIsSet(.departure) ? clockMinutes(departure) : nil)
+        }
         return written
     }
 
@@ -308,14 +312,14 @@ extension TripDraftModel {
             date: day, serviceName: reading.serviceName?.value, serviceNumber: reading.serviceNumber?.value,
             originCode: origin.key.sourceCode, destinationCode: destination.key.sourceCode,
             departureMinutes: minutes)
-        let identity = endpointIdentity
+        let identity = routeIdentity
         ticketMatchTask = Task { [weak self] in
             let trips = await Task.detached(priority: .userInitiated) { () -> [TrainTimetableDatabase.Trip] in
                 guard let database = try? TrainTimetableDatabase.bundled(country: "jp"),
                       let trips = try? database.trips(on: query.date) else { return [] }
                 return TimetableTicketMatch.candidates(for: query, among: trips)
             }.value
-            guard !Task.isCancelled, let self, self.endpointIdentity == identity,
+            guard !Task.isCancelled, let self, self.routeIdentity == identity,
                   self.dayString(self.departure) == day,
                   self.timetableTrain == nil, trips.count == 1 else { return }
             self.applyTimetableTrip(trips[0], automatic: true)
@@ -371,11 +375,12 @@ extension TripDraftModel {
 
     /// The reader's most frequent values on this route or line, offered as
     /// suggestions for empty fields; never filled without a tap.
-    func historySuggestions(among trains: [Train]) -> [Field: String] {
+    func historySuggestions(among trains: [Train]) async -> [Field: String] {
         guard !trains.isEmpty else { return [:] }
-        let suggestions = RideHistorySuggestions.suggestions(
-            from: trains, origin: origin?.name, destination: destination?.name,
-            line: originLine?.name)
+        let from = origin?.name, to = destination?.name, line = originLine?.name
+        let suggestions = await Task.detached(priority: .userInitiated) {
+            RideHistorySuggestions.suggestions(from: trains, origin: from, destination: to, line: line)
+        }.value
         var result: [Field: String] = [:]
         for suggestion in suggestions {
             switch suggestion.field {
@@ -393,7 +398,7 @@ extension TripDraftModel {
     /// Stations within `TripInference.chipMeters` of the device's last known
     /// position, nearest first. Reads a position only when location access was
     /// already granted; the editor never asks for it.
-    func locateNearbyStations() {
+    func locateNearbyStations() async {
         nearbyStations = []
         guard isNewTrip, origin == nil, !touched.contains(.origin), let catalog else { return }
         let manager = CLLocationManager()
@@ -401,11 +406,15 @@ extension TripDraftModel {
               let location = manager.location,
               location.timestamp.timeIntervalSinceNow > -15 * 60 else { return }
         let here = Coordinate(lon: location.coordinate.longitude, lat: location.coordinate.latitude)
-        let found = catalog.stations(in: region.code)
-            .map { ($0, Geometry.distanceMeters(here, Coordinate(lon: $0.longitude, lat: $0.latitude))) }
-            .filter { $0.1 <= TripInference.chipMeters }
-            .sorted { $0.1 < $1.1 }
-            .prefix(3)
+        let regionCode = region.code
+        let found = await Task.detached(priority: .userInitiated) {
+            catalog.stations(in: regionCode)
+                .map { ($0, Geometry.distanceMeters(here, Coordinate(lon: $0.longitude, lat: $0.latitude))) }
+                .filter { $0.1 <= TripInference.chipMeters }
+                .sorted { $0.1 < $1.1 }
+                .prefix(3)
+        }.value
+        guard !Task.isCancelled, region.code == regionCode, origin == nil, !touched.contains(.origin) else { return }
         nearbyStations = found.map { NearbyStation(station: $0.0, meters: $0.1) }
         // A station this close is where the reader is boarding.
         if let first = nearbyStations.first, first.meters < TripInference.highConfidenceMeters {

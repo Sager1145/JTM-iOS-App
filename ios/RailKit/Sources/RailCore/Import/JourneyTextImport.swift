@@ -392,9 +392,8 @@ private extension JourneyCompletion {
                 return station
             }
         }
-        return catalog.stations(in: regionCode).first { station in
-            station.name == hit.name && hit.codes.contains(station.key.sourceCode)
-        }
+        // Every source code in the hit was already looked up in this region.
+        return nil
     }
 
     static func times(in line: String) -> [String] {

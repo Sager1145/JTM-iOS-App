@@ -41,7 +41,6 @@ extension JourneyEditorView {
         var fromName: String
         var toName: String
         var outcome: TripRoutePlanner.Outcome
-        var geometry: [String: [TripRouteGeometry.Piece]]
         /// Corridors the dated network proved, by id.
         var proven: Set<String>
         var proofFailure: String?
@@ -69,7 +68,7 @@ extension TripDraftModel {
     /// A section's cache key: everything its plan depends on, nothing else.
     func sectionKey(_ request: TripRoutePlanner.Request, rideDate: String) -> String {
         [request.originCode, request.destinationCode, request.originLineID ?? "", request.destinationLineID ?? "",
-         request.trainType ?? "", request.operatorName ?? "", rideDate,
+         request.trainType ?? "", request.serviceName, request.operatorName ?? "", rideDate,
          request.allowUnverifiedConnections ? "1" : "0"].joined(separator: "\u{1f}")
     }
 
@@ -85,9 +84,35 @@ extension TripDraftModel {
     }
 
     func choice(for section: PlannedSection) -> String? {
-        guard let id = sectionChoices[choiceKey(section)],
-              section.candidates.contains(where: { $0.id == id }) else { return nil }
-        return id
+        if let id = sectionChoices[choiceKey(section)] {
+            return section.candidates.contains(where: { $0.id == id }) ? id : nil
+        }
+        let proven = section.candidates.filter { section.proven.contains($0.id) }
+        let matching = proven.filter { matchesService($0) }
+        if matching.count == 1 { return matching[0].id }
+        if isNewTrip, section.candidates.count > 1 {
+            // Avoid inventing a full itinerary by choosing the first option
+            // independently at each junction. A sole proven direct line is
+            // the default unless several service patterns disagree.
+            let direct = proven.filter { Set($0.choice.lineIDs).count == 1 }
+            if matching.isEmpty, direct.count == 1 { return direct[0].id }
+            return nil
+        }
+        if region == .jp, proven.count > 1, typeChosen {
+            let appropriate = proven.filter { candidate in
+                let lines = candidate.choice.lineIDs.map { databaseLineName(for: $0) ?? $0 }
+                return lines.contains { $0.contains("新幹線") } == (serviceClass == "highSpeed")
+            }
+            if appropriate.count == 1 { return appropriate[0].id }
+        }
+        if region == .jp, proven.count > 1 {
+            let classes = Set(proven.map { $0.choice.lineIDs.contains { $0.contains("新幹線") } })
+            if classes.count > 1 { return nil }
+        }
+        // Planner order already accounts for the requested endpoints, line
+        // constraints and service. Never infer an unproven alternative.
+        return section.candidates.first { section.proven.contains($0.id) }?.id
+            ?? (section.candidates.count == 1 ? section.candidates.first?.id : nil)
     }
 
     func planRoute() async {
@@ -102,12 +127,11 @@ extension TripDraftModel {
         let identity = routeIdentity
         plannedIdentity = ""
         autofillFailed = false
-        guard routeEdited, let origin, let destination, let package, let geometryCache else {
+        guard routeEdited, let origin, let destination, let package else {
             searching = false
             sections = []
             outcome = nil
             selectedCorridorID = nil
-            refreshDrawnRoutes()
             return
         }
         let rideDate = dayString(departure)
@@ -116,41 +140,56 @@ extension TripDraftModel {
             ? nil : (packageOperatorByDisplayName[companyName] ?? companyName)
         let base = TripRoutePlanner.Request(
             originCode: origin.key.sourceCode, destinationCode: destination.key.sourceCode,
-            trainType: trainType, operatorName: operatorName,
+            trainType: trainType, serviceName: resolvedTrainNumber, operatorName: operatorName,
             originLineID: originLine?.id, destinationLineID: destinationLine?.id,
-            allowUnverifiedConnections: allowUnverifiedConnections)
-        let requests = TripRoutePlanner.sectionRequests(base, viaCodes: viaCodes)
+            allowUnverifiedConnections: allowUnverifiedConnections, localSearch: isNewTrip)
+        var requests = TripRoutePlanner.sectionRequests(base, viaCodes: viaCodes)
+        if requests.count == vias.count + 1 {
+            for (index, via) in vias.enumerated() {
+                requests[index].destinationLineID = via.incomingLineID
+                requests[index + 1].originLineID = via.outgoingLineID
+            }
+        }
         let keys = requests.map { sectionKey($0, rideDate: rideDate) }
         let wholeKey = viaCodes.isEmpty ? nil : "whole\u{1e}" + sectionKey(base, rideDate: rideDate)
             + "\u{1e}" + viaCodes.joined(separator: ",")
         let missing = zip(requests, keys).filter { sectionCache[$0.1] == nil }
-        let needsWhole = wholeKey.map { wholeTripCache[$0] == nil } ?? false
+        // Adding a via should narrow work, never restart an over-budget search.
+        // Reuse the original endpoint proof when it was already planned.
+        if let wholeKey, let original = sectionCache[sectionKey(base, rideDate: rideDate)] {
+            wholeTripCache[wholeKey] = original.candidates
+        }
+        let needsWhole = !isNewTrip && (wholeKey.map { wholeTripCache[$0] == nil } ?? false)
+        let canProbeWhole = viaCodes.count <= 2 && keys.allSatisfy { key in
+            guard let known = sectionCache[key] else { return true }
+            return !known.candidates.isEmpty && !known.candidates.contains(where: \.searchLimited)
+        }
         let names = Dictionary(
             ([origin, destination] + vias.map(\.station)).map { ($0.key.sourceCode, $0.name) },
             uniquingKeysWith: { first, _ in first })
         searching = !missing.isEmpty || needsWhole
         if !missing.isEmpty || needsWhole {
             let codes = [base.originCode, base.destinationCode] + viaCodes
-            let worker = Task.detached(priority: .userInitiated) { () throws -> ([(String, TripRoutePlanner.Outcome, [String: [TripRouteGeometry.Piece]])], [TripRoutePlanner.Corridor]?, [String: String]) in
+            let worker = Task.detached(priority: .userInitiated) { () throws -> ([(String, TripRoutePlanner.Outcome)], [TripRoutePlanner.Corridor]?, [String: String]) in
                 let aliases = try loadJourneyStationAliases(for: codes, package: package)
                 let context = try loadJourneyAdmissionContext(rideDate: rideDate, package: package)
-                var solved: [(String, TripRoutePlanner.Outcome, [String: [TripRouteGeometry.Piece]])] = []
+                var solved: [(String, TripRoutePlanner.Outcome)] = []
                 for (request, key) in missing {
                     try Task.checkCancellation()
                     var request = request
                     request.stationAliases = aliases
                     let outcome = try TripRoutePlanner.plan(
                         package: package, request: request, rideDate: rideDate, admissionContext: context)
-                    var geometry: [String: [TripRouteGeometry.Piece]] = [:]
-                    if case .corridors(let corridors) = outcome {
-                        for corridor in corridors.prefix(JourneyEditorView.maximumDrawnRoutes) {
-                            geometry[corridor.id] = TripRouteGeometry.pieces(for: corridor.choice, cache: geometryCache)
-                        }
-                    }
-                    solved.append((key, outcome, geometry))
+                    solved.append((key, outcome))
                 }
                 var whole: [TripRoutePlanner.Corridor]?
-                if needsWhole {
+                try Task.checkCancellation()
+                let complete = solved.allSatisfy { _, outcome in
+                    guard case .corridors(let rows) = outcome else { return false }
+                    return !rows.isEmpty && !rows.contains(where: \.searchLimited)
+                }
+                if needsWhole { whole = [] }
+                if needsWhole && canProbeWhole && complete {
                     var request = base
                     request.stationAliases = aliases
                     if case .corridors(let corridors) = try TripRoutePlanner.plan(
@@ -162,7 +201,7 @@ extension TripDraftModel {
                 }
                 return (solved, whole, aliases)
             }
-            let result: ([(String, TripRoutePlanner.Outcome, [String: [TripRouteGeometry.Piece]])], [TripRoutePlanner.Corridor]?, [String: String])
+            let result: ([(String, TripRoutePlanner.Outcome)], [TripRoutePlanner.Corridor]?, [String: String])
             do {
                 result = try await withTaskCancellationHandler {
                     try await worker.value
@@ -177,17 +216,16 @@ extension TripDraftModel {
                 sections = []
                 outcome = nil
                 selectedCorridorID = nil
-                drawnRoutes = []
                 return
             }
             guard !Task.isCancelled, generation == draftGeneration else { return }
-            for (key, outcome, geometry) in result.0 {
+            for (key, outcome) in result.0 {
                 let request = zip(requests, keys).first { $0.1 == key }?.0
                 var section = PlannedSection(
                     key: key,
                     fromName: request.flatMap { names[$0.originCode] } ?? "",
                     toName: request.flatMap { names[$0.destinationCode] } ?? "",
-                    outcome: outcome, geometry: geometry, proven: [], proofFailure: nil, removedByDate: false)
+                    outcome: outcome, proven: [], proofFailure: nil, removedByDate: false)
                 await validateDates(
                     &section, rideDate: rideDate,
                     endpoints: request.map { ($0.originCode, $0.destinationCode) })
@@ -206,20 +244,39 @@ extension TripDraftModel {
         sections = keys.compactMap { key -> PlannedSection? in
             guard var section = sectionCache[key] else { return nil }
             if case .corridors(let corridors) = section.outcome {
-                section.outcome = .corridors(TripRoutePlanner.plausible(
-                    corridors, waypoints: waypoints, stationAliases: sectionAliases))
+                let plausible = TripRoutePlanner.plausible(
+                    corridors, waypoints: waypoints, stationAliases: sectionAliases)
+                if isNewTrip, plausible.isEmpty, !section.proven.isEmpty {
+                    section.outcome = .connectedUnresolved(limitReached: false)
+                    return section
+                }
+                section.outcome = .corridors(plausible.map { candidate in
+                        var resolved = candidate
+                        // Station picker qualifiers may include operator text. Route
+                        // constraints need the database name for this exact line ID.
+                        let ids = candidate.choice.lineIDs
+                        let names = ids.enumerated().compactMap { index, id -> String? in
+                            if let name = databaseLineName(for: id), !name.isEmpty { return name }
+                            guard candidate.lineNames.count == ids.count else { return nil }
+                            return candidate.lineNames[index]
+                        }
+                        if !names.isEmpty, names.count == ids.count {
+                            resolved.lineNames = names
+                            resolved.choice.lineNames = names
+                        }
+                        return resolved
+                    })
             }
             return section
         }
         wholeTrip = wholeKey.flatMap { wholeTripCache[$0] } ?? []
-        for section in sections where section.candidates.count == 1 {
-            sectionChoices[choiceKey(section)] = section.candidates[0].id
-        }
         // Stay on the section the reader is looking at while it still exists.
-        if let key = activeSectionKey, let kept = sections.firstIndex(where: { choiceKey($0) == key }) {
+        if let key = activeSectionKey, let kept = sections.firstIndex(where: { choiceKey($0) == key }),
+           !isNewTrip || pendingSections.contains(kept) || sections[kept].outcome.needsMoreStops {
             activeSection = kept
         } else {
-            activeSection = pendingSections.first ?? 0
+            activeSection = sections.firstIndex(where: { $0.outcome.needsMoreStops })
+                ?? pendingSections.first ?? sections.firstIndex(where: { $0.candidates.isEmpty }) ?? 0
         }
         activeSectionKey = sections.indices.contains(activeSection) ? choiceKey(sections[activeSection]) : nil
         searching = false
@@ -233,13 +290,14 @@ extension TripDraftModel {
         }
     }
 
-    /// The dated network may have opened a candidate after the ride date.
-    /// Filters this section's candidates and records which were proven.
+    /// Validates candidate corridors directly against the bundled `TRPK v2.2`
+    /// pack via `PackTripSolver` (~5 ms per candidate), completely replacing
+    /// the legacy JSON `RouteGraph` / `EdgeIndexCache` validation path.
     func validateDates(
         _ section: inout PlannedSection, rideDate: String, endpoints: (from: String, to: String)?
     ) async {
-        let hasDatedNetwork = RiddenRouteStore.hasDatedNetwork(region: region.code)
-        guard hasDatedNetwork else { return }
+        let country = region.code
+        guard RailPackStore.shared.entry(for: country) != nil else { return }
         var corridors: [TripRoutePlanner.Corridor] = []
         var unconnected = false
         switch section.outcome {
@@ -250,72 +308,74 @@ extension TripDraftModel {
         default:
             return
         }
-        let latestValidFrom: String?
-        do { latestValidFrom = try RiddenRouteStore.latestValidFrom(region: region.code) }
-        catch {
-            // Unknown date bounds cannot exclude otherwise valid corridors.
-            if !unconnected { section.proofFailure = error.localizedDescription }
-            return
-        }
-        let normalized = Dates.normalizeDateString(rideDate)
         if unconnected {
-            guard latestValidFrom.map({ rideDate < $0 }) == true else { return }
+            if region == .jp && serviceClass == "highSpeed" { return }
+            guard RailPackStore.shared.hasHistoricalEras(country: country) else { return }
             await probeHistorical(&section, rideDate: rideDate, endpoints: endpoints)
             return
         }
-        guard normalized != rideDate || latestValidFrom.map({ rideDate < $0 }) == true else { return }
         let candidates = corridors.compactMap { corridor in
             candidateTrain(for: corridor).map { TripRouteValidation.Candidate(id: corridor.id, train: $0) }
         }
+        let strict = region == .jp && serviceClass == "highSpeed"
+        guard !candidates.isEmpty else {
+            if strict { section.outcome = .connectedUnresolved(limitReached: false) }
+            return
+        }
         do {
             let validation = try await TripRouteValidation.validate(candidates: candidates) { trains in
-                try await RiddenRouteStore.routeAvailabilities(trains).map {
-                    .init(datedResolved: $0.datedResolved, undatedResolved: $0.undatedResolved)
-                }
+                await Task.detached(priority: .userInitiated) {
+                    RailPackStore.shared.routeAvailabilities(trains, country: country).map {
+                        TripRouteValidation.Availability(
+                            datedResolved: $0.datedResolved, undatedResolved: $0.undatedResolved)
+                    }
+                }.value
             }
             section.proven = validation.unprovenReason == nil ? validation.physicallyResolvedIDs : []
             section.historical = validation.historicalOnlyIDs
             section.proofFailure = validation.unprovenReason
             let kept = corridors.filter { validation.retainedIDs.contains($0.id) }
             section.removedByDate = kept.count < corridors.count
-            section.outcome = .corridors(kept)
+            // Offer connected alternatives by default. An explicit unverified
+            // connection request still permits pending records.
+            let offered = !strict && (section.proven.isEmpty || allowUnverifiedConnections)
+                ? kept : kept.filter { section.proven.contains($0.id) }
+            section.outcome = strict && offered.isEmpty && !kept.isEmpty
+                ? .connectedUnresolved(limitReached: false) : .corridors(offered)
         } catch {
             section.proven = []
+            if strict { section.outcome = .connectedUnresolved(limitReached: false) }
             section.historical = []
-            section.proofFailure = "Route proof is unavailable, so these records stay savable and unproven."
+            section.proofFailure = strict ? nil : "Route proof is unavailable, so these records stay savable and unproven."
         }
     }
 
-    /// The planner knows only current lines. Ask the dated network whether
-    /// this unconnected pair was joined by a since-closed line on the ride date.
+    /// Asks the pack's `PackTripSolver` whether an unconnected station pair was
+    /// joined by a since-closed historical era line on `rideDate`.
     func probeHistorical(
         _ section: inout PlannedSection, rideDate: String, endpoints: (from: String, to: String)?
     ) async {
         guard let endpoints, !section.fromName.isEmpty, !section.toName.isEmpty else { return }
-        let probeKey = [endpoints.from, endpoints.to, rideDate].joined(separator: "\u{1e}")
+        let probeKey = [endpoints.from, endpoints.to, rideDate, trainNumber, trainType].joined(separator: "\u{1e}")
         if let cached = historicalProbeCache[probeKey] {
             section.historicalProbe = cached
             return
         }
-        var scaffold = Train(id: draft.id, number: "check", origin: section.fromName, destination: section.toName, stops: [
+        var scaffold = Train(id: draft.id, number: resolvedTrainNumber, origin: section.fromName, destination: section.toName, stops: [
             Stop(name: section.fromName, n02StationCode: endpoints.from, stopType: "origin", rideSegment: true),
             Stop(name: section.toName, n02StationCode: endpoints.to, stopType: "destination", rideSegment: true),
         ])
         scaffold.region = region.code
+        scaffold.trainType = trainType
         scaffold.date = rideDate
         scaffold.routeConfirmation = .confirmed
-        guard let catalog,
-              let from = catalog.station(StationKey(regionCode: region.code, sourceCode: endpoints.from)),
-              let to = catalog.station(StationKey(regionCode: region.code, sourceCode: endpoints.to)) else { return }
-        // Dated only and near the two stations: the planner already found no
-        // route on today's network, and the national graph is never built.
-        // A failed call stays uncached so the next plan retries it.
-        guard let connected = try? await RiddenRouteStore.historicalConnection(
-            scaffold,
-            between: Coordinate(lon: from.longitude, lat: from.latitude),
-            and: Coordinate(lon: to.longitude, lat: to.latitude)) else { return }
+        let country = region.code
+        let resolved = await Task.detached(priority: .userInitiated) {
+            RailPackStore.shared.compile(train: scaffold, country: country)
+                .map(RailPackStore.isPhysicallyResolved) ?? false
+        }.value
         guard !Task.isCancelled else { return }
-        let probe: PlannedSection.HistoricalProbe = connected ? .historicalOnly : .none
+        let probe: PlannedSection.HistoricalProbe = resolved ? .historicalOnly : .none
         historicalProbeCache[probeKey] = probe
         section.historicalProbe = probe
     }
@@ -323,13 +383,17 @@ extension TripDraftModel {
     /// A two-stop trip along one section's corridor, for date validation.
     func candidateTrain(for corridor: TripRoutePlanner.Corridor) -> Train? {
         guard let first = corridor.choice.stations.first, let last = corridor.choice.stations.last else { return nil }
-        var scaffold = Train(id: draft.id, number: "check", origin: first.name, destination: last.name, stops: [
+        var scaffold = Train(id: draft.id, number: resolvedTrainNumber, origin: first.name, destination: last.name, stops: [
             Stop(name: first.name, n02StationCode: first.code, stopType: "origin", rideSegment: true),
             Stop(name: last.name, n02StationCode: last.code, stopType: "destination", rideSegment: true),
         ])
         scaffold.region = region.code
+        scaffold.trainType = trainType
         scaffold.date = dayString(departure)
-        return LocalJourneyAutofill.proposal(train: scaffold, choice: corridor.choice)?.train
+        guard let proposed = LocalJourneyAutofill.proposal(train: scaffold, choice: corridor.choice)?.train else {
+            return nil
+        }
+        return RailPackStore.shared.sanitizedForPack(proposed, country: region.code)
     }
 
     /// Joins the chosen corridor of every section into the trip's route.
@@ -340,13 +404,11 @@ extension TripDraftModel {
         if let failed = sections.first(where: { if case .corridors = $0.outcome { return false }; return true }) {
             outcome = failed.outcome
             selectedCorridorID = nil
-            refreshDrawnRoutes()
             return
         }
         if sections.contains(where: \.candidates.isEmpty) {
             outcome = .corridors([])
             selectedCorridorID = nil
-            refreshDrawnRoutes()
             return
         }
         let chosen = sections.compactMap { section in
@@ -355,42 +417,41 @@ extension TripDraftModel {
         guard chosen.count == sections.count else {
             outcome = nil
             selectedCorridorID = nil
-            refreshDrawnRoutes()
             return
         }
-        let lineNames = Dictionary((package?.lines ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let selected = zip(sections, chosen).map { section, corridor in
+            var result = corridor
+            let automatic = sectionChoices[choiceKey(section)] != corridor.id
+            for i in result.choice.routeSections.indices {
+                result.choice.routeSections[i].sectionCodesOrigin = automatic ? .packageInference : nil
+            }
+            return result
+        }
         let joined = TripRoutePlanner.joining(
-            chosen, wholeTrip: wholeTrip, allowUnverifiedConnections: allowUnverifiedConnections,
-            stationAliases: sectionAliases, region: package?.country, rideDate: dayString(departure)) { lineNames[$0] }
+            selected, wholeTrip: wholeTrip, allowUnverifiedConnections: allowUnverifiedConnections,
+            stationAliases: sectionAliases, region: package?.country, rideDate: dayString(departure)) { self.databaseLineName(for: $0) }
         outcome = joined
         if case .corridors(let route) = joined, let corridor = route.first {
-            corridorGeometry = [corridor.id: zip(sections.indices, chosen).flatMap { pieces(for: $1, inSection: $0) }]
             physicallyResolvedCorridorIDs = zip(sections, chosen).allSatisfy({ $0.proven.contains($1.id) })
                 ? [corridor.id] : []
             selectedCorridorID = corridor.id
         } else {
             selectedCorridorID = nil
         }
-        refreshDrawnRoutes()
+    }
+
+    func resetChoice(inSection index: Int) {
+        guard sections.indices.contains(index) else { return }
+        sectionChoices.removeValue(forKey: choiceKey(sections[index]))
+        rejoin()
     }
 
     func choose(_ corridorID: String, inSection index: Int) {
         guard sections.indices.contains(index) else { return }
         sectionChoices[choiceKey(sections[index])] = corridorID
         // Move on to the next section that still needs a choice.
-        activeSection = pendingSections.first ?? index
+        activeSection = pendingSections.first ?? sections.firstIndex(where: { $0.candidates.isEmpty }) ?? index
         activeSectionKey = choiceKey(sections[activeSection])
         rejoin()
-    }
-
-    /// Track for a candidate. Only the first few are drawn ahead of time; a
-    /// later one is built when the reader picks it.
-    func pieces(for corridor: TripRoutePlanner.Corridor, inSection index: Int) -> [TripRouteGeometry.Piece] {
-        if let pieces = sections[index].geometry[corridor.id] { return pieces }
-        guard let geometryCache else { return [] }
-        let pieces = TripRouteGeometry.pieces(for: corridor.choice, cache: geometryCache)
-        sections[index].geometry[corridor.id] = pieces
-        sectionCache[sections[index].key]?.geometry[corridor.id] = pieces
-        return pieces
     }
 }

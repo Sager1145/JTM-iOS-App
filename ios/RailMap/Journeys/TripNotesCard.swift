@@ -264,7 +264,7 @@ struct TripNotesCard: View {
             .frame(minHeight: RailStyle.minimumTouchTarget)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tripNoteRow")
     }
@@ -285,6 +285,7 @@ extension View {
 }
 
 private struct TripNotesPresentation: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var flow: TripNoteFlow
     /// Where the surfaces open (`WorkspaceSurfacePolicy`): the docked panel
     /// shows them over the card, a system sheet presents them.
@@ -316,12 +317,12 @@ private struct TripNotesPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .residentLayer(isTop: host != .panel || flow.screen == nil)
             .sheet(item: systemScreen) { screen in screenContent(screen) }
             .overlay {
                 if host == .panel, let screen = flow.screen {
-                    screenContent(screen)
+                    ArrivingJourneyCard(reduceMotion: reduceMotion) { screenContent(screen) }
                         .id(screen.id)
-                        .background(Color.railMenuBackground)
                 }
             }
     }
@@ -391,7 +392,7 @@ private struct TripNoteReadCard: View {
                 }
             }
             .navigationTitle(localization.text("ios.tripNotes.title"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .railSheetClose(
                 Text(localization.text("ios.close", fallback: "Close")),
                 identifier: "tripNotesClose"
@@ -463,7 +464,7 @@ private struct TripNoteFormSheet: View {
             }
             .navigationTitle(localization.text(draft.wrappedValue.isNew
                                                ? "ios.tripNotes.add" : "ios.tripNotes.edit"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .toolbar {
                 RailEditingToolbar(
                     cancelTitle: Text(localization.text("ios.cancel", fallback: "Cancel")),
@@ -506,7 +507,7 @@ private struct TripNoteFormSheet: View {
                     HStack(spacing: RailSpacing.s8) {
                         ForEach(chips, id: \.self) { chip in
                             Button { flow.draft?.category = chip } label: { chipLabel(chip) }
-                                .buttonStyle(.plain)
+                                .buttonStyle(RailPressStyle())
                                 .accessibilityIdentifier("tripNoteCategorySuggestion")
                         }
                     }
@@ -529,7 +530,7 @@ private struct TripNoteFormSheet: View {
             .padding(.horizontal, RailSpacing.s12)
             .padding(.vertical, RailSpacing.s8)
             .foregroundStyle(Color.primary)
-            .background(Color(.tertiarySystemFill), in: Capsule())
+            .background(RailPalette.control, in: Capsule())
             .frame(minHeight: RailStyle.minimumTouchTarget)
             .contentShape(.rect)
     }

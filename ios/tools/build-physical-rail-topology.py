@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inventory five-country physical track identities without inventing joins.
+"""Inventory four-country physical track identities without inventing joins.
 
 Coincident surveyed vertices are candidates for review, never connections.
 Only the separate evidenced junction registry can authorize a graph join.
@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REGIONS = ("jp", "tw", "hk", "mo", "kr")
+REGIONS = ("jp", "tw", "hk", "mo")
 
 def build():
     registry_path = ROOT / "app/data/physical-rail-junctions.json"
@@ -25,7 +25,7 @@ def build():
         # shortLink/osmConnector/osmTrack rows span a reviewed path.
         if row.get("kind", "zeroLength") == "zeroLength":
             assert row["from"]["coordinate"] == row["to"]["coordinate"], row["id"]
-        # Rows of regions this inventory does not survey (cn) are reviewed elsewhere.
+        # Rows of regions this inventory does not survey are reviewed elsewhere.
         if row["region"] in REGIONS:
             reviewed[row["region"]].append(row)
     result = {"format": "jtm-physical-rail-topology-v1",

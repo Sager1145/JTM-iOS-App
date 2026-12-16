@@ -27,7 +27,7 @@ import Testing
 /// - Opt-in, full (live pipeline, minutes): `RIDE_ORACLE_VERIFY=1` re-runs all
 ///   287 trips and requires the result to equal the fixture;
 ///   `RIDE_ORACLE_EXPORT=1` rewrites the fixture. The always-on tier also
-///   re-solves the small non-Japan scopes (hk, mo, kr) live.
+///   re-solves the small non-Japan scopes (hk, mo) live.
 ///
 ///     RIDE_ORACLE_EXPORT=1 swift test --package-path ios/RailKit -c release \
 ///       -Xswiftc -enable-testing --filter RegressionGuardRideOracle
@@ -98,10 +98,10 @@ struct RegressionGuardRideOracle {
         + "Regenerate only with RIDE_ORACLE_EXPORT=1 (see RideOracleGuardTests.swift)."
 
     static let fixturePath = "ios/RailKit/Tests/RailCoreTests/RegressionGuards/Resources/ride-oracle.json"
-    static let expectedRides = 287
+    static let expectedRides = 286
     static let expectedStores: [String: Int] = [
         "train-store": 201, "new-year-grand-loop": 39, "tokyo-limited-express-loop": 16,
-        "train-store-tw": 28, "train-store-hk": 1, "train-store-mo": 1, "train-store-kr": 1,
+        "train-store-tw": 28, "train-store-hk": 1, "train-store-mo": 1,
     ]
 
     // MARK: - Fixture IO
@@ -153,7 +153,6 @@ struct RegressionGuardRideOracle {
             let store = try JSONDecoder().decode(
                 TrainStore.self, from: Data(contentsOf: root.appending(path: sample.path)))
             for train in store.trains {
-                try TrainValidation.validateSupportedRegions(train)
                 guard train.region?.isEmpty == false else {
                     throw CocoaError(.coderInvalidValue, userInfo: [
                         NSLocalizedDescriptionKey: "untagged sample ride \(train.id)"])
@@ -327,20 +326,20 @@ struct RegressionGuardRideOracle {
 
     /// Small non-Japanese scopes, cheap enough for the default run: re-solved
     /// live and required to equal the fixture.
-    @Test("hk, mo and kr samples still resolve exactly as frozen")
+    @Test("hk and mo samples still resolve exactly as frozen")
     func liveFastSubset() throws {
         let root = try PortFixtures.repositoryRoot()
         let fixture = try Self.loadFixture()
-        let subsetStores: Set<String> = ["train-store-hk", "train-store-mo", "train-store-kr"]
+        let subsetStores: Set<String> = ["train-store-hk", "train-store-mo"]
         let rides = try Self.sampleRides(root: root).filter { subsetStores.contains($0.store) }
-        #expect(rides.count == 3)
+        #expect(rides.count == 2)
         let live = try Self.resolve(rides: rides, root: root)
         let frozen = Dictionary(uniqueKeysWithValues: fixture.rides.map { ($0.id, $0) })
         #expect(live.map(\.id) == rides.map(\.train.id), "every sample ride must produce a record")
         for ride in live { #expect(frozen[ride.id] == ride, "\(ride.id) differs from the oracle") }
     }
 
-    @Test("Full run: all 287 trips resolve exactly as frozen",
+    @Test("Full run: all 286 trips resolve exactly as frozen",
           .enabled(if: ProcessInfo.processInfo.environment["RIDE_ORACLE_VERIFY"] == "1"))
     func liveFullRun() throws {
         let root = try PortFixtures.repositoryRoot()

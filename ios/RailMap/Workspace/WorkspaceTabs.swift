@@ -126,7 +126,7 @@ struct DuoWorkspaceShell<MapContent: View, Panel: View, Controls: ToolbarContent
                 .ignoresSafeArea(.keyboard, edges: .bottom)
             }
             .toolbar { controls() }
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .railDuoTabPriority()
         }
     }

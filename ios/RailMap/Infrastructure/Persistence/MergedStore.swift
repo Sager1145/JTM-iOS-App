@@ -63,25 +63,12 @@ enum MergedStore {
     /// same projection, so the file is byte-for-byte what the web app's export
     /// writes for the trains it would have written.
     static func export(_ store: TrainStore) -> String {
-        let envelope = StoreOperations.stringify(StoreOperations.json(TrainStore()), indent: 2)
-        guard !store.trains.isEmpty,
-              let emptyArray = envelope.range(of: "[]") else { return envelope }
-        // Keep only one journey's normalized JSON tree alive at a time. A
-        // large archive still needs its output String, but no second complete
-        // train array and dynamic JSON tree alongside that output.
-        var text = String(envelope[..<emptyArray.lowerBound])
-        text += "[\n"
-        for (index, train) in store.trains.enumerated() {
-            if index > 0 { text += ",\n" }
-            let normalized = TrainValidation.normalizeExportTrain(
-                train.taggingRegion(), country: Region.resolved(train).code)
-            text += "    "
-            text += StoreOperations.stringify(StoreOperations.json(normalized), indent: 2)
-                .replacingOccurrences(of: "\n", with: "\n    ")
-        }
-        text += "\n  ]"
-        text += envelope[emptyArray.upperBound...]
-        return text
+        // One implementation: the cached exporter with a throwaway cache.
+        // Callers that export repeatedly (the persistence actor) keep their
+        // own ExportCache; one-shot callers (export JSON, tests, stress
+        // harness) land here. Output bytes are the cached path's bytes.
+        var cache = ExportCache()
+        return cache.export(store)
     }
 
     /// Every train with its region written down, as far as the ride itself
@@ -92,7 +79,7 @@ enum MergedStore {
     /// and so that a store saved by this app tells the next launch directly.
     ///
     /// This half answers for Japan and for any ride that already carries a
-    /// `region`. It cannot answer for the other four, and it does not pretend
+    /// `region`. It cannot answer for the other three, and it does not pretend
     /// to: outside Japan a store's codes are the OPERATOR's own spelling —
     /// `TYMC-A13`, `MTR-HOK`, `MLM-BARRA` — which names no
     /// region. Use ``regionTagged(_:)`` for anything arriving from outside

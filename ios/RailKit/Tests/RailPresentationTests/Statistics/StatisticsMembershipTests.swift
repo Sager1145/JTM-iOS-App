@@ -11,6 +11,18 @@ struct StatisticsMembershipTests {
                       Stop(name: "B", arrival: "25:00", rideSegment: ridden)], region: "jp")
     }
 
+    @Test func eachMembershipCountsOnceEvenWhenHidden() {
+        var trip = ride("shared", date: "2026-10-11")
+        trip.visible = false
+        trip.journeyGroups = [.init(id: "a", name: "A"), .init(id: "b", name: "B")]
+        for id in ["a", "b"] {
+            let slice = StatisticsMembership.slice(trains: [trip], regionCode: nil, rule: rule,
+                                                   selection: .init(groupID: id))
+            #expect(slice.trains.map(\.id) == ["shared"])
+        }
+        #expect(!StatisticsMembership.Selection(groupID: "other").includes(trip))
+    }
+
     @Test("Map span dates and passport bucket dates retain their different meanings")
     func spanAndBucket() {
         let overnight = ride("night", date: "2026-10-11")
@@ -36,6 +48,25 @@ struct StatisticsMembershipTests {
         #expect(StatisticsMembership.availableDates(
             trains: trains, regionCode: "jp", rule: rule, year: 2026,
             memberIDs: ["night", "plan"]) == ["2026-10-11"])
+    }
+
+    @Test func groupYearsOnlyIncludeRiddenMembers() {
+        var old = ride("old", date: "2025-12-31")
+        var earlier = ride("earlier", date: "2023-01-01")
+        var plan = ride("plan", date: "2022-01-01", ridden: false)
+        let group = JourneyGroup(id: "a", name: "A")
+        old.journeyGroups = [group, .init(id: "b", name: "B")]
+        earlier.journeyGroups = [group]
+        plan.journeyGroups = [group]
+        let trains = [old, earlier, plan, ride("outside", date: "2026-06-01")]
+        func years(_ id: String, members: Set<String>? = nil) -> [Int] {
+            StatisticsMembership.availableYears(trains: trains, regionCode: nil, rule: rule,
+                groupID: id, memberIDs: members, currentYear: 2026, selectedYear: 2024)
+        }
+        #expect(years("a") == [2025, 2023])
+        #expect(years("a", members: ["old"]) == [2025])
+        #expect(years("b") == [2025])
+        #expect(years("empty").isEmpty)
     }
 
     @Test("Year options retain selected and current years but omit unconfirmed and other-area rides")

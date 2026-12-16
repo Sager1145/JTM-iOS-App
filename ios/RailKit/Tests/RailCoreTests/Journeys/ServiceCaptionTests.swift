@@ -9,7 +9,7 @@ struct ServiceCaptionTests {
         ("はるか38号 (Haruka 38) (1038M)", "はるか38号 (1038M)", "Haruka 38"),
         ("こだま号 (Kodama) (846A)", "こだま号 (846A)", "Kodama"),
         ("おおぞら３号 (Ōzora 3) (4003D)", "おおぞら３号 (4003D)", "Ōzora 3"),
-        ("  KTX 산천 (KTX-Sancheon) (101)  ", "KTX 산천 (101)", "KTX-Sancheon"),
+        ("  台灣高鐵 101 (TRA 101) (101)  ", "台灣高鐵 101 (101)", "TRA 101"),
     ])
     func liftsTheLatinNameOutOfTheJapaneseShape(
         caption: String, primary: String, latin: String
@@ -27,11 +27,11 @@ struct ServiceCaptionTests {
         "台灣高鐵 161次（南港→台北）",
         // No parentheses at all.
         "東鐵綫 官方路線示例",
-        "경북선 공식 노선 예시",
+        "根室本線 公式路線示例",
         // The first group is not Latin.
         "はやぶさ (こまち) (5B)",
         // The head is not a native-script name.
-        "Amtrak Cascades (Seattle) (503)",
+        "MTR East Rail (Admiralty) (503)",
         // Empty groups are not a shape.
         "ひかり () (500A)",
         "ひかり (Hikari) ()",

@@ -2,8 +2,9 @@ import RailCore
 import RailPresentation
 import SwiftUI
 
-/// Passport dashboard cards. The containing workspace owns scrolling and scope controls.
+/// A shared ticket and year filter above the active statistical report.
 struct StatisticsDashboardContent: View {
+    let years: [Int]
     @Environment(AppLocalization.self) private var localization
     /// Hidden regions and months leave Stats like the map and the lists.
     @Environment(TripHideFilter.self) private var tripHide: TripHideFilter?
@@ -20,8 +21,6 @@ struct StatisticsDashboardContent: View {
     @Binding var region: Region?
     /// Explicit geometry-aware membership overrides the coarse region slice.
     var memberIDs: Set<String>? = nil
-    /// Generation of `memberIDs`, supplied by the geometry-aware workspace memo.
-    var memberKey: Int? = nil
     /// The printed ticket scope for an area selection.
     var scopeName: String? = nil
 
@@ -31,21 +30,13 @@ struct StatisticsDashboardContent: View {
     /// `ItineraryStore.Loaded` on every body evaluation.
     var derived: WorkspaceDerived
 
-    /// §11.2's resolved surface for one journey, from the app's ONE caller of
-    /// `JourneyPresentationResolver`.
-    ///
-    /// A closure rather than a call: `JourneyBridge`'s own note says the
-    /// priority order is decided once, in the tested module, and that keeping
-    /// that promise means having exactly one caller. This screen quotes two
-    /// journeys (``superlative(_:_:value:)``) and asks that caller for their
-    /// surface rather than becoming a second one.
-    var journeyPresentation: (Train) -> JourneyPresentation
     /// Open one journey's record — §3.1's L4, which is a sheet.
     ///
     /// Not a selection. Passport has no journey panel to hand a selection to:
     /// §5.3 removed the 乘車記録 list from this screen because the log has a
     /// destination of its own, so tapping a journey here opens the record
     /// rather than silently changing what the map behind the panel draws.
+    var selectGroup: (String?) -> Void
     var openJourney: (Train) -> Void
     /// A12: reveals the unconfirmed trips (History, ridden filter). `nil`
     /// leaves the note without the action.
@@ -55,6 +46,9 @@ struct StatisticsDashboardContent: View {
     /// reader. Held here rather than inside the summary because the summary is
     /// mounted and unmounted by this decision.
     @State private var progressVisible = false
+    // Only the dashboard retains its last publication. Exports and the map always
+    // use the live store, whose previous calculation is invalidated immediately.
+    @State private var previousResult: PublishedResult?
 
     /// The year, month or weekday axis used by the journey rhythm chart.
     ///
@@ -69,8 +63,6 @@ struct StatisticsDashboardContent: View {
     /// other is asking a question a shared toggle cannot hold.
     @State private var operatorMetric: RankMetric = .count
     @State private var routeMetric: RankMetric = .count
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `TOP_SEGMENT_CATEGORIES`. Not `view.categories`: the coverage rows carry
     /// a JR（含新幹線）row that is the UNION of two other rows, which is right
@@ -138,100 +130,183 @@ struct StatisticsDashboardContent: View {
         ScaleSpec(i18n: "ios.stats.aroundSun", systemImage: "sun.max", km: 4_375_517),
     ]
 
-    /// How many rows a ranked list shows before the rest is folded away —
-    /// the reference's own count above its "Show More".
-    private static let rankedListLimit = 8
-
-    /// `TOP_SEGMENT_LIMIT`.
     private static let topSegmentLimit = 12
+
+    private enum Report: String, CaseIterable {
+        case overview, rankings, network
+    }
+
+    private enum Ranking: String, CaseIterable {
+        case stations, routes, operators
+
+        func rows(in passport: PassportStatistics) -> [PassportStatistics.Tally] {
+            switch self {
+            case .stations: passport.stations
+            case .routes: passport.routes
+            case .operators: passport.operators
+            }
+        }
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var reportIndicator
+    @State private var report = Report.overview
+    @State private var ranking = Ranking.stations
+    @State private var segmentKey = "stat.allrail"
 
     var body: some View {
         Group {
             if let all = itineraries.loaded.map(visibleStore) {
                 let scope = scoped(all)
                 let loaded = scope.loaded
-                // Journeys whose records do not say they were ridden. They are
-                // in no figure on this screen (see
-                // ``RailCore/RideLedger``), so the screen says how many
-                // it is holding back and where to confirm them.
-                let unconfirmed = scope.unconfirmed
-                // A plain VStack, not Lazy: the caller is already a LazyVStack
-                // inside the workspace's one ScrollView, and nesting a second
-                // lazy container inside it defeats both.
-                VStack(spacing: RailSpacing.s16) {
-#if DEBUG
-                    statisticsDebug(loaded: loaded)
-#endif
+                let current = publishedResult(loaded.trains)
+                let result = current ?? loadingResult
+                let updating = current == nil && result != nil
+                VStack(alignment: .leading, spacing: 12) {
+                    if let ticket = result {
+                        TicketFaceCard(kind: ticket.kind, scope: ticket.scope,
+                                       displays: ticket.displays, fields: ticket.fields,
+                                       span: ticket.span, issued: ticket.issued)
+                            .passportCard(.feature)
+                            .accessibilityHidden(updating)
+                            .accessibilityIdentifier("statisticsTicket")
+                    }
+                    if !loaded.trains.isEmpty, let daily = statistics.view?.daily {
+                        dailyTicket(daily, trains: loaded.trains)
+                    }
+                    let groups = itineraries.orderedJourneyGroups
+                    if !groups.isEmpty {
+                        StatisticsScopeBar(
+                            symbol: "folder", allLabel: localization.text("ios.journeyGroup.allTrips"),
+                            options: groups.map { ($0.id, $0.name) },
+                            selection: statistics.selectedJourneyGroupID,
+                            accessibilityPrefix: "statisticsGroupBar", allID: "all",
+                            select: selectGroup)
+                        .accessibilityIdentifier("statisticsGroupBar")
+                    }
+                    StatisticsScopeBar(
+                        symbol: "calendar", allLabel: localization.text("ios.stats.allTime"),
+                        options: years.map { ($0, String($0)) }, selection: statistics.selectedYear,
+                        accessibilityPrefix: "statisticsYear", allID: "allTime",
+                        updating: updating
+                            ? localization.text("ios.stats.calculating") : nil
+                    ) { statistics.selectYear($0) }
+                    .accessibilityIdentifier("statisticsYearBar")
                     if progressVisible {
-                        StatisticsProgressView(store: statistics)
-                            // The one card on this screen that arrives and
-                            // leaves on its own, and the cards below it shift
-                            // by its full height when it does. §9.4's short
-                            // in-place replacement is what `MapLayersView`
-                            // already gives the same stage's one-line status;
-                            // this is that card getting the same treatment.
-                            //
-                            // Opacity only, and deliberately not a `.move`: the
-                            // card is not coming from anywhere, and a slide
-                            // would be the "large slide" §9.4 asks to remove.
-                            // That also makes it correct under Reduce Motion
-                            // unchanged — only the curve degrades below.
-                            .transition(.opacity)
+                        StatisticsProgressView(store: statistics).transition(.opacity)
                     }
                     if let failure = statistics.failureMessage {
                         failureCard(failure)
                     }
-                    if loaded.trains.isEmpty {
-                        emptyCard(unconfirmed: unconfirmed)
-                    } else if let stats = statistics.view {
-                        // The per-journey grouping, or nothing. It arrives one
-                        // step behind the aggregate on the very first load, so
-                        // every card built from it is optional rather than the
-                        // whole screen waiting for the slower half.
-                        let passport = statistics.passport.flatMap { $0.isEmpty ? nil : $0 }
-                        passportDataPage(loaded.trains)
-                        pendingMileageNote(loaded)
-                        // The original Stats page: every card at its full,
-                        // natural height in one column, in §5.7's order. The
-                        // fixed-size widget grid that replaced it scaled each
-                        // card into a square cell and cut its content off.
-                        if let daily = stats.daily {
-                            dailyTicket(daily, trains: loaded.trains)
+                    if let result {
+                        let stats = result.view
+                        let passport = result.passport
+                        if result.pending { pendingMileageNote }
+                        reportPicker
+                        ZStack(alignment: .topLeading) {
+                            VStack(alignment: .leading, spacing: RailSpacing.s12) {
+                                switch report {
+                                case .overview:
+                                    if let passport {
+                                        overview(passport, year: result.year)
+                                    } else {
+                                        serviceReport(stats.overall, pending: result.allPending)
+                                    }
+                                case .rankings:
+                                    if let passport {
+                                        rankings(passport)
+                                    } else if stats.overall.topSegments == nil {
+                                        Text(localization.text("stats.empty")).foregroundStyle(.secondary)
+                                    }
+                                    topSegments(stats.overall)
+                                case .network:
+                                    coverage(stats)
+                                    serviceReport(stats.overall, pending: result.allPending)
+                                    lineDetails(stats)
+                                }
+                            }
+                            .id(report)
+                            .transition(RailMotion.disclosure(reduceMotion: reduceMotion))
                         }
-                        if let passport {
-                            rhythmCard(passport)
-                            distanceCard(passport, distancePending: passport.measuredJourneys == 0)
-                            timeCard(passport)
-                        }
-                        coverageCard(stats)
-                        serviceCard(stats.overall, distancePending: loaded.trains.allSatisfy(\.requiresRouteConfirmation))
-                        if let passport {
-                            stationsCard(passport)
-                            operatorsCard(passport)
-                            routesCard(passport)
-                        }
-                        topSegmentsCard(stats.overall)
-                        // Only when there is more than one. Scoped to Japan,
-                        // this card would be the scope control's own answer
-                        // read back — a country list of length one (§5.1).
-                        if let passport, passport.regions.count > 1 {
-                            regionsCard(passport)
-                        }
-                        lineDetailCard(stats)
+                        .railAnimation(RailMotion.navigation, value: report, reduceMotion: reduceMotion)
+                        .allowsHitTesting(!updating)
+                        .accessibilityHidden(updating)
+                    } else if loaded.trains.isEmpty {
+                        emptyCard(unconfirmed: scope.unconfirmed)
                     }
                 }
+                .onChange(of: statistics.publishGeneration, initial: true) {
+                    previousResult = current
+                }
+#if DEBUG
+                .background(alignment: .topLeading) { statisticsDebug(loaded: loaded) }
+#endif
             } else {
                 ProgressView(localization.text("ios.stats.calculating"))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, RailSpacing.s32)
             }
         }
+        .onChange(of: scopeName == nil || statistics.hasAreaIndex ? years : nil, initial: true) { _, available in
+            guard let available else { return }
+            if statistics.selectedJourneyGroupID != nil, let year = statistics.selectedYear,
+               !available.contains(year) {
+                statistics.selectYear(nil)
+            }
+        }
         .background {
-            // Mounted for the whole section, including the unloaded branch, so
-            // the 400 ms gate keeps the same clock it had on this group.
             StatisticsProgressGate(store: statistics, progressVisible: $progressVisible)
                 .allowsHitTesting(false)
         }
+    }
+
+    private var reportPicker: some View {
+        HStack(spacing: 0) {
+            ForEach(Report.allCases, id: \.self) { item in
+                let active = report == item
+                Button {
+                    report = item
+                } label: {
+                    Text(localization.text("ios.stats.\(item.rawValue)"))
+                        .font(.body.weight(active ? .bold : .medium))
+                        .foregroundStyle(Color.primary.opacity(active ? 1 : 0.76))
+                        .frame(maxWidth: .infinity, minHeight: RailSize.touch)
+                        .overlay(alignment: .bottom) {
+                            if active {
+                                Capsule().fill(.tint).frame(height: RailSize.indicator)
+                                    .railSelectionIndicator(in: reportIndicator, reduceMotion: reduceMotion)
+                                    .padding(.horizontal, RailSpacing.s8)
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(RailPressStyle())
+                .accessibilityAddTraits(active ? [.isSelected] : [])
+                .accessibilityIdentifier("statisticsReport-\(item.rawValue)")
+            }
+        }
+        .background(alignment: .bottom) { Divider() }
+        .railAnimation(RailMotion.selection, value: report, reduceMotion: reduceMotion)
+        .sensoryFeedback(.selection, trigger: report)
+    }
+
+    private func heading(_ key: String) -> some View {
+        Text(localization.text(key))
+            .font(.title3.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func note(_ key: String) -> some View {
+        Text(localization.text(key))
+            .font(.caption).foregroundStyle(Color.statsCaption)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func metric(_ name: String, _ value: String) -> some View {
+        adaptiveRow(label: Text(name).font(.subheadline).foregroundStyle(Color.statsCaption),
+                    value: Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().statisticsNumber(value))
+            .accessibilityElement(children: .combine)
     }
 
 #if DEBUG
@@ -251,13 +326,10 @@ struct StatisticsDashboardContent: View {
     }
 #endif
 
-    @ViewBuilder
-    private func pendingMileageNote(_ loaded: ItineraryStore.Loaded) -> some View {
-        if loaded.trains.contains(where: \.requiresRouteConfirmation) {
-            Text(localization.text("ios.routeGuide.pendingMileageNote"))
-                .railText(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
+    private var pendingMileageNote: some View {
+        Text(localization.text("ios.routeGuide.pendingMileageNote"))
+            .railText(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The progress card. Reading ``MileageStatisticsStore/progress`` stays in
@@ -265,10 +337,21 @@ struct StatisticsDashboardContent: View {
     /// ``progressVisible`` instead, so a progress tick does not rebuild the cards.
     private struct StatisticsProgressView: View {
         var store: MileageStatisticsStore
+        @Environment(AppLocalization.self) private var localization
+        @State private var canRetry = false
 
         var body: some View {
             if let progress = store.progress {
                 StatisticsProgressSummary(progress: progress)
+                    .task(id: store.requestRevision) {
+                        canRetry = false
+                        do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                        canRetry = true
+                    }
+                if canRetry {
+                    Button(localization.text("ios.journeyShare.retry")) { store.retryLoad() }
+                        .accessibilityIdentifier("statisticsRetry")
+                }
             }
         }
     }
@@ -310,16 +393,6 @@ struct StatisticsDashboardContent: View {
         private var settle: Animation {
             RailMotion.animation(RailMotion.replace, reduceMotion: reduceMotion)
         }
-    }
-
-    /// The progress card's arrival and departure, with the Reduce Motion swap
-    /// already applied.
-    ///
-    /// `replace` rather than `spring`: this is one small thing appearing where
-    /// another was, which is exactly what that token names, and a card the
-    /// reader did not push has no momentum to carry.
-    private var settle: Animation {
-        RailMotion.animation(RailMotion.replace, reduceMotion: reduceMotion)
     }
 
     // MARK: - 本日乗車 — the day in scope, as a ticket of its own
@@ -384,7 +457,8 @@ struct StatisticsDashboardContent: View {
                         : localization.text("ios.ticket.label.distance"),
                     value: distance,
                     unit: allPending ? "" : "KM",
-                    spoken: allPending ? distance : dailySpoken(daily)),
+                    spoken: allPending ? distance : dailySpoken(daily),
+                    magnitude: allPending ? nil : daily.stats.services.km),
                 StatisticsFormat.ticketRideTime(daily.stats.rideMinutes, localization: localization),
             ],
             // 車種 in the three fields the four-cell block has left, which is
@@ -397,7 +471,7 @@ struct StatisticsDashboardContent: View {
                     label: localization.text("ios.ticket.label.rides"),
                     value: rides,
                     unit: ridesUnit,
-                    spoken: StatisticsFormat.ticketSpoken(rides, ridesUnit))
+                    spoken: StatisticsFormat.ticketSpoken(rides, ridesUnit), magnitude: Double(daily.trainCount))
             ]
                 + groups.map { row in
                     let km = StatisticsFormat.km(row.group.km)
@@ -405,7 +479,8 @@ struct StatisticsDashboardContent: View {
                         label: localization.statsCategoryText(row.key),
                         value: allPending ? distance : km,
                         unit: allPending ? "" : "KM",
-                        spoken: allPending ? distance : "\(km) km · \(serviceDetail(row.group))")
+                        spoken: allPending ? distance : "\(km) km · \(serviceDetail(row.group))",
+                        magnitude: allPending ? nil : row.group.km)
                 },
             span: localization.text(
                 "ios.ticket.spanDay", params: ["date": .string(TripDateLabel.label(daily.date, .compact, language: localization.language))]),
@@ -432,403 +507,169 @@ struct StatisticsDashboardContent: View {
     /// when the composer exports it without a panel header.
     private var ticketScope: String {
         StatisticsFormat.ticketScope(
-            trains: itineraries.store?.trains ?? itineraries.loaded?.trains ?? [],
+            groups: itineraries.orderedJourneyGroups,
             groupID: statistics.selectedJourneyGroupID, scopeName: scopeName,
             region: region, localization: localization)
     }
 
-    // MARK: - §5.7 #1 + #2 — 乗車記録, the ticket this passport is
-
-    /// The whole record, on one 券面.
-    ///
-    /// §5.3.3 asks for the distance first and 旅程數 / 出行日 / 停站數 /
-    /// 乘車時間 second, and that is still the order — but the shape is now the
-    /// design's own 集計券 rather than a card of metric tiles: two 大字 figures
-    /// across the top (乗車距離 and 乗車時間, at cx150 / cx365), the four that
-    /// qualify them as a 中字 form block underneath, the 集計期間 as a printed
-    /// sentence, the 色帯, and the issuing line under it. See
-    /// `PassportTicketFace.swift` for the 組版規則 that lays all of that out;
-    /// this method's whole job is choosing which measured number goes in which
-    /// printed field.
-    ///
-    /// It is the one `.feature` card on the screen (§6.1's Memory personality
-    /// — see `PassportCardStyle.swift`). One, because a screen where every card
-    /// is loud has no hero, and this is the card that answers §5.3's question:
-    /// **how much have I ridden, and which railways does that cover?**
-    ///
-    /// ### What left the card, and where it went
-    ///
-    /// The face has no captions — a printed form has a label, a figure and a
-    /// counter, and nothing under them. The three this card used to carry are
-    /// all still on the screen, one card further down, which is why losing
-    /// them here costs nothing and gains §5.1:
-    ///
-    ///   - 「地球 1.4 周」 → `distanceCard`'s scale rows, which count the same
-    ///     lap off the same circumference.
-    ///   - 「高速鉄道 12 本」 under 旅程数 → `serviceCard`, whose entire subject
-    ///     that is.
-    ///   - 「4,203 / 13,608 km」 under the percentage → `coverageCard`, which
-    ///     states the same fraction with its denominator.
-    ///
-    /// The coverage BAR went with them for a different reason: 「文字色は純黒
-    /// #000 / 純白 #fff のみ。透明度は使わない」 leaves a proportion bar nothing
-    /// to be drawn in that is not either a third colour on a two-plate ticket
-    /// or a screened block pretending to be a chart.
-    ///
-    /// The unconfirmed-journeys note went for the plainest reason of all: the
-    /// 券面 has no field for it. 組版規則's 位置 is a closed list — 券種名, the
-    /// 識別文字, the 集計範囲, two 大字 anchors, four 中字 cells, the 集計期間,
-    /// the 色帯 and one 最下行 — and every line of it is spoken for. A note
-    /// printed anywhere on this face would be either type inside the band the
-    /// design says carries none, or a line below the 最下行 that the design does
-    /// not set.
-    @ViewBuilder private func passportDataPage(_ trains: [Train]) -> some View {
-        if let content = statistics.recordTicketContent(trains: trains, localization: localization) {
-            TicketFaceCard(
-                kind: localization.text("ios.ticket.kind.history"), scope: ticketScope,
-                displays: content.displays, fields: content.fields, span: content.span,
-                issued: StatisticsFormat.ticketIssued(region: region, localization: localization))
-                .passportCard(.feature)
-        }
+    private struct PublishedResult {
+        let view: Statistics.MileageStatsView
+        let passport: PassportStatistics?
+        let year: Int?
+        let pending: Bool
+        let allPending: Bool
+        let kind: String
+        let scope: String
+        let displays: [TicketDisplay]
+        let fields: [TicketField]
+        let span: String?
+        let issued: String
     }
 
-    // MARK: - §5.7 #3 路網覆蓋率
-
-    private func coverageCard(_ view: Statistics.MileageStatsView) -> some View {
-        let stats = view.overall
-        let total = statistics.totalKm
-        let overall = statistics.coverageReading(ridden: stats.networkKm, denominator: total, localization: localization)
-        return VStack(alignment: .leading, spacing: RailSpacing.s16) {
-            PassportCardHeader(
-                localization.text("stats.coverageTitle"),
-                systemImage: "chart.bar.xaxis")
-            StatisticsBar(
-                label: localization.statsCategoryText("stat.all"),
-                value: overall.bar,
-                detail: overall.known
-                    ? "\(StatisticsFormat.km(stats.networkKm)) / \(StatisticsFormat.km(total)) km"
-                    : overall.text,
-                fraction: overall.fraction,
-                spoken: overall.spoken)
-            ForEach(view.categories, id: \.mask) { category in
-                let ridden = stats.riddenByMask[category.mask] ?? 0
-                let categoryTotal = statistics.totalsByMask[category.mask] ?? 0
-                let reading = statistics.coverageReading(ridden: ridden, denominator: categoryTotal, localization: localization)
-                StatisticsBar(
-                    label: localization.statsCategoryText(category.i18n),
-                    value: reading.bar,
-                    detail: reading.known
-                        ? "\(StatisticsFormat.km(ridden)) / \(StatisticsFormat.km(categoryTotal)) km"
-                        : reading.text,
-                    fraction: reading.fraction,
-                    spoken: reading.spoken)
-            }
-            // Outside the coverage fraction: historical km is not part of the
-            // current-network numerator or denominator above.
-            StatisticsMetricRow(
-                label: localization.text("ios.stats.totalRiddenKm"),
-                value: "\(StatisticsFormat.km(stats.totalRiddenKm)) km")
-            StatisticsMetricRow(
-                label: localization.text("ios.stats.currentRiddenKm"),
-                value: "\(StatisticsFormat.km(stats.currentNetworkRiddenKm)) km")
-            StatisticsMetricRow(
-                label: localization.text("ios.stats.historicalKm"),
-                value: "\(StatisticsFormat.km(stats.historicalUniqueKm)) km")
-            StatisticsMetricRow(
-                label: localization.text("ios.stats.retiredKm"),
-                value: "\(StatisticsFormat.km(stats.retiredNetworkKm)) km")
-            StatisticsMetricRow(
-                label: localization.text("ios.stats.relocatedOldKm"),
-                value: "\(StatisticsFormat.km(stats.relocatedOldKm)) km")
-            StatisticsMetricRow(
-                label: localization.text("ios.stats.retiredLines"),
-                value: stats.historicalLineCount.formatted())
-            // The one sentence that stops these being read as an accumulating
-            // odometer: the numerator is a deduped union over ridden intervals,
-            // the denominator the whole N02 network.
-            Text(localization.text("stats.hint"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .passportCard(.soft)
+    private var loadingResult: PublishedResult? {
+        guard case .loading = statistics.state else { return nil }
+        return previousResult
     }
 
-    // MARK: - §5.7 #4 車種組合
-
-    /// `stats.actualTitle` + `serviceRowsHtml` + the ride-time row.
-    ///
-    /// Deliberately no coverage percentage: repeat rides count each time, so
-    /// there is no denominator these could be a percentage *of*. The bar is a
-    /// share of the ride distance the three groups add up to, which is a ratio
-    /// of numbers the aggregate already carries, and every figure it draws is
-    /// spelled out beside it (§10.2).
-    private func serviceCard(_ stats: Statistics.MileageStats, distancePending: Bool = false) -> some View {
-        let groups = StatisticsFormat.serviceRows(stats.services)
-        let totalKm = groups.reduce(0) { $0 + $1.group.km }
-        return VStack(alignment: .leading, spacing: RailSpacing.s16) {
-            PassportCardHeader(
-                localization.text("stats.actualTitle"),
-                systemImage: "chart.bar.fill")
-            ForEach(groups) { row in
-                StatisticsBar(
-                    label: localization.statsCategoryText(row.key),
-                    value: distancePending ? localization.text("ios.routeGuide.unknownDistance")
-                        : "\(StatisticsFormat.km(row.group.km)) km",
-                    detail: serviceDetail(row.group),
-                    fraction: totalKm > 0 ? row.group.km / totalKm : 0,
-                    spoken:
-                        distancePending ? localization.text("ios.routeGuide.unknownDistance")
-                        : "\(StatisticsFormat.km(row.group.km)) km · \(serviceDetail(row.group))")
-            }
-            // `PassportRule`, not `Divider`: the system separator is a grey
-            // line, and every other hairline on these cards follows the paper
-            // it is drawn on. One card ruling itself differently from the nine
-            // beside it is the whole reason that component exists.
-            PassportRule()
-            StatisticsMetricRow(
-                label: localization.text("stat.time"),
-                value: StatisticsFormat.duration(stats.rideMinutes, localization))
-        }
-        .passportCard(.soft)
+    private func publishedResult(_ trains: [Train]) -> PublishedResult? {
+        guard case .loaded = statistics.state, !trains.isEmpty, let view = statistics.view,
+              let content = statistics.recordTicketContent(trains: trains, localization: localization)
+        else { return nil }
+        return PublishedResult(
+            view: view, passport: statistics.passport.flatMap { $0.isEmpty ? nil : $0 },
+            year: statistics.selectedYear, pending: content.pending, allPending: content.allPending,
+            kind: localization.text("ios.ticket.kind.history"), scope: ticketScope,
+            displays: content.displays, fields: content.fields, span: content.span,
+            issued: StatisticsFormat.ticketIssued(region: region, localization: localization))
     }
 
+    // MARK: - Overview
 
-    private func serviceDetail(_ group: Statistics.ServiceGroup) -> String {
-        let time = StatisticsFormat.duration(group.minutes, localization)
-        let trains = localization.text(
-            "stat.trains", params: ["n": .number(Double(group.count))])
-        return "\(time) · \(trains)"
-    }
-
-    // MARK: - §5.7 #5 最常乘坐區間
-
-    private func topSegmentsCard(_ stats: Statistics.MileageStats) -> some View {
-        let top = stats.topSegments
-        let sections = Self.topSegmentSections.compactMap { section -> TopSegmentSection? in
-            let rows: [Statistics.TopRow]
-            if let mask = section.mask {
-                rows = top?.byMask.first(where: { $0.mask == mask })?.rows ?? []
-            } else {
-                rows = top?.all ?? []
-            }
-            return rows.isEmpty ? nil : TopSegmentSection(key: section.i18n, rows: rows)
-        }
-        // The unfiltered list's own best row is lifted out of the list and
-        // into the highlight block — the reference's "Most flown aircraft"
-        // — so the card opens with the answer rather than with a heading
-        // over six category rows that all look alike. It is the same row,
-        // read once: `summarised: false` below keeps 全部鐵道 from stating
-        // it a second line later.
-        let overall = sections.first(where: { $0.key == "stat.allrail" })?.rows.first
-        return Group {
-            if !sections.isEmpty {
-                VStack(alignment: .leading, spacing: RailSpacing.s16) {
-                    PassportCardHeader(
-                        localization.text("stats.topSegmentsTitle"),
-                        systemImage: "list.number")
-                    if let overall {
-                        PassportHighlight(
-                            eyebrow: localization.text("ios.stats.topSection"),
-                            title: StatisticsFormat.sectionLabel(overall, region: region, localization: localization),
-                            detail:
-                                "\(StatisticsFormat.rideCount(overall.count, localization: localization)) · \(StatisticsFormat.km(overall.km)) km")
-                    }
-                    Text(localization.text("stats.topSegmentsHint"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ForEach(sections) { section in
-                        topSegmentSection(
-                            key: section.key,
-                            rows: section.rows,
-                            summarised: !(overall != nil && section.key == "stat.allrail"))
+    @ViewBuilder
+    private func overview(_ passport: PassportStatistics, year: Int?) -> some View {
+        StatisticsPanel {
+            HStack {
+                heading("ios.stats.activity")
+                Spacer()
+                Picker(localization.text("ios.stats.scaleLabel"), selection: $rhythm) {
+                    ForEach(RhythmScale.allCases) { scale in
+                        Text(localization.text(scale.localizationKey)).tag(scale)
                     }
                 }
-                .passportCard(.soft)
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(minHeight: RailSize.touch)
+                .accessibilityIdentifier("statisticsScale")
+            }
+            StatisticsColumnChart(columns: rhythmColumns(passport, year: year))
+                .id(rhythm)
+            if passport.undated > 0 {
+                Text(localization.text("ios.stats.undatedHeld", params: ["n": .number(Double(passport.undated))]))
+                    .font(.caption).foregroundStyle(Color.statsCaption)
+            }
+            Divider()
+            Text(localization.text("ios.stats.perJourney"))
+                .font(.subheadline).foregroundStyle(Color.statsCaption)
+            HStack(spacing: 12) {
+                average("ruler", passport.measuredJourneys == 0 ? localization.text("ios.routeGuide.unknownDistance") :
+                            "\(StatisticsFormat.km(passport.averageKm)) km", label: "ios.ticket.label.distance")
+                Divider().frame(height: 26)
+                average("clock", StatisticsFormat.duration(passport.averageMinutes, localization), label: "stat.time")
             }
         }
+        if passport.longestByDistance != nil || passport.longestByTime != nil {
+            StatisticsPanel {
+                heading("ios.stats.records")
+                if let longest = passport.longestByDistance {
+                    record("ios.stats.longestByDistance", longest, "\(StatisticsFormat.km(longest.km)) km")
+                    if let shortest = passport.shortestByDistance, shortest.id != longest.id {
+                        Divider()
+                        record("ios.stats.shortestByDistance", shortest, "\(StatisticsFormat.km(shortest.km)) km")
+                    }
+                }
+                if let longest = passport.longestByTime {
+                    if passport.longestByDistance != nil { Divider() }
+                    record("ios.stats.longestByTime", longest, StatisticsFormat.duration(longest.minutes, localization))
+                    if let shortest = passport.shortestByTime, shortest.id != longest.id {
+                        Divider()
+                        record("ios.stats.shortestByTime", shortest, StatisticsFormat.duration(shortest.minutes, localization))
+                    }
+                }
+            }
+        }
+        StatisticsPanel {
+            heading("ios.stats.perspective")
+            ForEach(Self.scaleSpecs, id: \.i18n) { spec in
+                let multiple = passport.totalKm / spec.km
+                if multiple.isFinite && multiple >= 0.005 {
+                    HStack(spacing: 10) {
+                        Image(systemName: spec.systemImage).foregroundStyle(RailPalette.accent).accessibilityHidden(true)
+                        metric(localization.text(spec.i18n), "\(multipleText(multiple))×")
+                    }
+                }
+            }
+            let minutes = passport.totalMinutes
+            HStack(alignment: .top, spacing: 4) {
+                equivalent("ios.stats.days", minutes / 1440)
+                equivalent("ios.stats.weeks", minutes / 10080)
+                equivalent("ios.stats.months", minutes / 43200)
+                equivalent("ios.stats.years", minutes / 525600)
+            }
+        }
+    }
+
+    private func average(_ symbol: String, _ value: String, label: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(RailPalette.accent).font(.subheadline)
+            Text(value).font(.system(.title3, design: .rounded, weight: .semibold)).monospacedDigit()
+                .statisticsNumber(value)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(localization.text(label)))
+        .accessibilityValue(Text(value))
+    }
+
+    private func equivalent(_ key: String, _ value: Double) -> some View {
+        VStack(spacing: 4) {
+            let printed = spanText(value)
+            Text(printed).font(.headline).monospacedDigit().statisticsNumber(printed, value: value)
+            note(key)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
-    private func topSegmentSection(
-        key: String, rows: [Statistics.TopRow], summarised: Bool = true
-    ) -> some View {
-        let best = rows[0]
-        let count = localization.text(
-            "stats.byCountCount", params: ["count": .number(Double(rows.count))])
-        VStack(alignment: .leading, spacing: RailSpacing.s8) {
-            if summarised {
-                adaptiveRow(
-                    label: Text(localization.statsCategoryText(key)).font(.subheadline),
-                    value: Text(verbatim: "\(StatisticsFormat.sectionLabel(best, region: region, localization: localization)) · \(StatisticsFormat.rideCount(best.count, localization: localization))")
-                        .font(.subheadline.weight(.semibold)))
-                    .accessibilityElement(children: .combine)
+    private func record(_ key: String, _ journey: PassportStatistics.Journey, _ value: String) -> some View {
+        let train = ridden(journey)
+        let from = StatisticsFormat.placeName(journey.from, in: journey.region, region: region, localization: localization)
+        let to = StatisticsFormat.placeName(journey.to, in: journey.region, region: region, localization: localization)
+        let row = HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                adaptiveRow(label: Text(localization.text(key)).font(.caption.weight(.medium)).foregroundStyle(Color.statsCaption),
+                            value: Text(value).font(.headline).monospacedDigit().statisticsNumber(value))
+                Text("\(from) → \(to)").font(.subheadline.weight(.semibold))
+                Text(journeyCaption(journey)).font(.caption).foregroundStyle(Color.statsCaption)
             }
-            if rows.count > 1 {
-                DisclosureGroup {
-                    VStack(spacing: RailSpacing.s8) {
-                        ForEach(
-                            Array(rows.prefix(Self.topSegmentLimit).enumerated()), id: \.offset
-                        ) { _, row in
-                            adaptiveRow(
-                                label: Text(StatisticsFormat.sectionLabel(row, region: region, localization: localization)).font(.caption),
-                                value: Text(verbatim:
-                                    "\(StatisticsFormat.rideCount(row.count, localization: localization)) · \(StatisticsFormat.km(row.km)) km")
-                                    .font(.caption2)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary))
-                                .accessibilityElement(children: .combine)
-                        }
-                    }
-                    .padding(.top, RailSpacing.s8)
-                } label: {
-                    // The category names itself here when the row above was
-                    // dropped, or the unfiltered list's disclosure would open
-                    // under a bare 「12 件」 with nothing saying of what.
-                    Text(verbatim: summarised ? count : "\(localization.statsCategoryText(key)) · \(count)")
-                        .font(.caption.weight(.semibold))
-                }
+            if train != nil {
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.statsCaption)
+                    .accessibilityHidden(true)
             }
+        }
+        .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        if let train {
+            Button { openJourney(train) } label: { row }
+                .buttonStyle(RailRowPressStyle())
+                .accessibilityIdentifier("statisticsRecord-\(key)")
+        } else {
+            row
         }
     }
 
-    // MARK: - §5.7 #6 按線路與類別的詳細展開
-
-    /// `categoryLineBreakdownHtml`, lifted out of the coverage rows into the
-    /// detail section §5.7 puts last. Same rows, same order, same numbers.
-    private func lineDetailCard(_ view: Statistics.MileageStatsView) -> some View {
-        let sections = view.categories.compactMap { category -> CategoryDetail? in
-            let rows = StatisticsLineCoverage.rows(
-                mask: category.mask, totals: statistics.lineTotals,
-                operators: statistics.lineOperators, ridden: view.overall.lineRidByCat)
-            return rows.isEmpty ? nil : CategoryDetail(category: category, rows: rows)
-        }
-        return Group {
-            if !sections.isEmpty {
-                VStack(alignment: .leading, spacing: RailSpacing.s12) {
-                    // The same head row every other card on this screen opens
-                    // with. The card's SURFACE stays `.plain` — §6.1 keeps the
-                    // dense lists off the Memory stationery — but a card that
-                    // titled itself in a different type from the nine above it
-                    // read as a card from a different screen.
-                    PassportCardHeader(
-                        localization.text("ios.stats.detailTitle"),
-                        systemImage: "list.bullet.indent")
-                    ForEach(sections) { section in
-                        DisclosureGroup {
-                            VStack(spacing: RailSpacing.s12) {
-                                ForEach(section.rows) { row in lineRow(row) }
-                            }
-                            .padding(.top, RailSpacing.s8)
-                        } label: {
-                            adaptiveRow(
-                                label: Text(localization.statsCategoryText(section.category.i18n))
-                                    .railText(.cardTitle),
-                                value: Text(localization.text(
-                                    "stats.byLineCount",
-                                    params: ["count": .number(Double(section.rows.count))]))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary))
-                        }
-                    }
-                }
-                .statisticsCard()
-            }
-        }
-    }
-
-    private func lineRow(_ line: StatisticsLineCoverage.Row) -> some View {
-        VStack(alignment: .leading, spacing: RailSpacing.s2) {
-            adaptiveRow(
-                label: VStack(alignment: .leading, spacing: 1) {
-                    if !line.company.isEmpty {
-                        Text(line.company)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    // No line limit: a long line name wraps rather than being
-                    // truncated or shrunk (§10.1, §10.4).
-                    Text(line.name)
-                        .font(.caption.weight(.medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                },
-                value: VStack(alignment: .trailing, spacing: 1) {
-                    let reading = statistics.coverageReading(ridden: line.ridden, denominator: line.total, localization: localization)
-                    Text(verbatim: reading.bar)
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                    Text(verbatim: reading.known
-                        ? "\(StatisticsFormat.km(line.ridden)) / \(StatisticsFormat.km(line.total)) km"
-                        : reading.text)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                })
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(line.company.isEmpty ? line.name : "\(line.company) \(line.name)"))
-        .accessibilityValue(
-            Text(statistics.coverageReading(ridden: line.ridden, denominator: line.total, localization: localization).spoken))
-    }
-
-    // MARK: - 乘坐分佈
-
-    /// The shape of the travelling, on whichever of three axes the reader asks
-    /// for.
-    ///
-    /// The reference draws a 0–4 scale down the left edge and leaves the
-    /// columns bare. This one prints the count on every column instead — see
-    /// ``StatisticsColumnChart`` for why — so the card carries no axis and the
-    /// figures are exact rather than read off a rule.
-    ///
-    /// The one line above the chart is the answer somebody scrolling past
-    /// actually wants: WHICH month, not what twelve months look like. It is
-    /// the same lift `topSegmentsCard` makes for its own best row.
-    private func rhythmCard(_ passport: PassportStatistics) -> some View {
-        let columns = rhythmColumns(passport)
-        let best = columns.max { $0.count < $1.count }
-        return VStack(alignment: .leading, spacing: RailSpacing.s16) {
-            PassportCardHeader(
-                localization.text("ios.stats.rhythmTitle"),
-                systemImage: "chart.bar.xaxis")
-            Picker(localization.text("ios.stats.scaleLabel"), selection: $rhythm) {
-                ForEach(RhythmScale.allCases) { scale in
-                    Text(localization.text(scale.localizationKey)).tag(scale)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityLabel(Text(localization.text("ios.stats.scaleLabel")))
-
-            if let best, best.count > 0 {
-                PassportHighlight(
-                    eyebrow: localization.text("ios.stats.mostJourneys"),
-                    title: best.name,
-                    detail: StatisticsFormat.journeyCount(best.count, localization: localization))
-            }
-            StatisticsColumnChart(columns: columns) { StatisticsFormat.journeyCount($0.count, localization: localization) }
-                // The three axes share no bucket numbering — month 7 and
-                // weekday 7 are different things — so the chart is REPLACED
-                // rather than re-laid-out, and a crossfade is what §9.4 asks
-                // for when one small thing appears where another was.
-                .id(rhythm)
-                .transition(.opacity)
-            if passport.undated > 0 {
-                Text(
-                    localization.text(
-                        "ios.stats.undatedHeld",
-                        params: ["n": .number(Double(passport.undated))])
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .animation(settle, value: rhythm)
-        .passportCard(.soft)
-    }
-
-    private func rhythmColumns(_ passport: PassportStatistics)
+    private func rhythmColumns(_ passport: PassportStatistics, year: Int?)
         -> [StatisticsColumnChart.Column]
     {
         switch rhythm {
@@ -847,7 +688,7 @@ struct StatisticsDashboardContent: View {
                     spoken: StatisticsFormat.journeyCount(column.count, localization: localization))
             }
         case .month:
-            return passport.months(in: statistics.selectedYear).map { column in
+            return passport.months(in: year).map { column in
                 StatisticsColumnChart.Column(
                     id: column.id,
                     label: column.id.formatted(),
@@ -856,7 +697,7 @@ struct StatisticsDashboardContent: View {
                     spoken: StatisticsFormat.journeyCount(column.count, localization: localization))
             }
         case .weekday:
-            return passport.weekdays(in: statistics.selectedYear).map { column in
+            return passport.weekdays(in: year).map { column in
                 StatisticsColumnChart.Column(
                     id: column.id,
                     label: StatisticsFormat.weekdayLabel(column.id, short: true, localization: localization),
@@ -867,89 +708,6 @@ struct StatisticsDashboardContent: View {
         }
     }
 
-    // MARK: - 距離紀錄
-
-    /// What the total distance means, in units nobody counts kilometres in.
-    ///
-    /// The total itself is not restated here — it is the passport page's own
-    /// headline, three cards up. What this card adds is the three things the
-    /// reference adds: the mean, the scale comparisons, and the two journeys
-    /// at the ends of the range.
-    private func distanceCard(_ passport: PassportStatistics, distancePending: Bool = false) -> some View {
-        let scales = scaleRows(passport.totalKm)
-        let longest = passport.longestByDistance
-        let shortest = passport.shortestByDistance
-        return VStack(alignment: .leading, spacing: RailSpacing.s16) {
-            PassportCardHeader(
-                localization.text("ios.stats.distanceTitle"),
-                systemImage: "ruler")
-            StatisticsMetricRow(
-                label: localization.text("ios.stats.perJourney"),
-                value: distancePending ? localization.text("ios.routeGuide.unknownDistance")
-                    : "\(StatisticsFormat.km(passport.averageKm)) km")
-            if !scales.isEmpty {
-                VStack(spacing: RailSpacing.s8) { ForEach(scales) { row in row.view } }
-            }
-            if longest != nil || shortest != nil {
-                PassportRule()
-                VStack(spacing: RailSpacing.s12) {
-                    if let longest {
-                        superlative(
-                            "ios.stats.longestByDistance", longest,
-                            value: "\(StatisticsFormat.km(longest.km)) km")
-                    }
-                    // Only when it is a different journey. With one record in
-                    // scope the longest and the shortest are the same ride,
-                    // and printing it twice under two headings says the store
-                    // holds two.
-                    if let shortest, shortest.id != longest?.id {
-                        superlative(
-                            "ios.stats.shortestByDistance", shortest,
-                            value: "\(StatisticsFormat.km(shortest.km)) km")
-                    }
-                }
-            }
-        }
-        .passportCard(.soft)
-    }
-
-    /// A scale row, built and kept identifiable so `ForEach` has something
-    /// stable to key on.
-    private struct ScaleRow: Identifiable {
-        let id: String
-        let view: StatisticsRankedRow
-    }
-
-    /// The comparisons that are worth drawing, and no others.
-    ///
-    /// A ratio under a two-hundredth reads as `0.00×`, which is a row that
-    /// says nothing while taking up the space of one that does. So a short
-    /// record shows the Earth row alone, and a long one shows all three.
-    ///
-    /// This is the only place the lap is counted now. The record card used to
-    /// print 「地球 1.4 周」 under its headline as well; the design's 券面 has
-    /// no caption under a 大字, and the row below states the same figure off
-    /// the same circumference.
-    private func scaleRows(_ km: Double) -> [ScaleRow] {
-        guard km.isFinite, km > 0 else { return [] }
-        return Self.scaleSpecs.compactMap { spec in
-            let multiple = km / spec.km
-            guard multiple >= 0.005 else { return nil }
-            let label = localization.text(spec.i18n)
-            let value = "\(multipleText(multiple))×"
-            return ScaleRow(
-                id: spec.i18n,
-                view: StatisticsRankedRow(
-                    label: label,
-                    systemImage: spec.systemImage,
-                    value: value,
-                    fraction: min(1, multiple),
-                    spoken: "\(value) \(label)"))
-        }
-    }
-
-    /// `1.4`, `0.15`, `0.009` — enough digits that the figure is not rounded
-    /// to nothing, and no more.
     private func multipleText(_ value: Double) -> String {
         let digits: Int
         switch abs(value) {
@@ -961,278 +719,276 @@ struct StatisticsDashboardContent: View {
         return value.formatted(.number.precision(.fractionLength(digits)))
     }
 
-    // MARK: - 時間紀錄
-
-    /// The ride-time total in the units it stops being imaginable in, and the
-    /// two journeys at the ends of the clock.
-    ///
-    /// A month is 30 days and a year is 365 here, which is what makes these
-    /// comparable rather than calendrical: the figure answers "how long have I
-    /// spent on trains", and no reader is asking whether that stretch happened
-    /// to contain a February.
-    private func timeCard(_ passport: PassportStatistics) -> some View {
-        let minutes = passport.totalMinutes
-        let longest = passport.longestByTime
-        let shortest = passport.shortestByTime
-        return VStack(alignment: .leading, spacing: RailSpacing.s16) {
-            PassportCardHeader(
-                localization.text("ios.stats.timeTitle"),
-                systemImage: "clock")
-            PassportMetricGrid(items: [
-                .init(localization.text("ios.stats.days"), spanText(minutes / 1440)),
-                .init(localization.text("ios.stats.weeks"), spanText(minutes / 10080)),
-                .init(localization.text("ios.stats.months"), spanText(minutes / 43200)),
-                .init(localization.text("ios.stats.years"), spanText(minutes / 525_600)),
-            ])
-            StatisticsMetricRow(
-                label: localization.text("ios.stats.perJourney"),
-                value: StatisticsFormat.duration(passport.averageMinutes, localization))
-            if longest != nil || shortest != nil {
-                PassportRule()
-                VStack(spacing: RailSpacing.s12) {
-                    if let longest {
-                        superlative(
-                            "ios.stats.longestByTime", longest,
-                            value: StatisticsFormat.duration(longest.minutes, localization))
-                    }
-                    if let shortest, shortest.id != longest?.id {
-                        superlative(
-                            "ios.stats.shortestByTime", shortest,
-                            value: StatisticsFormat.duration(shortest.minutes, localization))
-                    }
-                }
-            }
-        }
-        .passportCard(.soft)
-    }
-
-    /// The same digit rule the scale rows use, on a span rather than a ratio —
-    /// so `0.009` years is a figure and not a zero.
     private func spanText(_ value: Double) -> String {
         guard value.isFinite else { return "0" }
         return multipleText(value)
     }
 
-    // MARK: - 常用車站、業者與路線
-
-    /// 最常進出的車站 — where the reader has boarded and got off most.
-    private func stationsCard(_ passport: PassportStatistics) -> some View {
-        let rows = rankedRows(passport.stations, metric: .count) {
-            StatisticsFormat.placeName($0.name, in: $0.region, region: region, localization: localization)
-        }
-        return rankedCard(
-            title: localization.text("ios.stats.stationsTitle"),
-            systemImage: "building.columns",
-            total: passport.stations.count,
-            unit: localization.text("ios.stats.unit.stations"),
-            hint: localization.text("ios.stats.stationsHint"),
-            rows: rows)
-    }
-
-    /// 最常乘坐的業者 — this app's one place
-    /// where the record's own `company` is counted rather than derived from
-    /// the network. Two operators can share a short label, so the tally is
-    /// keyed on the raw name and only the DISPLAY is shortened.
-    private func operatorsCard(_ passport: PassportStatistics) -> some View {
-        let rows = rankedRows(passport.operators, metric: operatorMetric) {
-            StatisticsFormat.companyLabel($0.name)
-        }
-        return rankedCard(
-            title: localization.text("ios.stats.operatorsTitle"),
-            systemImage: "building.2",
-            total: passport.operators.count,
-            unit: localization.text("ios.stats.unit.operators"),
-            hint: nil,
-            rows: rows,
-            metric: $operatorMetric)
-    }
-
-    /// 最常乘坐的起訖 — the reference's Top Routes.
-    ///
-    /// Deliberately NOT the same list as 最常乘坐區間 below it: a route is the
-    /// two ends of a journey, and a section is a stretch of track that several
-    /// different journeys may each cover part of. 東京↔新大阪 ridden four
-    /// times is one route and about thirty sections.
-    private func routesCard(_ passport: PassportStatistics) -> some View {
-        let rows = rankedRows(passport.routes, metric: routeMetric) { tally in
-            "\(StatisticsFormat.placeName(tally.name, in: tally.region, region: region, localization: localization)) ↔ \(StatisticsFormat.placeName(tally.pair ?? "", in: tally.region, region: region, localization: localization))"
-        }
-        return rankedCard(
-            title: localization.text("ios.stats.routesTitle"),
-            systemImage: "arrow.left.arrow.right",
-            total: passport.routes.count,
-            unit: localization.text("ios.stats.unit.routes"),
-            hint: localization.text("ios.stats.routesHint"),
-            rows: rows,
-            metric: $routeMetric,
-            // Two station names and an arrow. In the gutter an inline row
-            // gives them, that wraps to three lines and breaks inside a
-            // reading's own brackets — 「三島（みし／ま）」 — so this list
-            // takes the card's full width for its names.
-            layout: .stacked)
-    }
-
-    /// One ranked card: the total, an optional 趟數/里程 control, the bars, and
-    /// the sentence that says what a row counts.
-    ///
-    /// One function rather than three copies, because the three lists differ
-    /// only in what they are lists OF — and the reference draws them
-    /// identically for exactly that reason.
-    @ViewBuilder
-    private func rankedCard(
-        title: String, systemImage: String, total: Int, unit: String, hint: String?,
-        rows: [StatisticsRankedList.Row], metric: Binding<RankMetric>? = nil,
-        layout: StatisticsRankedRow.Layout = .inline
-    ) -> some View {
-        if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: RailSpacing.s16) {
-                PassportCardHeader(title, systemImage: systemImage)
-                PassportHeadline(
-                    label: title,
-                    value: total.formatted(),
-                    spoken: "\(total.formatted()) \(unit)",
-                    unit: unit,
-                    // A field, not a page headline: the one `largeTitle` on
-                    // this screen belongs to the passport page.
-                    prominence: .field)
-                if let metric {
-                    Picker(localization.text("ios.stats.rankBy"), selection: metric) {
-                        ForEach(RankMetric.allCases) { option in
-                            Text(localization.text(option.localizationKey)).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel(Text(localization.text("ios.stats.rankBy")))
-                }
-                StatisticsRankedList(
-                    rows: rows,
-                    visible: Self.rankedListLimit,
-                    moreLabel: localization.text(
-                        "ios.stats.showMore",
-                        params: [
-                            "n": .number(Double(max(0, rows.count - Self.rankedListLimit)))
-                        ]),
-                    layout: layout
-                )
-                .animation(settle, value: metric?.wrappedValue)
-                if let hint {
-                    Text(hint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .passportCard(.soft)
-        }
-    }
-
-    /// A tally list, ordered and spelled for whichever metric is showing.
-    ///
-    /// The bars are a share of the LEADING row rather than of the total (see
-    /// ``StatisticsRankedList``), and the figure beside each one is the real
-    /// number, so both readings of "most" answer with the same rows in the
-    /// same order whichever control is set.
-    private func rankedRows(
-        _ tallies: [PassportStatistics.Tally],
-        metric: RankMetric,
-        label: (PassportStatistics.Tally) -> String
-    ) -> [StatisticsRankedList.Row] {
-        // Already ordered by count; ordering by distance is the same list read
-        // the other way, with the same tie-break underneath it.
-        let ordered = metric == .count
-            ? tallies
-            : tallies.sorted { a, b in
-                if a.km != b.km { return a.km > b.km }
-                if a.count != b.count { return a.count > b.count }
-                return StatisticsFormat.linesPrecede(a.id, b.id)
-            }
-        return ordered.map { tally in
-            let count = StatisticsFormat.rideCount(tally.count, localization: localization)
-            let km = "\(StatisticsFormat.km(tally.km)) km"
-            return StatisticsRankedList.Row(
-                id: tally.id,
-                label: label(tally),
-                value: metric == .count ? count : km,
-                magnitude: metric == .count ? Double(tally.count) : tally.km,
-                // Both figures, whichever is drawn: the bar is one of them and
-                // a reader who cannot see it needs the other too.
-                spoken: "\(count) · \(km)")
-        }
-    }
-
-    // MARK: - 國家與地區
-
-    /// Which of the five networks the passport has stamps from.
-    ///
-    /// Shown only when there is more than one — see the call site. The flag is
-    /// decoration and is hidden from VoiceOver: the region names itself on the
-    /// same row, and 「🇯🇵 日本」 read aloud is the country twice.
-    private func regionsCard(_ passport: PassportStatistics) -> some View {
-        let peak = Double(passport.regions.map(\.count).max() ?? 0)
-        return VStack(alignment: .leading, spacing: RailSpacing.s16) {
-            PassportCardHeader(
-                localization.text("ios.stats.regionsTitle"),
-                systemImage: "globe.asia.australia")
-            PassportHeadline(
-                label: localization.text("ios.stats.regionsTitle"),
-                value: passport.regions.count.formatted(),
-                spoken: "\(passport.regions.count.formatted()) "
-                    + localization.text("ios.stats.unit.regions"),
-                unit: localization.text("ios.stats.unit.regions"),
-                prominence: .field)
-            VStack(spacing: RailSpacing.s8) {
-                ForEach(passport.regions) { tally in
-                    StatisticsRankedRow(
-                        label: StatisticsFormat.regionName(tally.region, localization: localization),
-                        emblem: StatisticsFormat.flag(tally.region),
-                        value: StatisticsFormat.rideCount(tally.count, localization: localization),
-                        fraction: peak > 0 ? Double(tally.count) / peak : 0,
-                        spoken:
-                            "\(StatisticsFormat.rideCount(tally.count, localization: localization)) · \(StatisticsFormat.km(tally.km)) km")
-                }
-            }
-        }
-        .passportCard(.soft)
-    }
-
-    // MARK: - a superlative, named
-
-    /// One end of a range — the reference's "Shortest flight" / "Longest
-    /// flight", as a journey this app can name.
-    private func superlative(
-        _ key: String, _ journey: PassportStatistics.Journey, value: String
-    ) -> some View {
-        let endpoints = "\(StatisticsFormat.placeName(journey.from, in: journey.region, region: region, localization: localization)) → \(StatisticsFormat.placeName(journey.to, in: journey.region, region: region, localization: localization))"
-        let caption = journeyCaption(journey)
-        let train = ridden(journey)
-        return StatisticsSuperlative(
-            eyebrow: localization.text(key),
-            title: endpoints,
-            detail: caption,
-            value: value,
-            spoken: "\(endpoints) · \(value) · \(caption)",
-            ride: train.map {
-                StatisticsSuperlative.Ride(train: $0, presentation: journeyPresentation($0))
-            },
-            open: train.map { train in { openJourney(train) } })
-    }
-
-    /// The record a superlative is about.
-    ///
-    /// `PassportStatistics.Journey.id` IS the record's id — the statistics are
-    /// built from these very trains — so this is a lookup rather than a match.
-    /// It can still miss for a frame: the passport grouping arrives from its
-    /// own store while the working set is being replaced, and a journey just
-    /// deleted is named by numbers computed before it was. `nil` is what
-    /// ``StatisticsSuperlative/Ride`` is optional for.
     private func ridden(_ journey: PassportStatistics.Journey) -> Train? {
-        itineraries.loaded?.trains.first { $0.id == journey.id }
+        itineraries.loadedTrain(id: journey.id)
     }
 
     /// The train, and the day it ran — the reference's "WS 255 · 20 Feb 2025".
     private func journeyCaption(_ journey: PassportStatistics.Journey) -> String {
         let day = journey.date.isEmpty ? nil : TripDateLabel.label(journey.date, .compact, language: localization.language)
         return [journey.title, day].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    // MARK: - Rankings
+
+    @ViewBuilder
+    private func rankings(_ passport: PassportStatistics) -> some View {
+        let available = Ranking.allCases.filter { !$0.rows(in: passport).isEmpty }
+        if let category = available.contains(ranking) ? ranking : available.first {
+            let rows = category.rows(in: passport)
+            let order = category == .operators ? $operatorMetric : $routeMetric
+            StatisticsPanel {
+                Picker(localization.text("ios.stats.rankings"), selection: Binding(get: { category }, set: { ranking = $0 })) {
+                    ForEach(available, id: \.self) { item in
+                        Text(localization.text("ios.stats.\(item.rawValue)")).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("statisticsRanking")
+                HStack {
+                    Text(rows.count.formatted()).font(.system(.title, design: .rounded, weight: .semibold))
+                        .monospacedDigit().statisticsNumber(rows.count.formatted(), value: Double(rows.count))
+                    Text(localization.text("ios.stats.unit.\(category.rawValue)"))
+                        .font(.subheadline).foregroundStyle(Color.statsCaption)
+                    Spacer(minLength: 0)
+                    if category != .stations {
+                        Picker(localization.text("ios.stats.rankBy"), selection: order) {
+                            ForEach(RankMetric.allCases) { metric in
+                                Text(localization.text(metric.localizationKey)).tag(metric)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .accessibilityIdentifier("statisticsRankMetric")
+                    }
+                }
+                .frame(minHeight: RailSize.touch)
+                StatisticsRankedList(rows: rows, byDistance: category != .stations && order.wrappedValue == .distance,
+                                     showDistance: category != .stations) { tally in
+                    switch category {
+                    case .stations:
+                        StatisticsFormat.placeName(tally.name, in: tally.region, region: region, localization: localization)
+                    case .operators:
+                        StatisticsFormat.companyLabel(tally.name)
+                    case .routes:
+                        StatisticsFormat.routeLabel(tally, region: region, localization: localization)
+                    }
+                }
+                .id(category)
+                if category != .operators { note("ios.stats.\(category.rawValue)Hint") }
+            }
+        }
+        if passport.regions.count > 1 {
+            StatisticsPanel {
+                heading("ios.stats.regionsTitle")
+                ForEach(passport.regions) { tally in
+                    let name = StatisticsFormat.regionName(tally.region, localization: localization)
+                    let rides = StatisticsFormat.rideCount(tally.count, localization: localization)
+                    metric("\(StatisticsFormat.flag(tally.region)) \(name)", "\(rides) · \(StatisticsFormat.km(tally.km)) km")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func topSegments(_ stats: Statistics.MileageStats) -> some View {
+        let top = stats.topSegments
+        let sections = Self.topSegmentSections.compactMap { spec -> TopSegmentSection? in
+            let rows: [Statistics.TopRow]
+            if let mask = spec.mask {
+                rows = top?.byMask.first(where: { $0.mask == mask })?.rows ?? []
+            } else {
+                rows = top?.all ?? []
+            }
+            return rows.isEmpty ? nil : TopSegmentSection(key: spec.i18n, rows: rows)
+        }
+        if let current = sections.first(where: { $0.key == segmentKey }) ?? sections.first {
+            StatisticsPanel {
+                heading("stats.topSegmentsTitle")
+                Picker(localization.text("stats.topSegmentsTitle"),
+                       selection: Binding(get: { current.key }, set: { segmentKey = $0 })) {
+                    ForEach(sections) { item in
+                        Text(localization.statsCategoryText(item.key)).tag(item.key)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .accessibilityIdentifier("statisticsSegmentCategory")
+                ForEach(Array(current.rows.prefix(Self.topSegmentLimit).enumerated()), id: \.offset) { index, row in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(String(format: "%02d", index + 1))
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .foregroundStyle(index == 0 ? RailPalette.accent : .secondary)
+                        let name = StatisticsFormat.sectionLabel(row, region: region, localization: localization)
+                        let count = StatisticsFormat.rideCount(row.count, localization: localization)
+                        metric(name, "\(count) · \(StatisticsFormat.km(row.km)) km")
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                note("stats.topSegmentsHint")
+            }
+        }
+    }
+
+    // MARK: - Network
+
+    @ViewBuilder
+    private func coverage(_ view: Statistics.MileageStatsView) -> some View {
+        let stats = view.overall
+        let total = statistics.totalKm
+        let overall = statistics.coverageReading(ridden: stats.networkKm, denominator: total, localization: localization)
+        StatisticsPanel {
+            HStack(spacing: 20) {
+                ZStack {
+                    Circle().stroke(.secondary.opacity(0.16), lineWidth: 7)
+                    if overall.known, overall.fraction > 0, overall.fraction <= 1.000001 {
+                        Circle()
+                            .trim(from: 0, to: min(1, overall.fraction))
+                            .stroke(AngularGradient(colors: [.statsSecondaryBlue, RailPalette.accent], center: .center,
+                                                    startAngle: .zero, endAngle: .degrees(360 * overall.fraction)),
+                                    style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    Text(overall.bar)
+                        .statisticsNumber(overall.bar, value: overall.fraction)
+                        .font(.system(.title2, design: .rounded, weight: .semibold))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                        .padding(6)
+                }
+                .frame(width: 96, height: 96).padding(4)
+                VStack(alignment: .leading, spacing: 6) {
+                    heading("stats.coverageTitle")
+                    let coverage = overall.known
+                        ? "\(StatisticsFormat.km(stats.networkKm)) / \(StatisticsFormat.km(total)) km" : overall.text
+                    Text(coverage)
+                        .font(.subheadline).monospacedDigit().foregroundStyle(Color.statsCaption)
+                        .statisticsNumber(coverage, value: stats.networkKm)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(localization.text("stats.coverageTitle")))
+            .accessibilityValue(Text(overall.spoken))
+            if overall.fraction > 1.000001 {
+                Label(localization.text("ios.stats.overCoverage"), systemImage: "exclamationmark.triangle")
+                    .font(.caption.weight(.medium))
+            }
+            Divider()
+            ForEach(view.categories, id: \.mask) { category in
+                let ridden = stats.riddenByMask[category.mask] ?? 0
+                let denominator = statistics.totalsByMask[category.mask] ?? 0
+                let reading = statistics.coverageReading(ridden: ridden, denominator: denominator, localization: localization)
+                proportion(localization.statsCategoryText(category.i18n), reading.bar,
+                           reading.known ? "\(StatisticsFormat.km(ridden)) / \(StatisticsFormat.km(denominator)) km" : reading.text,
+                           reading.fraction, spoken: reading.spoken)
+            }
+            note("ios.stats.coverageBasis")
+        }
+        StatisticsPanel {
+            heading("ios.stats.mileage")
+            metric(localization.text("ios.stats.totalRiddenKm"), "\(StatisticsFormat.km(stats.totalRiddenKm)) km")
+            metric(localization.text("ios.stats.currentRiddenKm"), "\(StatisticsFormat.km(stats.currentNetworkRiddenKm)) km")
+            Divider()
+            metric(localization.text("ios.stats.historicalKm"), "\(StatisticsFormat.km(stats.historicalUniqueKm)) km")
+            metric(localization.text("ios.stats.retiredKm"), "\(StatisticsFormat.km(stats.retiredNetworkKm)) km")
+            metric(localization.text("ios.stats.relocatedOldKm"), "\(StatisticsFormat.km(stats.relocatedOldKm)) km")
+            metric(localization.text("ios.stats.retiredLines"), stats.historicalLineCount.formatted())
+        }
+    }
+
+    private func proportion(_ name: String, _ value: String, _ detail: String, _ fraction: Double,
+                            spoken: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            adaptiveRow(label: Text(name).font(.subheadline.weight(.medium)),
+                        value: Text(value).font(.subheadline.bold()).monospacedDigit().statisticsNumber(value))
+            if fraction > 1.000001 {
+                Label(localization.text("ios.stats.overCoverage"), systemImage: "exclamationmark.triangle")
+                    .font(.caption.weight(.medium))
+            } else {
+                StatisticsTrack(fraction: fraction, color: .statsSecondaryBlue)
+            }
+            Text(detail).font(.caption).foregroundStyle(Color.statsCaption).monospacedDigit()
+                .statisticsNumber(detail)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(name))
+        .accessibilityValue(Text([spoken ?? "\(value) · \(detail)",
+                                  fraction > 1.000001 ? localization.text("ios.stats.overCoverage") : nil]
+            .compactMap { $0 }.joined(separator: ". ")))
+    }
+
+    private func serviceReport(_ stats: Statistics.MileageStats, pending: Bool) -> some View {
+        let groups = StatisticsFormat.serviceRows(stats.services)
+        let total = groups.reduce(0) { $0 + $1.group.km }
+        return StatisticsPanel {
+            heading("ios.stats.serviceDistance")
+            note("ios.stats.serviceBasis")
+            ForEach(groups) { row in
+                proportion(localization.statsCategoryText(row.key),
+                           pending ? localization.text("ios.routeGuide.unknownDistance") : "\(StatisticsFormat.km(row.group.km)) km",
+                           serviceDetail(row.group), total > 0 ? row.group.km / total : 0)
+            }
+            Divider()
+            metric(localization.text("stat.time"), StatisticsFormat.duration(stats.rideMinutes, localization))
+        }
+    }
+
+    private func lineTitle(_ row: StatisticsLineCoverage.Row) -> String {
+        let name: String
+        if localization.language == .en, region == .jp || region == nil,
+           let names = JapaneseRailNames.shared {
+            let id = "jp-\(row.operatorName)-\(row.name)"
+            let exact = names.line(id: id, name: row.name)
+            name = exact ?? (region == .jp ? names.line(id: nil, name: row.name) : nil) ?? row.name
+        } else {
+            name = row.name
+        }
+        return row.company.isEmpty ? name : "\(row.company) · \(name)"
+    }
+
+    @ViewBuilder
+    private func lineDetails(_ view: Statistics.MileageStatsView) -> some View {
+        let sections = view.categories.compactMap { category -> CategoryDetail? in
+            let rows = StatisticsLineCoverage.rows(
+                mask: category.mask, totals: statistics.lineTotals,
+                operators: statistics.lineOperators, ridden: view.overall.lineRidByCat)
+            return rows.isEmpty ? nil : CategoryDetail(category: category, rows: rows)
+        }
+        if !sections.isEmpty {
+            StatisticsPanel {
+                heading("ios.stats.lines")
+                ForEach(sections) { section in
+                    DisclosureGroup {
+                        LazyVStack(spacing: 14) {
+                            ForEach(section.rows) { row in
+                                let reading = statistics.coverageReading(ridden: row.ridden, denominator: row.total, localization: localization)
+                                proportion(lineTitle(row), reading.bar,
+                                           reading.known ? "\(StatisticsFormat.km(row.ridden)) / \(StatisticsFormat.km(row.total)) km" : reading.text,
+                                           reading.fraction, spoken: reading.spoken)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    } label: {
+                        metric(localization.statsCategoryText(section.category.i18n),
+                               section.rows.count.formatted() + " " + localization.text("ios.stats.unit.lines"))
+                            .frame(minHeight: RailSize.touch)
+                    }
+                }
+            }
+        }
+    }
+
+    private func serviceDetail(_ group: Statistics.ServiceGroup) -> String {
+        let time = StatisticsFormat.duration(group.minutes, localization)
+        let trains = localization.text(
+            "stat.trains", params: ["n": .number(Double(group.count))])
+        return "\(time) · \(trains)"
     }
 
     // MARK: - states that are not numbers
@@ -1360,7 +1116,7 @@ struct StatisticsDashboardContent: View {
         let slice = derived.passportScope(
             trains: loaded.trains, days: loaded.days, region: region, year: statistics.selectedYear,
             groupID: statistics.selectedJourneyGroupID, dates: statistics.dateSelection,
-            scopeKey: memberKey.map(String.init) ?? "", memberIDs: memberIDs
+            memberIDs: memberIDs
         )
         return Scope(
             loaded: ItineraryStore.Loaded(

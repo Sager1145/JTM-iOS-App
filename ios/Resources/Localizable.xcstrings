@@ -59,35 +59,6 @@
         }
       }
     },
-    "app.title.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "China Railway Manager"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国列車管理"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国列车管理"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中國列車管理"
-          }
-        }
-      }
-    },
     "app.title.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -113,35 +84,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "香港鐵路列車管理"
-          }
-        }
-      }
-    },
-    "app.title.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Korea Rail Manager"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国鉄道列車管理"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韩国铁道列车管理"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓國鐵道列車管理"
           }
         }
       }
@@ -867,35 +809,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "載入香港示例資料"
-          }
-        }
-      }
-    },
-    "btn.loadSampleAllKr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Load South Korea Sample Data"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国サンプルデータを読み込む"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "加载韩国示例数据"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "載入韓國示例資料"
           }
         }
       }
@@ -1799,35 +1712,6 @@
         }
       }
     },
-    "country.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "China"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中國"
-          }
-        }
-      }
-    },
     "country.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1882,35 +1766,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "日本"
-          }
-        }
-      }
-    },
-    "country.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "South Korea"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韩国"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓國"
           }
         }
       }
@@ -3829,64 +3684,6 @@
         }
       }
     },
-    "info.cnRailBody" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The China scope includes Hong Kong high-speed rail. Station and line records retain their source evidence."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国のデータ範囲には香港の高速鉄道を含みます。駅と路線の記録には出典を保持しています。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国铁路数据范围包含香港高速铁路。车站及路线依各項来源证据记录。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中國鐵路資料範圍包含香港高速鐵路。車站及路線依各項來源證據記錄。"
-          }
-        }
-      }
-    },
-    "info.cnRailTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "China railway network"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国鉄道網"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国铁路网"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中國鐵路網"
-          }
-        }
-      }
-    },
     "info.hkRailBody" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3970,93 +3767,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快速理解地圖符號，以及本地圖使用的資料與授權。"
-          }
-        }
-      }
-    },
-    "info.krOpenData" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "data.go.kr open data"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公共データポータル data.go.kr"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公共数据入口 data.go.kr"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公共資料入口 data.go.kr"
-          }
-        }
-      }
-    },
-    "info.krRailBody" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Station identities, coordinates and inter-station distances come from open data published by MOLIT, the Korea National Railway, KORAIL and Seoul Metro; track centre lines come from OpenStreetMap (ODbL)."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "駅の同定・座標・駅間キロは国土交通部、国家鉄道公団、韓国鉄道公社、ソウル交通公社の公開データにより、線路中心線は OpenStreetMap（ODbL）によります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "站点识别、坐标与站间距离取自国土交通部、国家铁道公团、韩国铁道公社与首尔交通公社的公开数据；轨道中心线取自 OpenStreetMap（ODbL）。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "站點識別、座標與站間距離取自國土交通部、國家鐵道公團、韓國鐵道公社與首爾交通公社的公開資料；軌道中心線取自 OpenStreetMap（ODbL）。"
-          }
-        }
-      }
-    },
-    "info.krRailTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "South Korea railway network"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国の鉄道網"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韩国铁道网"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓國鐵道網"
           }
         }
       }
@@ -4351,35 +4061,6 @@
         }
       }
     },
-    "info.packageBody.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uses the cn-2025 China railway package."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中国鉄道データパッケージ cn-2025 を使用しています。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 cn-2025 中国铁路数据包。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 cn-2025 中國鐵路資料包。"
-          }
-        }
-      }
-    },
     "info.packageBody.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4405,35 +4086,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用 hk-2025 香港鐵路資料包。"
-          }
-        }
-      }
-    },
-    "info.packageBody.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uses the kr-2025 South Korea rail package."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国鉄道データパッケージ kr-2025 を使用しています。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 kr-2025 韩国铁道数据包。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 kr-2025 韓國鐵道資料包。"
           }
         }
       }
@@ -5453,35 +5105,6 @@
         }
       }
     },
-    "map.riddenJr.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conventional railway"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在来線"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "普速铁路"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "普速鐵路"
-          }
-        }
-      }
-    },
     "map.riddenJr.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5507,35 +5130,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "港鐵重鐵"
-          }
-        }
-      }
-    },
-    "map.riddenJr.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KORAIL conventional"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国鉄道（一般鉄道）"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韩国铁道（一般铁道）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓國鐵道（一般鐵道）"
           }
         }
       }
@@ -5627,35 +5221,6 @@
         }
       }
     },
-    "map.riddenPriv.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Other railway"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "その他の鉄道"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他铁路"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他鐵路"
-          }
-        }
-      }
-    },
     "map.riddenPriv.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5681,35 +5246,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輕鐵・電車"
-          }
-        }
-      }
-    },
-    "map.riddenPriv.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Light rail & monorail"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "軽電鉄・モノレール"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "轻电铁・单轨"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "輕電鐵・單軌"
           }
         }
       }
@@ -7048,35 +6584,6 @@
         }
       }
     },
-    "ph.trainType.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "High speed / EMU / Conventional"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高速列車／動車組／在来線"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高铁／动车／普速"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高鐵／動車／普速"
-          }
-        }
-      }
-    },
     "ph.trainType.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7102,35 +6609,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "普通／機場快綫"
-          }
-        }
-      }
-    },
-    "ph.trainType.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KTX / ITX / Mugunghwa"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KTX／ITX／ムグンファ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KTX／ITX／无穷花"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KTX／ITX／無窮花"
           }
         }
       }
@@ -9107,35 +8585,6 @@
         }
       }
     },
-    "stat.all.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Network-wide"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全線"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全网"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全網"
-          }
-        }
-      }
-    },
     "stat.all.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9161,35 +8610,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全港"
-          }
-        }
-      }
-    },
-    "stat.all.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nationwide"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国全域"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全韩"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全韓"
           }
         }
       }
@@ -9310,64 +8730,6 @@
         }
       }
     },
-    "stat.conv.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conventional railway"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在来線"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "普速铁路"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "普速鐵路"
-          }
-        }
-      }
-    },
-    "stat.conv.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KORAIL conventional"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国鉄道（一般鉄道）"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韩国铁道（一般铁道）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓國鐵道（一般鐵道）"
-          }
-        }
-      }
-    },
     "stat.conv.tw" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9422,64 +8784,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新幹線"
-          }
-        }
-      }
-    },
-    "stat.hsr.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "High Speed Rail"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高速鉄道"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高速铁路"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高速鐵路"
-          }
-        }
-      }
-    },
-    "stat.hsr.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "High Speed Rail (KTX/SRT)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高速鉄道（KTX・SRT）"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高速铁道（KTX・SRT）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高速鐵道（KTX・SRT）"
           }
         }
       }
@@ -9571,64 +8875,6 @@
         }
       }
     },
-    "stat.jrconv.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conventional railway"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在来線"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "普速铁路"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "普速鐵路"
-          }
-        }
-      }
-    },
-    "stat.jrconv.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KORAIL conventional"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓国鉄道（一般鉄道）"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韩国铁道（一般铁道）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "韓國鐵道（一般鐵道）"
-          }
-        }
-      }
-    },
     "stat.jrconv.tw" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9683,64 +8929,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有料特急"
-          }
-        }
-      }
-    },
-    "stat.ltdexp.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Express services"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "優等列車"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "优等列车"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "優等列車"
-          }
-        }
-      }
-    },
-    "stat.ltdexp.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reserved-seat express"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "座席指定列車"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "优等列车"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "優等列車"
           }
         }
       }
@@ -9803,35 +8991,6 @@
         }
       }
     },
-    "stat.metro.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Urban rail"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "都市鉄道"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "城市轨道交通"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "城市軌道交通"
-          }
-        }
-      }
-    },
     "stat.metro.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9857,35 +9016,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "港鐵重鐵"
-          }
-        }
-      }
-    },
-    "stat.metro.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Urban rail"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "都市鉄道"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "都市铁道"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "都市鐵道"
           }
         }
       }
@@ -10006,35 +9136,6 @@
         }
       }
     },
-    "stat.priv.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Other railway"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "その他の鉄道"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他铁路"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他鐵路"
-          }
-        }
-      }
-    },
     "stat.priv.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10060,35 +9161,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "電車"
-          }
-        }
-      }
-    },
-    "stat.priv.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Monorail & maglev"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モノレール・リニア"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "单轨・磁浮"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "單軌・磁浮"
           }
         }
       }
@@ -10238,35 +9310,6 @@
         }
       }
     },
-    "stat.tram.cn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tram & light rail"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "路面電車・ライトレール"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有轨电车与轻轨"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "路面電車與輕軌"
-          }
-        }
-      }
-    },
     "stat.tram.hk" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10292,35 +9335,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輕鐵"
-          }
-        }
-      }
-    },
-    "stat.tram.kr" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Light rail"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "軽電鉄"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "轻电铁"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "輕電鐵"
           }
         }
       }

@@ -17,7 +17,7 @@ import RailCore
 /// also what checks that none of these keys is spelled anywhere else.
 ///
 /// The keys deliberately do not end in a region code. `countryText` reads a
-/// trailing `.tw` / `.hk` / `.mo` / `.kr` / `.jp` as a country VARIANT of the
+/// trailing `.tw` / `.hk` / `.mo` / `.jp` as a country VARIANT of the
 /// key in front of it and resolves it against the statistics screen's selected
 /// region — so `ios.clock.zone.jp` would be answered by whichever region the
 /// reader last looked at statistics for, rather than by the ride's own.
@@ -43,16 +43,6 @@ enum ClockStrings {
             .zhHant: "澳門時間", .zhHans: "澳门时间", .ja: "マカオ時間",
             .en: "Macao Time",
         ],
-        "ios.clock.zoneKorea": [
-            .zhHant: "韓國標準時間", .zhHans: "韩国标准时间", .ja: "韓国標準時",
-            .en: "Korea Standard Time",
-        ],
-
-        "ios.clock.zoneChina": [
-            .zhHant: "中國標準時間", .zhHans: "中国标准时间", .ja: "中国標準時",
-            .en: "China Standard Time",
-        ],
-
         // MARK: saying which clock the times are on
 
         // Said once under the stop list rather than beside every time. The

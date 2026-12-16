@@ -8,8 +8,8 @@ import RailCore
 ///
 /// `RailCore.Localization` owns the code-before-name lookup and display rules;
 /// this actor decodes the country-scoped projection once per region.
-/// Japan retains Japanese base names with optional kana, English/romaji and
-/// Chinese sublines. Other countries localise the base station name itself.
+/// Japan prefers published names and can use a rōmaji reading in English.
+/// Other languages retain the native spelling when no official name exists.
 /// Detail cards retain all stored name fields independently of reading toggles.
 ///
 /// Resource names follow the web app's `countrySuffixed` rule: Japan uses
@@ -29,7 +29,6 @@ actor StationReadingsStore {
     /// Successful reads and confirmed absences only. A damaged file is never
     /// entered, so the next explicit read can recover.
     private var cached: [String: Availability] = [:]
-    private var overrides: [String: Data?] = [:]
 
     /// `AppCore.countrySuffixed("station-names", country)`.
     nonisolated static func resourceName(country: String) -> String {
@@ -41,7 +40,7 @@ actor StationReadingsStore {
     /// is not cached. `.ready` includes a decoded table whose row maps are empty.
     func availability(for country: String) -> Availability {
         if let cached = cached[country] { return cached }
-        let outcome = Self.read(country: country, override: overrides[country])
+        let outcome = Self.read(country: country)
         switch outcome {
         case .unavailable:
             return outcome
@@ -51,27 +50,7 @@ actor StationReadingsStore {
         }
     }
 
-    /// Replace the bundled bytes for one country. `nil` restores the bundle.
-    /// The previous outcome is dropped, including a cached absence.
-    func testingReplaceResource(_ data: Data?, for country: String) {
-        cached[country] = nil
-        if let data {
-            overrides[country] = data
-        } else {
-            overrides[country] = nil
-        }
-    }
-
-    func testingHasCachedTable(for country: String) -> Bool {
-        if case .ready = cached[country] { return true }
-        return false
-    }
-
-    private nonisolated static func read(country: String, override: Data??) -> Availability {
-        if let override {
-            guard let data = override else { return .missing }
-            return interpret(data)
-        }
+    private nonisolated static func read(country: String) -> Availability {
         guard let url = Bundle.main.url(
             forResource: resourceName(country: country), withExtension: "json")
         else { return .missing }

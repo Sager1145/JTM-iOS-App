@@ -52,13 +52,21 @@ struct SearchSuggestionChips: View {
                     .padding(.leading, RailSpacing.screenInset)
                     .padding(.trailing, onClear == nil ? RailSpacing.screenInset : 0)
                 }
+                // Only the vertical results list needs the workspace tab bar
+                // clearance. Inheriting it here pushes chips into the field.
+                .contentMargins(.bottom, 0, for: .scrollContent)
+                .fixedSize(horizontal: false, vertical: true)
                 if let onClear, chips.contains(where: { $0.kind == .recent }) {
-                    Button(localization.text("ios.search.clearRecent", fallback: "Clear"), action: onClear)
-                        .railText(.secondary)
-                        .foregroundStyle(.tint)
-                        .frame(minHeight: RailSize.touch)
-                        .padding(.trailing, RailSpacing.screenInset)
-                        .accessibilityIdentifier(clearIdentifier)
+                    Button(action: onClear) {
+                        Text(localization.text("ios.search.clearRecent", fallback: "Clear"))
+                            .railText(.secondary)
+                            .foregroundStyle(.tint)
+                            .frame(minWidth: RailSize.touch, minHeight: RailSize.touch)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(RailPressStyle())
+                    .padding(.trailing, RailSpacing.screenInset)
+                    .accessibilityIdentifier(clearIdentifier)
                 }
             }
         }
@@ -73,12 +81,12 @@ struct SearchSuggestionChips: View {
             .railText(.secondary)
             .foregroundStyle(.primary)
             .padding(.horizontal, RailSpacing.s12)
-            .padding(.vertical, RailSpacing.s8)
-            .background(Color(.tertiarySystemFill), in: Capsule())
+            .frame(minHeight: RailSize.compactControl)
+            .background(RailPalette.control, in: Capsule())
             .frame(minHeight: RailSize.touch)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RailPressStyle())
         .contextMenu {
             if chip.kind == .recent, let onRemove {
                 Button(localization.text("ios.search.removeRecent", fallback: "Remove"), role: .destructive) {

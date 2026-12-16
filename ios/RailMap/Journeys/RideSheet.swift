@@ -135,7 +135,7 @@ struct ArrivingJourneyCard<Content: View>: View {
             .opacity(settled ? 1 : 0)
             .task {
                 withAnimation(
-                    RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)
+                    RailMotion.animation(RailMotion.card, reduceMotion: reduceMotion)
                 ) {
                     settled = true
                 }
@@ -173,7 +173,7 @@ struct ArrivingJourneyCard<Content: View>: View {
 
 /// A round icon button in a card's top row.
 ///
-/// Drawn and laid out at the reference menu's 40 points.
+/// The glyph sits on a compact circle inside a full touch target.
 struct SheetIconButton<Label: View>: View {
     var accessibilityLabel: Text
     var action: () -> Void
@@ -190,8 +190,7 @@ struct SheetIconButton<Label: View>: View {
                 .foregroundStyle(Color.primary)
                 .frame(width: Self.visualSide, height: Self.visualSide)
                 .railMenuControlSurface(in: Circle())
-                .frame(minWidth: RailSize.touch, minHeight: RailSize.touch)
-                .contentShape(.rect)
+                .railMinimumTouchTarget()
                 .accessibilityHidden(true)
         }
         .buttonStyle(RailPressStyle())
@@ -243,15 +242,16 @@ struct SheetIconLabel: View {
     var body: some View {
         Image(systemName: systemImage)
             .railGlyph(.control)
-            .foregroundStyle(isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary))
+            .railSymbolChange()
+            .foregroundStyle(isActive ? AnyShapeStyle(RailPalette.accent) : AnyShapeStyle(Color.primary))
             .frame(width: SheetIconButton<Image>.visualSide, height: SheetIconButton<Image>.visualSide)
             .railMenuControlSurface(in: Circle(), isActive: isActive)
             .overlay(alignment: .bottomTrailing) {
                 if isActive {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 14, weight: .semibold)) // ui-token-ok: status checkmark badge on a 32-pt circle
+                        .font(.system(size: 14, weight: .semibold)) // ui-token-ok: status checkmark badge on a compact circle
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color(.systemBackground), Color.accentColor)
+                        .foregroundStyle(Color.white, RailPalette.accent)
                         .offset(x: 3, y: 3)
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
@@ -260,19 +260,20 @@ struct SheetIconLabel: View {
             .overlay(alignment: .topTrailing) {
                 if badge > 0 {
                     Text(badge, format: .number)
-                        .font(.system(size: 11, weight: .bold)) // ui-token-ok: numeric badge on a 32-pt circle
+                        .font(.system(size: 11, weight: .bold)) // ui-token-ok: numeric badge on a compact circle
                         .monospacedDigit()
+                        .railNumberChange(badge)
                         .foregroundStyle(.white)
                         .padding(.horizontal, RailSpacing.s4)
                         .frame(minWidth: 17, minHeight: 17)
-                        .background(Color.accentColor, in: Capsule())
+                        .background(RailPalette.accent, in: Capsule())
                         .offset(x: 4, y: -4)
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                 }
             }
-            .frame(minWidth: RailSize.touch, minHeight: RailSize.touch)
-            .contentShape(.rect)
+            .animation(RailMotion.crossfade, value: isActive)
+            .railMinimumTouchTarget()
     }
 }
 
@@ -285,7 +286,7 @@ struct PopupMenuHeader<Actions: View>: View {
     @ScaledMetric(relativeTo: .title2) private var titleSize: CGFloat = WorkspaceMenuMetrics.titleSize
 
     var body: some View {
-        HStack(alignment: .top, spacing: WorkspaceMenuMetrics.titleActionSpacing) {
+        HStack(alignment: .center, spacing: WorkspaceMenuMetrics.titleActionSpacing) {
             VStack(alignment: .leading, spacing: WorkspaceMenuMetrics.subtitleSpacing) {
                 Text(title)
                     .font(.system(size: titleSize, weight: .bold))

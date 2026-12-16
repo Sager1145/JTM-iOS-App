@@ -8,8 +8,8 @@ import Foundation
 /// (`日暮里・舎人ライナー`). Space around the brackets and the separator is optional.
 ///
 /// One element inside the brackets is a country code only when it is in the
-/// supported set (`JP TW HK MO KR CN`, any case, or the region slug `jp` …
-/// `cn`). Otherwise it is a line name. Two elements are always country then
+/// supported set (`JP TW HK MO`, any case, or the region slug `jp` …
+/// `mo`). Otherwise it is a line name. Two elements are always country then
 /// line, so a line code that collides with a country (`MO` for 東京モノレール)
 /// has to be written `浜松町 (JP, MO)`. `浜松町 (MO)` is Macau.
 /// `US` and `CA` are not countries here.
@@ -30,10 +30,10 @@ public struct StationReference: Hashable, Sendable {
     }
 
     /// ISO codes this importer accepts. North America is retired.
-    public static let supportedCountryCodes: Set<String> = ["JP", "TW", "HK", "MO", "KR", "CN"]
+    public static let supportedCountryCodes: Set<String> = ["JP", "TW", "HK", "MO"]
 
     /// Region slugs stored on catalog stations. They are the lowercase codes.
-    public static let regionSlugs: Set<String> = ["jp", "tw", "hk", "mo", "kr", "cn"]
+    public static let regionSlugs: Set<String> = ["jp", "tw", "hk", "mo"]
 
     /// `JP` for `jp`, `JP`, or `Jp`. `nil` for a line name, `US`, or `CA`.
     public static func canonicalCountry(_ token: String) -> String? {
@@ -99,16 +99,6 @@ public struct StationReference: Hashable, Sendable {
             return StationReference(name: name, country: country, line: line)
         }
         return StationReference(name: name, line: line, unsupportedCountry: true)
-    }
-
-    /// Name immediately before the first closed bracket. Nil when the text has
-    /// no closed bracket or the prefix is empty. Callers still decide whether
-    /// that bracket is a qualifier or part of the station name.
-    static func immediateBracketName(in text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let bracket = firstBracket(in: trimmed) else { return nil }
-        let name = trimmed[..<bracket.open].trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? nil : name
     }
 
     /// Text after the first closed bracket. `特異（前） 博多` yields `博多`.

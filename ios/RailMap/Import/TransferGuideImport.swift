@@ -176,7 +176,7 @@ final class TransferGuideImport {
                 }
                 try Task.checkCancellation()
                 guard self.readingID == readingID else { return }
-                await SolverRegistryInput.awaitReady(region: Region.jp.code)
+                await RegistryIdentityLookup.waitUntilSettled(region: Region.jp.code)
                 try Task.checkCancellation()
                 guard self.readingID == readingID else { return }
                 self.parsed(reading, existingIDs: existingIDs)
@@ -383,7 +383,7 @@ final class TransferGuideImport {
     /// one collided, which is why this reports what was added rather than what
     /// was asked for.
     @discardableResult
-    func commit(into itineraries: ItineraryStore, library: RideLibrary) async -> [String] {
+    func commit(into itineraries: ItineraryStore, library: RideLibrary, destination: JourneyGroup? = nil) async -> [String] {
         guard case .read = phase, !isCommitting, let draft else { return [] }
         isCommitting = true
         defer { isCommitting = false }
@@ -397,6 +397,7 @@ final class TransferGuideImport {
         let commit = itineraries.add(draft.build.trains.map { train in
             var filed = train
             filed.listMembership = membership
+            if let destination { filed.journeyGroups += [destination] }
             return filed
         })
         let error = await commit.save?.value.error

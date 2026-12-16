@@ -1,26 +1,40 @@
 public enum TripRoutePlanner {
+    // One interactive section, including direct-line and transfer diagnostics.
+    static let maximumCandidates = 3
+    static let maximumExpansions = 12_000
+    static let maximumDistanceKm = 1_200.0
+
+    static func alternativeRadius(shortestKm: Double) -> Double {
+        // Leave room for the opposite side of short loops.
+        shortestKm + min(65, max(20, shortestKm * 0.5))
+    }
+
     public struct Request: Sendable, Equatable {
         public var originCode: String
         public var destinationCode: String
         public var trainType: String?
+        public var serviceName: String
         public var operatorName: String?
         public var stationAliases: [String: String]
         public var originLineID: String?
         public var destinationLineID: String?
         public var allowUnverifiedConnections: Bool
+        public var localSearch: Bool
 
         public init(originCode: String, destinationCode: String, trainType: String? = nil,
-                    operatorName: String? = nil, stationAliases: [String: String] = [:],
+                    serviceName: String = "", operatorName: String? = nil, stationAliases: [String: String] = [:],
                     originLineID: String? = nil, destinationLineID: String? = nil,
-                    allowUnverifiedConnections: Bool = false) {
+                    allowUnverifiedConnections: Bool = false, localSearch: Bool = false) {
             self.originCode = originCode
             self.destinationCode = destinationCode
             self.trainType = trainType
+            self.serviceName = serviceName
             self.operatorName = operatorName
             self.stationAliases = stationAliases
             self.originLineID = originLineID
             self.destinationLineID = destinationLineID
             self.allowUnverifiedConnections = allowUnverifiedConnections
+            self.localSearch = localSearch
         }
     }
 
@@ -42,6 +56,7 @@ public enum TripRoutePlanner {
         public var junctions: [Junction]
         public var distanceKm: Double
         public var passStationCount: Int
+        public internal(set) var searchLimited = false
 
         init(
             id: String, choice: RailwayRouteChoices.Choice, lineNames: [String], operatorNames: [String],
@@ -72,6 +87,14 @@ public enum TripRoutePlanner {
         case noCompanyRoute(String)
         case sameStation
         case truncated
+        /// Directed rail connectivity is established, but there is no
+        /// selectable itinerary. This never authorizes saving a guessed path.
+        case connectedUnresolved(limitReached: Bool)
+
+        public var needsMoreStops: Bool {
+            if case .connectedUnresolved = self { return true }
+            return self == .truncated
+        }
     }
 
     public static func plan(package: CompactPackage, request: Request, rideDate: String? = nil,
@@ -94,7 +117,47 @@ public enum TripRoutePlanner {
                      connectors: [JapanThroughServices.Connector],
                      junctions physicalJunctions: TripConnectivity.Junctions = .empty,
                      admissionContext: RailwayRouteChoices.AdmissionContext? = nil) -> Outcome {
+        let outcome = solve(package: package, request: request, rideDate: rideDate,
+                            patterns: patterns, connectors: connectors, junctions: physicalJunctions,
+                            admissionContext: admissionContext)
+        guard request.localSearch, !Task.isCancelled, admissionContext?.matches(rideDate) != false else {
+            return outcome
+        }
+        switch outcome {
+        case .truncated, .noRoute, .disconnected: break
+        default: return outcome
+        }
+        // A station code shared by two rows is not proof. Use the picker's
+        // directed, dated occurrence graph, without any manual overrides.
+        let codes = Set(package.lines.flatMap { $0.stations.map(\.id) })
+        func key(_ code: String) -> String {
+            codes.contains(code) ? code : request.stationAliases[code] ?? code
+        }
+        let destination = key(request.destinationCode)
+        let connected = LocalJourneySearch.connectedStations(
+            package: package, anchor: key(request.originCode), lineID: request.originLineID, backwards: false,
+            trainType: request.trainType, service: request.serviceName, day: rideDate,
+            admission: admissionContext, junctions: physicalJunctions, strictFirstEdge: true)
+        let confirmed = connected.contains { line, stations in
+            (request.destinationLineID == nil || line == request.destinationLineID) && stations.contains(destination)
+        }
+        return confirmed ? .connectedUnresolved(limitReached: outcome == .truncated) : outcome
+    }
+
+    private static func solve(package: CompactPackage, request: Request, rideDate: String?,
+                     patterns: [JapanThroughServices.Pattern],
+                     connectors: [JapanThroughServices.Connector],
+                     junctions physicalJunctions: TripConnectivity.Junctions = .empty,
+                     admissionContext: RailwayRouteChoices.AdmissionContext? = nil) -> Outcome {
         guard admissionContext?.matches(rideDate) != false else { return .noRoute }
+        let policy = package.country.lowercased() == "jp"
+            ? JapanRoutePolicy(type: request.trainType, service: request.serviceName, date: rideDate) : nil
+        // Saved mini-Shinkansen services retain their dated admission rules.
+        // Interactive high-speed suggestions stay on the high-speed network.
+        let package: CompactPackage = policy?.network == .highSpeed
+            ? CompactPackage(format: package.format, version: package.version, country: package.country,
+                             lines: package.lines.filter(JapanRoutePolicy.isHighSpeed))
+            : package
         let packageCodes = Set(package.lines.flatMap { $0.stations.map(\.id) })
         // Match LocalJourneySearch: package IDs take precedence over aliases.
         func stationKey(_ code: String) -> String {
@@ -107,6 +170,18 @@ public enum TripRoutePlanner {
         for line in package.lines {
             for key in Set(line.stations.map { stationKey($0.id) }) {
                 linesByStation[key, default: []].append(line)
+            }
+        }
+        // A short hop cannot exhaust the national search budget by exploring
+        // distant branches. Coordinates bound work only, never connectivity.
+        var distanceLimit = maximumDistanceKm
+        if request.localSearch,
+           let start = linesByStation[originKey]?.first?.stations.first(where: { stationKey($0.id) == originKey }),
+           let end = linesByStation[destinationKey]?.first?.stations.first(where: { stationKey($0.id) == destinationKey }) {
+            let separation = Geometry.distanceMeters(start.coordinate, end.coordinate) / 1_000
+            if separation.isFinite {
+                guard separation <= maximumDistanceKm else { return .truncated }
+                distanceLimit = min(maximumDistanceKm, 2 * separation + 25)
             }
         }
         // Share the connectivity memo between component discovery and route search.
@@ -131,6 +206,13 @@ public enum TripRoutePlanner {
                              stationKey: stationKey)
             : nil
         func allows(_ from: CompactPackage.Line, _ to: CompactPackage.Line, _ code: String) -> Bool {
+            if policy != nil {
+                if from.id == to.id { return true }
+                if physicalJunctions.join(from.id, to.id, at: code, on: rideDate) == nil { return false }
+                if policy?.network == .unknown,
+                   JapanRoutePolicy.isHighSpeed(from) != JapanRoutePolicy.isHighSpeed(to) { return false }
+                return true
+            }
             if link(from, to, code).continues { return true }
             return overrideRegion?.contains(stationKey(code)) ?? false
         }
@@ -144,6 +226,7 @@ public enum TripRoutePlanner {
         var pending = seeds
         var cursor = 0
         while cursor < pending.count {
+            if Task.isCancelled { return .truncated }
             let from = pending[cursor]
             cursor += 1
             for key in Set(from.stations.map { stationKey($0.id) }) {
@@ -170,7 +253,7 @@ public enum TripRoutePlanner {
         // endpoints, so skip building steps for every other pattern.
         let originRows = Set(package.lines.filter { $0.stations.contains { $0.id == request.originCode } }.map(\.id))
         let destinationRows = Set(package.lines.filter { $0.stations.contains { $0.id == request.destinationCode } }.map(\.id))
-        let throughChoices = patterns.filter { pattern in
+        let throughMatches = patterns.lazy.filter { pattern in
             let rows = pattern.legs(on: rideDate).flatMap { [$0.lineID] + ($0.reverseLineID.map { [$0] } ?? []) }
             return rows.contains(where: originRows.contains) && rows.contains(where: destinationRows.contains)
         }.flatMap {
@@ -178,12 +261,27 @@ public enum TripRoutePlanner {
                        destinationCode: request.destinationCode, on: rideDate,
                        connectors: connectors)
         }.filter(matchesHints).filter { choice in
-            choice.lineIDs.allSatisfy { id in
+            if let policy {
+                for code in choice.sectionCodes {
+                    if let id = RailIntervalCodes.lineID(ofIntervalCode: code),
+                       policy.exceptionLines.contains(id), !policy.exceptions.contains(code) { return false }
+                }
+                guard zip(choice.routeSections, choice.routeSections.dropFirst()).allSatisfy({ a, b in
+                    guard let left = a.lineIDs?.last, let right = b.lineIDs?.first, let at = a.toN02StationCode
+                    else { return false }
+                    return left == right || physicalJunctions.join(left, right, at: at, on: rideDate) != nil
+                }) else { return false }
+            }
+            return choice.lineIDs.allSatisfy { id in
                 package.lines.first(where: { $0.id == id }).map {
-                    RailwayRouteChoices.permits($0, trainType: request.trainType, admissionContext: admissionContext)
+                    RailwayRouteChoices.permits($0, trainType: request.trainType, admissionContext: admissionContext, policy: policy)
                 } ?? false
             }
         }
+        let throughChoices = Array(throughMatches.prefix(maximumCandidates))
+        var remaining = maximumExpansions
+        var limited = throughChoices.count == maximumCandidates
+        if Task.isCancelled { return .truncated }
         let originLineIDs = request.originLineID.map { Set([$0]) }
         let destinationLineIDs = request.destinationLineID.map { Set([$0]) }
         var constrainedTruncated = false
@@ -192,10 +290,17 @@ public enum TripRoutePlanner {
             let constrained = LocalJourneySearch.search(
                 package: narrowed(to: lines), originCode: request.originCode,
                 destinationCode: request.destinationCode, trainType: request.trainType,
-                stationAliases: request.stationAliases, maximumChoices: 3,
+                stationAliases: request.stationAliases, maximumChoices: maximumCandidates,
+                maximumExpansions: remaining, interactiveDistanceKm: distanceLimit,
                 continuation: allows,
-                originLineIDs: originLineIDs, destinationLineIDs: destinationLineIDs, admissionContext: admissionContext)
+                originLineIDs: originLineIDs, destinationLineIDs: destinationLineIDs,
+                serviceName: request.serviceName, serviceDate: rideDate, admissionContext: admissionContext)
+            if Task.isCancelled { return .truncated }
+            remaining -= constrained.expansions
+            limited = limited || remaining <= 0 || constrained.choices.count == maximumCandidates
             constrainedTruncated = constrained.isTruncated
+            if constrained.choices.isEmpty && throughChoices.isEmpty &&
+                (remaining <= 0 || constrained.hitDistanceLimit) { return .truncated }
             var choices = constrained.choices + throughChoices
             let names: Set<String>
             if request.originLineID != nil || request.destinationLineID != nil {
@@ -209,13 +314,20 @@ public enum TripRoutePlanner {
             }
             let namedLines = lines.filter { names.contains($0.name) }
             var directIDs: Set<String> = []
-            if !namedLines.isEmpty {
+            let namedIDs = Set(namedLines.map(\.id))
+            if let direct = constrained.choices.first(where: { namedIDs.isSuperset(of: $0.lineIDs) }) {
+                directIDs.insert(direct.id)
+            } else if !namedLines.isEmpty, remaining > 0, namedLines.count < lines.count {
                 let direct = LocalJourneySearch.search(
                     package: narrowed(to: namedLines), originCode: request.originCode,
                     destinationCode: request.destinationCode, trainType: request.trainType,
                     stationAliases: request.stationAliases, maximumChoices: 1,
+                    maximumExpansions: remaining, interactiveDistanceKm: distanceLimit,
                     continuation: allows,
-                    originLineIDs: originLineIDs, destinationLineIDs: destinationLineIDs, admissionContext: admissionContext)
+                    originLineIDs: originLineIDs, destinationLineIDs: destinationLineIDs,
+                serviceName: request.serviceName, serviceDate: rideDate, admissionContext: admissionContext)
+                remaining -= direct.expansions
+                limited = limited || remaining <= 0
                 choices += direct.choices
                 directIDs.formUnion(direct.choices.map(\.id))
             }
@@ -226,12 +338,15 @@ public enum TripRoutePlanner {
             }
             var byKey: [String: Corridor] = [:]
             for choice in choices {
+                if Task.isCancelled { return .truncated }
+                let distanceKm = distance(for: choice, package: package)
+                guard distanceKm <= distanceLimit else { limited = true; continue }
                 let corridor = Corridor(
                     id: choice.id, choice: choice, lineNames: choice.lineNames,
                     operatorNames: choice.operatorNames,
                     junctions: junctions(for: choice, package: package, rideDate: rideDate,
                                          through: through, physicalJunctions: physicalJunctions),
-                    distanceKm: distance(for: choice, package: package),
+                    distanceKm: distanceKm,
                     passStationCount: max(0, choice.stations.count - 2))
                 let key = choice.lineIDs.joined(separator: "→") + "|"
                     + (choice.stations.dropFirst().first?.code ?? "")
@@ -242,14 +357,21 @@ public enum TripRoutePlanner {
                 directIDs.contains(corridor.id)
             }
             let ordered = byKey.values.sorted {
+                let left = Set($0.choice.lineIDs).count == 1
+                let right = Set($1.choice.lineIDs).count == 1
+                if left != right { return left }
                 if isDirect($0) != isDirect($1) { return isDirect($0) }
                 if $0.distanceKm != $1.distanceKm { return $0.distanceKm < $1.distanceKm }
                 if $0.junctions.count != $1.junctions.count { return $0.junctions.count < $1.junctions.count }
                 return $0.id < $1.id
             }
+            let shortest = byKey.values.map(\.distanceKm).min() ?? maximumDistanceKm
+            let radius = alternativeRadius(shortestKm: shortest)
             var corridors: [Corridor] = []
             var keptKeys: [Set<String>] = []
             for corridor in ordered {
+                if corridors.count == maximumCandidates { limited = true; break }
+                guard corridor.distanceKm <= radius else { limited = true; continue }
                 let keys = Set(corridor.choice.stations.map { stationKey($0.code) })
                 guard !keptKeys.contains(where: { keys.intersection($0).count * 5 >= keys.count * 4 }) else {
                     continue
@@ -257,7 +379,11 @@ public enum TripRoutePlanner {
                 corridors.append(corridor)
                 keptKeys.append(keys)
             }
-            if !corridors.isEmpty { return .corridors(corridors) }
+            if !corridors.isEmpty {
+                for index in corridors.indices { corridors[index].searchLimited = limited }
+                return .corridors(corridors)
+            }
+            if limited || Task.isCancelled { return .truncated }
         }
         // When both endpoint lines are known and meet somewhere, the useful
         // explanation is the single change between them, not whichever
@@ -304,17 +430,20 @@ public enum TripRoutePlanner {
         }
         let unconstrained = LocalJourneySearch.search(
             package: package, originCode: request.originCode, destinationCode: request.destinationCode,
-            trainType: request.trainType, stationAliases: request.stationAliases, maximumChoices: 3,
+            trainType: request.trainType, stationAliases: request.stationAliases, maximumChoices: 1,
+            maximumExpansions: remaining, interactiveDistanceKm: distanceLimit,
             // Any shared station counts here: this pass only explains where a
             // passenger would have to change trains.
             continuation: { _, _, _ in true },
-            originLineIDs: originLineIDs, destinationLineIDs: destinationLineIDs, admissionContext: admissionContext)
+            originLineIDs: originLineIDs, destinationLineIDs: destinationLineIDs,
+                serviceName: request.serviceName, serviceDate: rideDate, admissionContext: admissionContext)
         if let choice = unconstrained.choices.first(where: matchesHints) ?? unconstrained.choices.first {
             let all = junctions(for: choice, package: package, rideDate: rideDate,
                                 through: through, physicalJunctions: physicalJunctions)
             let disconnected = all.filter { $0.link == .none }
             return .disconnected(disconnected.isEmpty ? all : disconnected)
         }
+        if unconstrained.hitDistanceLimit || unconstrained.expansions >= remaining { return .truncated }
         return constrainedTruncated ? .truncated : .noRoute
     }
 

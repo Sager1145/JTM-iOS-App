@@ -16,53 +16,41 @@ enum EditorCatalogLoadError: LocalizedError {
     }
 }
 
-private enum EditorCatalogCache {
-    final class Store: @unchecked Sendable {
-        static let shared = Store()
-        private let lock = NSLock()
-        private var catalogs: [String: EditorCatalog] = [:]
+private final class EditorCatalogCache: @unchecked Sendable {
+    static let shared = EditorCatalogCache()
+    private let lock = NSLock()
+    private var catalogs: [String: EditorCatalog] = [:]
 
-        func existing(_ code: String) -> EditorCatalog? {
-            lock.lock()
-            defer { lock.unlock() }
-            return catalogs[code]
-        }
-
-        func store(_ catalog: EditorCatalog, code: String) -> EditorCatalog {
-            lock.lock()
-            defer { lock.unlock() }
-            if let cached = catalogs[code] { return cached }
-            catalogs[code] = catalog
-            return catalog
-        }
-
-        func reset() {
-            lock.lock()
-            catalogs.removeAll()
-            lock.unlock()
-        }
+    func existing(_ code: String) -> EditorCatalog? {
+        lock.lock()
+        defer { lock.unlock() }
+        return catalogs[code]
     }
-}
 
-func testingResetEditorCatalogCache() {
-    EditorCatalogCache.Store.shared.reset()
+    func store(_ catalog: EditorCatalog, code: String) -> EditorCatalog {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = catalogs[code] { return cached }
+        catalogs[code] = catalog
+        return catalog
+    }
 }
 
 /// Read-only catalog for one region. Parsed once per process; not editor session state.
 nonisolated func loadCatalog(for region: Region) throws -> EditorCatalog {
-    if let cached = EditorCatalogCache.Store.shared.existing(region.code) { return cached }
+    if let cached = EditorCatalogCache.shared.existing(region.code) { return cached }
     // A resident full package already has the station rows. Reading it here
     // must not be what causes that decode.
     if let loaded = DisplayNetworkCache.shared.residentPackage(country: region.code) {
         let catalog = EditorCatalogBuilder.build(
-            EditorCatalogBuilder.sources(regionCode: region.code, package: loaded.package))
-        return EditorCatalogCache.Store.shared.store(catalog, code: region.code)
+            EditorCatalogBuilder.sources(regionCode: region.code, package: loaded))
+        return EditorCatalogCache.shared.store(catalog, code: region.code)
     }
     guard let url = Bundle.main.url(forResource: region.packageResource, withExtension: "json")
     else { throw EditorCatalogLoadError.missingResource(region.code) }
     let directory = try JSONDecoder().decode(
         CompactPackage.StationDirectory.self, from: Data(contentsOf: url))
     let catalog = EditorCatalogBuilder.build(directory.lineSources(regionCode: region.code))
-    return EditorCatalogCache.Store.shared.store(catalog, code: region.code)
+    return EditorCatalogCache.shared.store(catalog, code: region.code)
 }
 

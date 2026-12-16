@@ -6,11 +6,36 @@ import SwiftUI
 /// Applying a timetable, a service pattern or a completion to the draft,
 /// and the record a timetable makes.
 extension TripDraftModel {
-    var serviceSuggestions: [String] {
-        let names = TrainServiceBranding.services.filter { $0.region == region.code }.flatMap(\.names)
-        return Array(Set(names)).sorted().filter {
-            limitedExpressName.isEmpty || $0.localizedCaseInsensitiveContains(limitedExpressName)
-        }
+    var serviceBinding: Binding<String> {
+        Binding(get: { self.limitedExpressName }, set: { value in
+            guard self.limitedExpressName != value else { return }
+            if self.isNewTrip, self.timetableTrain != nil {
+                let type = self.trainType
+                self.clearTimetable()
+                self.trainType = type
+                self.markTouched(.trainType)
+            }
+            self.detachServicePrefix()
+            self.markTouched(.serviceName)
+            self.limitedExpressName = value
+            self.saveIssues = []
+        })
+    }
+
+    func serviceSuggestions() async -> [String] {
+        let options = requiresService ? serviceGuidance.options : []
+        let query = options.isEmpty ? limitedExpressName : serviceText
+        let code = region.code
+        return await Task.detached(priority: .userInitiated) {
+            if !options.isEmpty {
+                return options.filter { option in
+                    query.isEmpty || option.name.localizedCaseInsensitiveContains(query)
+                        || option.aliases.contains { $0.localizedCaseInsensitiveContains(query) }
+                }.map(\.name)
+            }
+            let names = TrainServiceBranding.namesByRegion[code] ?? []
+            return query.isEmpty ? names : names.filter { $0.localizedCaseInsensitiveContains(query) }
+        }.value
     }
 
     var timetableBase: Train {
@@ -52,6 +77,7 @@ extension TripDraftModel {
     /// Only the header's own fields go back; whatever the reader set
     /// elsewhere while the timetable was applied stays theirs.
     func removeTimetable() {
+        dismissedMatch = guidanceKey
         restoreHeaderBeforeTimetable()
         if filledBy[.serviceName] == .timetable {
             limitedExpressName = ""
@@ -84,6 +110,7 @@ extension TripDraftModel {
 
     /// A timetable no longer applies: the formation it filled goes with it.
     func clearTimetable() {
+        automaticMatch = nil
         clearFormationFill()
         restoreHeaderBeforeTimetable(keepingReaderEdits: true)
         headerBeforeTimetable = nil
@@ -113,13 +140,11 @@ extension TripDraftModel {
                from: trip, appliedTo: timetableBase, ridden: false) {
             drafted = unridden
         }
+        if !automatic { automaticMatch = nil }
         if acceptTimetable(drafted.train, automatic: automatic) {
             if !(automatic && touched.contains(.serviceName)) {
                 limitedExpressName = drafted.serviceName
                 if !drafted.serviceName.isEmpty { filledBy[.serviceName] = .timetable }
-            }
-            if let kept = timetableTrain {
-                TimetableRouteEvidence.rememberAppliedOccurrence(trip: trip, train: kept)
             }
             appliedTimetableTripID = trip.id
             fillFormation(of: trip)
@@ -127,8 +152,12 @@ extension TripDraftModel {
     }
 
     func applyPattern(_ pattern: TrainServicePatterns.Pattern, reversed: Bool) {
-        _ = acceptTimetable(TrainServicePatterns.apply(
-            pattern, to: timetableBase, reversed: reversed, ridden: isRidden))
+        var train = TrainServicePatterns.apply(pattern, to: timetableBase, reversed: reversed, ridden: isRidden)
+        train.trainType = EditorServiceGuidance.kind(pattern)
+        if acceptTimetable(train) {
+            limitedExpressName = pattern.name
+            filledBy[.serviceName] = .timetable
+        }
     }
 
     @discardableResult
@@ -142,9 +171,8 @@ extension TripDraftModel {
         }
         var applied = applied
         var span = 0...(applied.stops.count - 1)
-        if let origin, let destination {
-            let codes = [origin.key.sourceCode, destination.key.sourceCode]
-                + applied.stops.compactMap(\.n02StationCode)
+        if origin != nil || destination != nil {
+            let codes = orderedWaypoints + applied.stops.compactMap(\.n02StationCode)
             let aliases: [String: String]
             do {
                 aliases = try package.map { try loadJourneyStationAliases(for: codes, package: $0) } ?? [:]
@@ -153,47 +181,59 @@ extension TripDraftModel {
                 routeProofFailure = error.localizedDescription
                 return false
             }
-            func matches(_ stop: Stop, _ station: CatalogStation) -> Bool {
-                guard let code = stop.n02StationCode else { return false }
-                let selected = station.key.sourceCode
-                return (aliases[code] ?? code) == (aliases[selected] ?? selected)
+            func folded(_ code: String) -> String { aliases[code] ?? code }
+            let path = applied.stops.map { folded($0.n02StationCode ?? "") }
+            let from = origin.map { folded($0.key.sourceCode) }
+            let to = destination.map { folded($0.key.sourceCode) }
+            let via = vias.map { folded($0.station.key.sourceCode) }
+            let ranges = StationTraversal.rideRanges(in: path, from: from, to: to, via: via)
+            let matchingTimes = ranges.filter { range in
+                let board = applied.stops[range.lowerBound].departure
+                let alight = applied.stops[range.upperBound].arrival
+                return (!scheduledIsSet(isDeparture: true) || board == nil || board == scheduledClock(isDeparture: true))
+                    && (!scheduledIsSet(isDeparture: false) || alight == nil || alight == scheduledClock(isDeparture: false))
             }
-            guard let first = applied.stops.firstIndex(where: { matches($0, origin) }),
-                  let last = applied.stops.indices.first(where: {
-                      $0 > first && matches(applied.stops[$0], destination)
-                  }) else {
+            let choices = ranges.count == 1 ? ranges : matchingTimes
+            guard choices.count == 1, let chosen = choices.first else {
                 timetableFailed = true
                 return false
             }
-            span = first...last
-            // Keep published passenger calls and route facts. Pass-through flags
-            // inherit adjacent calls in Statistics, so do not turn unboarded
-            // passenger calls into pass-throughs to represent a partial ride.
-            for index in applied.stops.indices {
-                applied.stops[index].rideSegment = span.contains(index) && applied.stops[index].rideSegment
-                if applied.stops[index].stopType == "origin" || applied.stops[index].stopType == "destination" {
-                    applied.stops[index].stopType = "passenger_stop"
+            if chosen != span {
+                // Retain only aligned station pairs. Out-of-span service legs
+                // must not survive in the saved trip or on the preview map.
+                if let sections = applied.routeSections, sections.count == applied.stops.count - 1,
+                   chosen.dropLast().allSatisfy({ i in
+                       sections[i].fromN02StationCode == applied.stops[i].n02StationCode &&
+                       sections[i].toN02StationCode == applied.stops[i + 1].n02StationCode
+                   }) {
+                    applied.routeSections = Array(sections[chosen.lowerBound..<chosen.upperBound])
+                } else {
+                    applied.routeSections = nil
                 }
+                applied.routeConfirmation = nil
+                applied.stops = Array(applied.stops[chosen])
+                span = 0...(applied.stops.count - 1)
+                applied.stops[0].arrival = nil
+                applied.stops[0].actualArrival = nil
+                applied.stops[span.upperBound].departure = nil
+                applied.stops[span.upperBound].actualDeparture = nil
             }
-            applied.stops[first].stopType = "origin"
-            applied.stops[last].stopType = "destination"
-            applied.origin = applied.stops[first].name
-            applied.destination = applied.stops[last].name
-        } else {
-            if origin == nil,
-               let code = applied.stops.first?.n02StationCode,
-               let station = catalog?.station(StationKey(regionCode: region.code, sourceCode: code)) {
-                origin = station
-                originLine = nil
-                originStationID = applied.stops.first?.stationID
-            }
-            if destination == nil,
-               let code = applied.stops.last?.n02StationCode,
-               let station = catalog?.station(StationKey(regionCode: region.code, sourceCode: code)) {
-                destination = station
-                destinationLine = nil
-                destinationStationID = applied.stops.last?.stationID
-            }
+            applied.stops[0].stopType = "origin"
+            applied.stops[span.upperBound].stopType = "destination"
+            applied.origin = applied.stops[0].name
+            applied.destination = applied.stops[span.upperBound].name
+        }
+        if origin == nil, let code = applied.stops.first?.n02StationCode,
+           let station = catalog?.station(StationKey(regionCode: region.code, sourceCode: code)) {
+            origin = station
+            originLine = nil
+            originStationID = applied.stops.first?.stationID
+        }
+        if destination == nil, let code = applied.stops.last?.n02StationCode,
+           let station = catalog?.station(StationKey(regionCode: region.code, sourceCode: code)) {
+            destination = station
+            destinationLine = nil
+            destinationStationID = applied.stops.last?.stationID
         }
         if headerBeforeTimetable == nil {
             headerBeforeTimetable = HeaderSnapshot(
@@ -208,10 +248,11 @@ extension TripDraftModel {
         saveIssues = []
         let type = applied.trainType ?? ""
         let publishedType: String? =
-            type.contains("新幹線") ? "highSpeed"
+            Self.serviceTypes.contains(type) ? type
+            : type.contains("新幹線") ? "highSpeed"
             : type.contains("特急") ? "limitedExpress"
             : type.contains("急行") ? "express"
-            : type.contains("快速") ? "rapid" : nil
+            : type.contains("快速") ? "rapid" : type.contains("普通") ? "local" : nil
         if let publishedType, !(automatic && touched.contains(.trainType)) {
             trainType = publishedType
             filledBy[.trainType] = .timetable
@@ -252,7 +293,7 @@ extension TripDraftModel {
     func timetableTimes(_ timetable: Train) -> String {
         let span = timetableRideSpan ?? 0...(timetable.stops.count - 1)
         return [timetable.stops[span.lowerBound].departure, timetable.stops[span.upperBound].arrival]
-            .compactMap { $0 }.joined(separator: " → ")
+            .compactMap { $0 }.map(JourneyTimeText.compact).joined(separator: " → ")
     }
 
     func timetableResult(_ timetable: Train, original train: Train) -> Train {
@@ -285,7 +326,7 @@ extension TripDraftModel {
         if !companyName.isEmpty, companyName != seed.company {
             commitCompany(companyName, on: &result)
         }
-        let typed = trainNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typed = trainNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : resolvedTrainNumber
         let number = typed == seed.number.trimmingCharacters(in: .whitespacesAndNewlines) ? "" : typed
         result.number = [number, result.number, limitedExpressName,
                          result.routeSections?.first?.lineNames?.first ?? originLine?.name ?? ""]
@@ -300,7 +341,7 @@ extension TripDraftModel {
     func carryDetails(from source: Train, into result: inout Train, original train: Train) {
         result.id = source.id
         result.notes = source.notes
-        result.journeyGroup = source.journeyGroup
+        result.journeyGroups = source.journeyGroups
         result.style = source.style
         result.visible = source.visible
         // The timetable sets these from the service. Keep the draft's only

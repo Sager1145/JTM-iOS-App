@@ -8,12 +8,12 @@ import RailCore
 // §16 forbids display state in `RailCore` ("不得加入 SwiftUI/MapKit 展示状态")
 // and §1.2 puts presentation resolution in the platform display layer. But the
 // app target has no test target, and §15 Slice 1 requires unit tests for the
-// failure / hidden / playback priority. So the resolution lives one step below
+// failure / hidden priority. So the resolution lives one step below
 // SwiftUI: a Foundation + RailCore module the package can run `swift test`
 // against, which the app imports and renders.
 //
-// Nothing here knows about SwiftUI, MapKit, `ItineraryStore`, `RiddenRouteStore`
-// or `PlaybackController`. Those types are `@MainActor @Observable` app objects;
+// Nothing here knows about SwiftUI, MapKit, `ItineraryStore` or
+// `RiddenRouteStore`. Those types are `@MainActor @Observable` app objects;
 // the app flattens them into the value inputs below and renders what comes back.
 
 // MARK: - Text
@@ -82,7 +82,6 @@ public enum JourneyWorkspacePhase: Equatable, Sendable {
     /// while the draft cannot be saved.
     case editing(isDirty: Bool, isValid: Bool)
     case resolving(completed: Int?, total: Int?)
-    case playing(progress: Double, isPaused: Bool)
     case importing(completed: Int?, total: Int?)
     case failed(JourneyFailure)
 }
@@ -148,8 +147,6 @@ public struct JourneyPresentation: Equatable, Sendable {
         case rebuildRoute
         case repairRoute
         case save
-        case pause
-        case resume
         case retry
         case clearSearch
     }
@@ -161,21 +158,13 @@ public struct JourneyPresentation: Equatable, Sendable {
     public var primaryAction: PrimaryAction?
     public var secondaryActions: [SecondaryAction]
 
-    /// True whenever starting playback — or a video export, §8.4 — would be a
-    /// lie about the state of the route.
-    ///
-    /// The resolver guarantees this is true for every route state other than
-    /// `.resolved`, and that no `.playing` presentation is produced while it is.
-    public var blocksPlayback: Bool
-
     public init(
         eyebrow: PresentationText? = nil,
         title: PresentationText,
         subtitle: PresentationText? = nil,
         status: StatusPresentation? = nil,
         primaryAction: PrimaryAction? = nil,
-        secondaryActions: [SecondaryAction] = [],
-        blocksPlayback: Bool = false
+        secondaryActions: [SecondaryAction] = []
     ) {
         self.eyebrow = eyebrow
         self.title = title
@@ -183,7 +172,6 @@ public struct JourneyPresentation: Equatable, Sendable {
         self.status = status
         self.primaryAction = primaryAction
         self.secondaryActions = secondaryActions
-        self.blocksPlayback = blocksPlayback
     }
 }
 
@@ -208,8 +196,6 @@ public struct StatusPresentation: Equatable, Sendable {
 
 /// §7.6 QuietActionGroup. Everything that is not the one filled button.
 public enum SecondaryAction: Hashable, Sendable {
-    case play
-    case stop
     case edit
     case duplicate
     case hide
@@ -238,9 +224,9 @@ extension JourneyPresentation {
     /// Secondary entries that would read as a second copy — or the opposite —
     /// of the primary action.
     ///
-    /// A "Show on map" primary next to a "Hide" secondary, or a "Pause" primary
-    /// next to a "Play" secondary, is two answers to one question even though
-    /// only one of them is filled. Non-empty here is a resolver bug.
+    /// A "Show on map" primary next to a "Hide" secondary is two answers to
+    /// one question even though only one of them is filled. Non-empty here is
+    /// a resolver bug.
     public var conflictingSecondaryActions: [SecondaryAction] {
         guard let primaryAction else { return [] }
         let contradicted: Set<SecondaryAction>
@@ -249,8 +235,6 @@ extension JourneyPresentation {
         case .showOnMap: contradicted = [.hide, .show]
         case .rebuildRoute: contradicted = [.rebuildRoute]
         case .repairRoute: contradicted = [.rebuildRoute]
-        case .pause: contradicted = [.play]
-        case .resume: contradicted = [.play]
         case .add: contradicted = [.add]
         case .importData: contradicted = [.importData]
         case .save, .retry, .clearSearch: contradicted = []

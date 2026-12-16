@@ -57,7 +57,7 @@ struct TripHideSheet: View {
                 }
             }
             .navigationTitle(localization.text("ios.hide.title", fallback: "Regions and months shown"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .railSheetClose(
                 Text(localization.text("ios.close", fallback: "Close")),
                 identifier: "tripHideDone"

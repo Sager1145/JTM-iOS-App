@@ -266,7 +266,7 @@ public enum StationDisplay {
         public static func badgeIDForLine(_ lineID: String) -> String {
             var units = Array(lineID.utf16)
             while true {
-                var end = units.count
+                let end = units.count
                 // one `-p?\d+` group, scanned right to left
                 var digits = 0
                 while end - digits > 0, isASCIIDigit(units[end - digits - 1]) { digits += 1 }
@@ -276,7 +276,6 @@ public enum StationDisplay {
                 guard start > 0, units[start - 1] == 0x2D else { break }  // "-"
                 start -= 1
                 units.removeSubrange(start..<end)
-                end = start
             }
             return String(decoding: units, as: UTF16.self)
         }

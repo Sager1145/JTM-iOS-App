@@ -5,6 +5,34 @@ import Testing
 
 struct EditorCatalogTests {
 
+    @Test func exactNameIndexDeduplicatesAliasesWithoutMergingStations() {
+        let catalog = EditorCatalogBuilder.build([
+            sourceLine("1", operatorName: "East", stations: [
+                station("B", name: "ＡＢＣ", nameRoma: "abc"), station("A", name: "中央", nameRoma: "ABC")]),
+            sourceLine("2", region: "tw", stations: [station("A", name: "Abc")])
+        ])
+        let all = catalog.candidates(named: " abc ", regionCode: nil)
+        #expect(all.map { $0.key.regionCode + $0.key.sourceCode } == ["jpA", "jpB", "twA"])
+        #expect(catalog.candidates(named: "ＡＢＣ", regionCode: "jp").map(\.key.sourceCode) == ["A", "B"])
+        #expect(catalog.operatorNames(in: "jp")["jp|East"] == "East")
+        #expect(catalog.candidates(named: "ABC", regionCode: "hk").isEmpty)
+    }
+
+    @Test func combinedStationAndLine() {
+        let interchange = station("S1", name: "品川", nameRoma: "Shinagawa")
+        let catalog = EditorCatalogBuilder.build([
+            sourceLine("fast", name: "東海道新幹線", nameRoma: "Tokaido Shinkansen", operatorName: "JR Central",
+                       stations: [interchange, station("S2", name: "京都")]),
+            sourceLine("loop", name: "山手線", operatorName: "JR East", stations: [interchange])
+        ])
+        let index = catalog.stationSearchIndex(regionCode: "jp")
+        for query in ["東海道新幹線 品川", "品川 東海道新幹線", "Tokaido Shinkansen Shinagawa"] {
+            let result = index.search(StationSearchQuery(regionCode: "jp", needle: query, eligibility: .current))
+            #expect(result.lines.map(\.id) == ["fast"], "\(query)")
+            #expect(result.lines.flatMap(\.hits).map(\.currentCode) == ["S1"], "\(query)")
+        }
+    }
+
     @Test func sameDisplayNameWithDifferentLineIDsStaysTwoLines() {
         let catalog = EditorCatalogBuilder.build([
             sourceLine("line-a", name: "本線", operatorName: "JR East"),
@@ -296,6 +324,36 @@ struct EditorCatalogTests {
             ]),
         ])
         #expect(catalog.candidates(named: "ｓｈｉｎｊｕｋｕ", regionCode: "jp").map(\.key.sourceCode) == ["S1"])
+    }
+
+    @Test func exactStationOutranksEarlierPrefixesBeforeLimitingSectionsAndRows() {
+        let catalog = EditorCatalogBuilder.build([
+            sourceLine("line-a", name: "A", operatorName: "A", stations: [
+                station("S1", name: "Shinagawa East", longitude: 139.7, latitude: 35.7),
+            ]),
+            sourceLine("line-z", name: "Z", operatorName: "Z", stations: [
+                station("S2", name: "Shinagawa West", longitude: 139.7, latitude: 35.7),
+                station("S3", name: "Shinagawa", longitude: 139.7, latitude: 35.7),
+            ]),
+        ])
+        let result = catalog.searchStations(StationSearchQuery(
+            regionCode: "jp", needle: "shinagawa", eligibility: .current, sectionLimit: 1, rowLimit: 1))
+        #expect(result.lines.first?.hits.first?.currentCode == "S3")
+        #expect(result.suggestions.first?.currentCode == "S3")
+    }
+
+    @Test func literalStationOnNamedLineWinsOverOperator() {
+        let shared = station("S1", name: "広島", longitude: 132.47, latitude: 34.4)
+        let catalog = EditorCatalogBuilder.build([
+            sourceLine("hsr", name: "山陽新幹線", operatorName: "JR West", stations: [shared]),
+            sourceLine("tram", name: "本線", operatorName: "広島電鉄", stations: [shared]),
+        ])
+        for query in ["山陽新幹線 広島", "広島 山陽新幹線"] {
+            let result = catalog.searchStations(StationSearchQuery(regionCode: "jp", needle: query, eligibility: .current))
+            #expect(result.lines.map(\.id) == ["hsr"])
+            #expect(result.suggestions.map(\.currentCode) == ["S1"])
+            #expect(result.response?.parsed.applied.isEmpty == true)
+        }
     }
 
     @Test func oneStationOnTwoLinesIsOneSuggestion() {

@@ -17,7 +17,11 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
     /// Gaps the route status reported for the saved journey; nil when
     /// nothing needs review.
     let reviewGaps: [SectionGap]?
+    let compareRoutes: ((EditorRouteComparison?) -> Void)?
 
+    @State private var includeChanges = false
+    @State private var showsDirectionChoices = false
+    @State private var savedLines: RiddenLineSequence?
     @State private var trackPairSections: [Int: String] = [:]
 
     /// Nil when nothing needs repair.
@@ -32,7 +36,8 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 timetablePassStations(timetableTrain)
             } else if model.showsRecordRoute {
                 recordRouteRows
-            } else if model.searching {
+            } else if model.searching || (model.isNewTrip && model.plannedIdentity != model.routeIdentity &&
+                                            model.routeProofFailure == nil) {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel(text("searching", fallback: "Searching routes"))
@@ -53,7 +58,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             }
             directionRows
         } header: {
-            Text(text("route", fallback: "Route"))
+            EditorSectionHeading(text("route", fallback: "Route"), "point.topleft.down.to.point.bottomright.curvepath")
         }
         .task(id: trackPairKey) {
             let key = trackPairKey
@@ -68,10 +73,10 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
     }
 
     @ViewBuilder private var recordRouteRows: some View {
-        // Same derivation as ride detail over the recorded sections (no solve
-        // in the editor). Policy-only names keep the "Saved route" caption.
-        let sequence = RiddenLineSequence(train: model.draft, continuations: nil)
-        let lines = sequence.sections.contains { $0.source == .recorded } ? JourneyLineText.summary(sequence) : ""
+        let sequence = savedLines ?? RiddenLineSequence(train: model.draft, continuations: nil)
+        let lines = sequence.sections.contains { $0.source == .recorded || $0.source == .geometry || $0.source == .solved }
+            ? JourneyLineText.summary(sequence) { JourneyBranding.lineLabel($0, region: model.region.code, badges: nil) }
+            : ""
         VStack(alignment: .leading, spacing: RailSpacing.s4) {
             Text(lines.isEmpty ? text("savedRoute", fallback: "Saved route") : lines)
                 .font(.body.weight(.semibold))
@@ -86,6 +91,13 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("newTripSavedRoute")
+        .task(id: model.directionKey) {
+            let train = model.draft
+            let lines = await Task.detached(priority: .userInitiated) {
+                RailPackStore.shared.riddenLines(for: train)
+            }.value
+            if !Task.isCancelled { savedLines = lines }
+        }
         trackPreferenceRows
         // ADR 0007 amendment 1: a section drawn from guard-rejected track, in
         // the same per-section notice row as the closed-line notices. The
@@ -176,6 +188,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 Text(localization.text("ios.editor.track.up")).tag(TrackPreference?.some(.up))
                 Text(localization.text("ios.editor.track.down")).tag(TrackPreference?.some(.down))
             }
+            .pickerStyle(.inline)
             .accessibilityLabel(label)
             .accessibilityIdentifier("rideEditorTrackPreference-\(index)")
         }
@@ -191,9 +204,26 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             })
     }
 
+    private func previewInsertion(after index: Int, count: Int) -> some View {
+        Button {
+            guard let snapshot = model.editableRide(original: original), snapshot.stops.count == count,
+                  model.selectedCorridor.map({ model.corridorConflicts($0).isEmpty }) ?? true else {
+                model.stationFillMessage = "fillConflict"
+                return
+            }
+            model.insertion = .init(after: index, recorded: true, preview: snapshot)
+        } label: {
+            Label(localization.text("ios.newTrip.insertStation"), systemImage: "plus.circle")
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("newTripInsertPreview-\(index)")
+    }
+
     private func timetablePassStations(_ timetable: Train) -> some View {
         DisclosureGroup {
-            ForEach(Array(timetable.stops.enumerated()), id: \.offset) { _, stop in
+            ForEach(Array(timetable.stops.enumerated()), id: \.offset) { index, stop in
                 let qualifier = recordedQualifier(code: stop.n02StationCode)
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: RailSpacing.labelValueGap) {
@@ -207,10 +237,11 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                             .layoutPriority(1)
                         StationQualifierCaption(text: BracketedStationText.secondary(
                             officialName: stop.name, regionCode: model.region.code,
-                            qualifier: qualifier, localization: localization))
+                            qualifier: qualifier, localization: localization,
+                            includeCountryCode: displaySettings?.showStationCountryCode ?? false))
                     }
                     Spacer(minLength: 8)
-                    Text([stop.arrival, stop.departure].compactMap { $0 }.joined(separator: " / "))
+                    Text([stop.arrival, stop.departure].compactMap { $0 }.map(JourneyTimeText.compact).joined(separator: " / "))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -221,21 +252,17 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                         qualifier: qualifier, localization: localization))
                 .contextMenu {
                     let full = copyText(code: stop.n02StationCode, fallbackName: stop.name)
-                    Button {
-                        StationQualifierCopy.copy(full)
-                    } label: {
-                        Label(localization.text("ios.editor.copyStation", fallback: "Copy"), systemImage: "doc.on.doc")
-                    }
-                    ShareLink(item: full) {
-                        Label(localization.text("ios.share", fallback: "Share"), systemImage: "square.and.arrow.up")
-                    }
+                    StationCopyShareMenuItems(full)
+                }
+                if model.isNewTrip, index + 1 < timetable.stops.count {
+                    previewInsertion(after: index, count: timetable.stops.count)
                 }
             }
         } label: {
             Text(text("passStations", fallback: "Stations on this route ({count})",
                       ["count": .string(String(timetable.stops.count))]))
+                .accessibilityIdentifier("newTripPassStations")
         }
-        .accessibilityIdentifier("newTripPassStations")
     }
 
     /// Suggestions only. Nothing is written until the reader picks one.
@@ -251,13 +278,15 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             HStack(spacing: RailSpacing.s8) {
                 Image(systemName: leg.direction == .up ? "arrow.up.circle.fill"
                       : leg.direction == .down ? "arrow.down.circle.fill" : "questionmark.circle")
-                    .foregroundStyle(leg.direction == nil ? Color.secondary : Color.accentColor)
+                    .foregroundStyle(leg.direction == nil ? Color.secondary : RailPalette.accent)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: RailSpacing.labelValueGap) {
                     Text(directionWord(leg.direction))
                         .font(.subheadline.weight(.semibold))
-                    if let line = leg.lineID.flatMap(model.lineName(for:)) {
-                        Text(line).railText(.tertiary)
+                    if let id = leg.lineID, let line = model.lineName(for: id) {
+                        let english = model.region == .jp && localization.language == .en
+                            ? JapaneseRailNames.shared?.line(id: id, name: line) : nil
+                        Text(english ?? line).railText(.tertiary)
                     }
                 }
                 Spacer(minLength: 8)
@@ -269,34 +298,48 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             .accessibilityIdentifier("newTripDirection-\(index)")
         }
         if !model.directionLegs.isEmpty || model.boundFor != nil {
-            Menu {
+            DisclosureGroup(isExpanded: $showsDirectionChoices) {
                 ForEach(boundForSuggestions, id: \.self) { name in
-                    Button(boundForText(name)) { model.draft.direction = name }
+                    Button(boundForText(name)) { applyDirection(name) }
                 }
-                Button(text("boundForOther", fallback: "Other…")) {
-                    model.boundForDraft = model.boundFor ?? ""
-                    model.showsBoundForEntry = true
+                if model.showsBoundForEntry {
+                    TextField(text("boundForTitle", fallback: "Direction"), text: $model.boundForDraft)
+                        .onSubmit(commitDirection)
+                    HStack {
+                        Button(localization.text("ios.cancel")) { model.showsBoundForEntry = false }
+                        Spacer()
+                        Button(localization.text("ios.done"), action: commitDirection)
+                    }
+                    .buttonStyle(.borderless)
+                } else {
+                    Button(text("boundForOther", fallback: "Other…")) {
+                        model.boundForDraft = model.boundFor ?? ""
+                        model.showsBoundForEntry = true
+                    }
                 }
                 if model.boundFor != nil {
-                    Button(text("boundForClear", fallback: "Clear"), role: .destructive) { model.draft.direction = nil }
+                    Button(text("boundForClear", fallback: "Clear"), role: .destructive) { applyDirection(nil) }
                 }
             } label: {
-                LabeledContent(text("boundForTitle", fallback: "方面")) {
+                LabeledContent(text("boundForTitle", fallback: "Direction")) {
                     Text(model.boundFor.map(boundForText) ?? text("boundForChoose", fallback: "Choose"))
                         .foregroundStyle(model.boundFor == nil ? .secondary : .primary)
                 }
                 .frame(minHeight: RailSize.touch)
             }
             .accessibilityIdentifier("newTripBoundFor")
-            .alert(text("boundForTitle", fallback: "方面"), isPresented: $model.showsBoundForEntry) {
-                TextField(text("boundForTitle", fallback: "方面"), text: $model.boundForDraft)
-                Button(localization.text("ios.done", fallback: "Done")) {
-                    let value = model.boundForDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    model.draft.direction = value.isEmpty ? nil : value
-                }
-                Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) {}
-            }
         }
+    }
+
+    private func commitDirection() {
+        let value = model.boundForDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        applyDirection(value.isEmpty ? nil : value)
+    }
+
+    private func applyDirection(_ value: String?) {
+        model.draft.direction = value
+        showsDirectionChoices = false
+        model.showsBoundForEntry = false
     }
 
     @ViewBuilder private func routeOutcome(_ outcome: TripRoutePlanner.Outcome) -> some View {
@@ -320,13 +363,15 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 if !model.routeErrorCoveredByNotice {
                     routeError(disconnectedMessage(junctions))
                 }
-                Text(text("continueAnywayExplanation",
-                          fallback: "Treat the listed stations as through-running connections."))
-                    .railText(.tertiary)
-                Button(text("continueAnyway", fallback: "Continue anyway")) {
-                    model.allowUnverifiedConnections = true
+                if model.region != .jp {
+                    Text(text("continueAnywayExplanation",
+                              fallback: "Treat the listed stations as through-running connections."))
+                        .railText(.tertiary)
+                    Button(text("continueAnyway", fallback: "Continue anyway")) {
+                        model.allowUnverifiedConnections = true
+                    }
+                    .accessibilityIdentifier("newTripContinueAnyway")
                 }
-                .accessibilityIdentifier("newTripContinueAnyway")
             }
         case .noRoute:
             if !model.routeErrorCoveredByNotice {
@@ -341,10 +386,12 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 ["company": .string(name)]))
         case .sameStation:
             routeError(text("sameStation", fallback: "Choose two different stations."))
+        case .connectedUnresolved(let limited):
+            routeError(localization.text(limited ? "ios.newTrip.connectedLimit" : "ios.newTrip.connectedUnresolved"))
         case .truncated:
             routeError(text(
                 "truncated",
-                fallback: "The search was too large. Try choosing a company or a different train type."))
+                fallback: "Search limit reached. Add a via or transfer station, or split this trip."))
         }
     }
 
@@ -424,12 +471,13 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             ForEach(Array(shownSections.enumerated()), id: \.offset) { index, section in
                 Button {
                     model.activeSection = index
-                    model.refreshDrawnRoutes()
+                    model.activeSectionKey = model.choiceKey(section)
+                    includeChanges = false
                 } label: {
                     HStack(spacing: RailSpacing.s8) {
                         Image(systemName: model.choice(for: section) != nil ? "checkmark.circle.fill"
                               : section.candidates.count > 1 ? "questionmark.circle.fill" : "exclamationmark.circle")
-                            .foregroundStyle(model.choice(for: section) != nil ? Color.accentColor : Color.orange) // status-color-ok: row icon; the state is also written in the row text
+                            .foregroundStyle(model.choice(for: section) != nil ? RailPalette.accent : Color.orange) // status-color-ok: row icon; the state is also written in the row text
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: RailSpacing.labelValueGap) {
                             Text(text("sectionTitle", fallback: "Section {n} of {count}: {from} → {to}", [
@@ -445,20 +493,30 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                     .frame(minHeight: RailSize.touch)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
                 .accessibilityIdentifier("newTripSection-\(index)")
                 .accessibilityAddTraits(index == shownActiveSection ? .isSelected : [])
             }
         }
-        if shownSections.indices.contains(shownActiveSection) {
-            let candidates = shownSections[shownActiveSection].candidates
+        if let active = shownSections.dropFirst(shownActiveSection).first {
+            let direct = active.candidates.filter { Set($0.choice.lineIDs).count == 1 }
+            let canNarrow = !model.showsRecordRoute && !direct.isEmpty && direct.count < active.candidates.count
+            let chosen = model.choice(for: active)
+            let keepSelected = chosen.map { id in !direct.contains { $0.id == id } } ?? false
+            let candidates = canNarrow && !includeChanges && !keepSelected ? direct : active.candidates
+            let ordered = model.showsRecordRoute ? candidates :
+                candidates.filter { $0.id == chosen } + candidates.filter { $0.id != chosen }
+            if canNarrow && !keepSelected {
+                Toggle(localization.text("ios.newTrip.otherPaths"), isOn: $includeChanges)
+                    .accessibilityIdentifier("newTripOtherPaths")
+            }
             if model.showsRecordRoute, let section = shownSections.first {
                 Text(text("repairChoose", fallback: "Choose the route between {from} and {to}",
                           ["from": .string(section.fromName), "to": .string(section.toName)]))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if candidates.count > 1 {
+            } else if candidates.count > 1, model.choice(for: active) == nil {
                 Text(text(
                     "multipleRoutes",
                     fallback: "Multiple routes connect these stations — choose one"))
@@ -466,7 +524,45 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(Array(candidates.enumerated()), id: \.element.id) { index, corridor in
+            if model.isNewTrip && !model.showsRecordRoute &&
+                (candidates.count > 1 || candidates.isEmpty || candidates.contains(where: \.searchLimited)) {
+                branchControls(active, options: candidates, index: shownActiveSection)
+            }
+            if candidates.contains(where: \.searchLimited) {
+                Text(localization.text("ios.newTrip.limitedRoutes"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("newTripLimitedRoutes")
+            }
+            if !model.showsRecordRoute, model.sectionChoices[model.choiceKey(active)] != nil {
+                Button(localization.text("ios.editor.automaticRoute")) {
+                    model.resetChoice(inSection: shownActiveSection)
+                }
+                .accessibilityIdentifier("newTripAutomaticRoute")
+            }
+            if !candidates.isEmpty, (model.isNewTrip || candidates.count > 1), let compareRoutes {
+                ForEach(Array(stride(from: 0, to: candidates.count, by: JourneyEditorView.maximumDrawnRoutes)), id: \.self) { offset in
+                    Button {
+                        let section = shownActiveSection
+                        let signature = model.routeIdentity
+                        let ids = ordered.map(\.id)
+                        compareRoutes(EditorRouteComparison(model: model, candidates: ordered,
+                            labels: ordered.map(corridorLabel), offset: offset) { index in
+                            guard signature == model.routeIdentity, shownSections.indices.contains(section),
+                                  ids.indices.contains(index),
+                                  shownSections[section].candidates.contains(where: { $0.id == ids[index] }) else { return }
+                            if model.showsRecordRoute { model.chooseRepair(index, text: repairText) }
+                            else { model.choose(ids[index], inSection: section) }
+                        })
+                    } label: {
+                        Label(localization.text("ios.newTrip.chooseOnMap") + (candidates.count <= JourneyEditorView.maximumDrawnRoutes ? "" : "  \(offset + 1)–\(min(candidates.count, offset + JourneyEditorView.maximumDrawnRoutes))"),
+                              systemImage: "map")
+                    }
+                    .accessibilityIdentifier("newTripCompare-\(offset)")
+                }
+            }
+            ForEach(Array(ordered.enumerated()), id: \.element.id) { index, corridor in
                 corridorRow(corridor, index: index)
             }
         }
@@ -477,10 +573,72 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
         }
     }
 
+    @ViewBuilder private func branchControls(
+        _ section: PlannedSection, options: [TripRoutePlanner.Corridor], index: Int
+    ) -> some View {
+        let paths = options.map { $0.choice.stations.map(\.code) }
+        if model.choice(for: section) == nil,
+           let fork = TripRoutePlanner.firstFork(paths),
+           let catalog = model.catalog,
+           let junction = catalog.station(StationKey(regionCode: model.region.code, sourceCode: fork.junction)) {
+            VStack(alignment: .leading, spacing: RailSpacing.s4) {
+                Text(text("fork", fallback: "Which way from {station}?", ["station": .string(stationTitle(junction))]))
+                    .font(.subheadline.weight(.semibold))
+                Text(localization.text("ios.newTrip.forkHelp")).font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(fork.branches, id: \.self) { code in
+                if let station = catalog.station(StationKey(regionCode: model.region.code, sourceCode: code)),
+                   !model.orderedWaypoints.contains(code) {
+                    Button {
+                        guard model.plannedIdentity == model.routeIdentity,
+                              model.sections.indices.contains(index), model.sections[index].key == section.key,
+                              canInsertBranch(code, at: index, paths: paths) else { return }
+                        compareRoutes?(nil)
+                        let via = model.routeVia(station, stationID: nil, passengerCall: false,
+                                                 candidates: options, at: index)
+                        model.vias.insert(via, at: index)
+                        model.activeSectionKey = nil
+                        model.requestRoutes()
+                    } label: {
+                        Label(text("branchVia", fallback: "Via {station}",
+                                   ["station": .string(stationTitle(station))]), systemImage: "arrow.triangle.branch")
+                            .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
+                    }
+                    .disabled(!canInsertBranch(code, at: index, paths: paths))
+                    .accessibilityIdentifier("newTripBranch-\(code)")
+                }
+            }
+        }
+        Button {
+            guard model.sections.indices.contains(index), model.sections[index].key == section.key else { return }
+            model.insertion = .init(after: index, recorded: false)
+        } label: {
+            Label(localization.text("ios.newTrip.addSectionStop"), systemImage: "plus.circle")
+        }
+        .accessibilityIdentifier("newTripNarrowSection-\(index)")
+    }
+
+    private func canInsertBranch(_ code: String, at index: Int, paths: [[String]]) -> Bool {
+        var proposed = model.orderedWaypoints
+        guard proposed.indices.contains(index + 1), index <= model.vias.count else { return false }
+        proposed.insert(code, at: index + 1)
+        return model.orderAllowed(proposed, paths: paths)
+    }
+
+    private func corridorLabel(_ corridor: TripRoutePlanner.Corridor) -> String {
+        let ids = corridor.choice.lineIDs
+        return corridor.lineNames.enumerated().map { index, name in
+            guard model.region == .jp, localization.language == .en else { return name }
+            let id = ids.count == corridor.lineNames.count ? ids[index] : nil
+            return JapaneseRailNames.shared?.line(id: id, name: name) ?? name
+        }.joined(separator: JourneyLineText.separator)
+    }
+
     private func sectionStatus(_ section: PlannedSection) -> String {
         if let id = model.choice(for: section), let corridor = section.candidates.first(where: { $0.id == id }) {
-            return corridor.lineNames.joined(separator: " → ")
+            return corridorLabel(corridor)
         }
+        if section.outcome.needsMoreStops { return localization.text("ios.newTrip.refineRoute") }
         switch section.candidates.count {
         case 0: return text("sectionNoRoute", fallback: "No route")
         default:
@@ -493,16 +651,24 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
         let selected = !model.showsRecordRoute && shown.indices.contains(shownActiveSection)
             && model.choice(for: shown[shownActiveSection]) == corridor.id
         return Button {
+            compareRoutes?(nil)
             if model.showsRecordRoute { model.chooseRepair(index, text: repairText) } else { model.choose(corridor.id, inSection: model.activeSection) }
         } label: {
             HStack(alignment: .top, spacing: RailSpacing.s12) {
                 VStack(alignment: .leading, spacing: RailSpacing.s4) {
-                    Text(corridor.lineNames.joined(separator: " → "))
-                        .font(.body)
+                    Text(corridorLabel(corridor))
+                        .font(.body.weight(selected ? .semibold : .regular))
                         .multilineTextAlignment(.leading)
                     if !corridor.operatorNames.isEmpty {
-                        Text(corridor.operatorNames.joined(separator: " · "))
+                        Text(corridor.operatorNames.map { JourneyBranding.companyText($0) }.joined(separator: " · "))
                             .railText(.tertiary)
+                    }
+                    if shown.indices.contains(shownActiveSection), shown[shownActiveSection].candidates.count > 1 {
+                        Text(corridor.choice.stations.map {
+                            localization.stationName($0.name, code: $0.code, region: model.region)
+                        }.joined(separator: " → "))
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(stationCountText(corridor))
                         .railText(.tertiary)
@@ -518,12 +684,16 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if selected {
                     Image(systemName: "checkmark")
+                        .font(.headline)
+                        .foregroundStyle(.tint)
                         .accessibilityHidden(true)
                 }
             }
+            .padding(.vertical, 6)
+            .frame(minHeight: RailSize.touch)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
         .accessibilityIdentifier("newTripCorridor-\(index)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -545,7 +715,8 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                         .layoutPriority(1)
                     StationQualifierCaption(text: BracketedStationText.secondary(
                         officialName: visit.name, regionCode: model.region.code,
-                        qualifier: qualifier, localization: localization))
+                        qualifier: qualifier, localization: localization,
+                        includeCountryCode: displaySettings?.showStationCountryCode ?? false))
                 }
                 .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
                 .accessibilityElement(children: .ignore)
@@ -556,14 +727,10 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                     let full = copyText(
                         code: visit.code, fallbackName: visit.name,
                         contextLineIDs: Set(corridor.choice.lineIDs))
-                    Button {
-                        StationQualifierCopy.copy(full)
-                    } label: {
-                        Label(localization.text("ios.editor.copyStation", fallback: "Copy"), systemImage: "doc.on.doc")
-                    }
-                    ShareLink(item: full) {
-                        Label(localization.text("ios.share", fallback: "Share"), systemImage: "square.and.arrow.up")
-                    }
+                    StationCopyShareMenuItems(full)
+                }
+                if model.isNewTrip, index + 1 < stations.count {
+                    previewInsertion(after: index, count: stations.count)
                 }
             }
         } label: {
@@ -571,8 +738,8 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 "passStations",
                 fallback: "Stations on this route ({count})",
                 ["count": .string(String(stations.count))]))
+                .accessibilityIdentifier("newTripPassStations")
         }
-        .accessibilityIdentifier("newTripPassStations")
     }
 
     private func routeError(_ message: String) -> some View {
@@ -589,7 +756,6 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
         return [PlannedSection(
             key: "repair", fromName: visitName(pause.fromVisitID), toName: visitName(pause.toVisitID),
             outcome: .corridors(candidates),
-            geometry: Dictionary(zip(candidates.map(\.id), pause.geometry), uniquingKeysWith: { first, _ in first }),
             proven: [], proofFailure: nil, removedByDate: false)]
     }
 

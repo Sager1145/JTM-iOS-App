@@ -42,6 +42,7 @@ public enum LocalJourneyAutofill {
                     RegistryStationSelection.fill(
                         &stop, regionCode: train.region ?? "", sourceCode: visit.code,
                         catalogName: visit.name)
+                    stop.n02StationCode = visit.code
                     stop.stopType = position == 0 ? "origin" : "destination"
                     stop.rideSegment = train.stops.first?.rideSegment ?? false
                     visits.append(stop)

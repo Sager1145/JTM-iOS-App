@@ -71,7 +71,7 @@ struct RideDetailView: View {
             // Notes are offered only where their save can wait for the write.
             tripNoteFlow: offersNotes ? tripNoteFlow : nil)
             .navigationTitle(train.number)
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .tripNotesPresentation(
                 flow: tripNoteFlow ?? inertTripNoteFlow, host: host, train: train, trains: suggestionTrains,
                 onSet: onSaveAwaitingPersistence.map { save in
@@ -192,15 +192,27 @@ struct RideDetailContent: View {
     var actionButtonHeight: CGFloat? = nil
 
     @Environment(AppLocalization.self) private var localization
+    @Environment(DisplaySettings.self) private var displaySettings: DisplaySettings?
     /// The loaded packages, for the passenger spelling of a detected line —
     /// see ``RouteLogoSquare``, which declares this the same way.
     @Environment(RailNetworkStore.self) private var network: RailNetworkStore?
     @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
     @Environment(RiddenRouteStore.self) private var riddenRoutes: RiddenRouteStore?
-    @Environment(TraversedLineDetector.self) private var traversedLines: TraversedLineDetector?
     @Environment(\.colorScheme) private var colorScheme
     @State private var rebuild: RebuildPhase = .idle
     @State private var prepared: JourneyDetailSnapshot?
+    @State private var expansionRequest: DetailRequest?
+    @State private var expansion: (request: DetailRequest, visits: [TripTimelineVisit], partial: Bool)?
+    @State private var detectedLines: RiddenLineSequence?
+    @State private var routeSummary = ""
+
+    private struct DetailPreparation: Equatable {
+        let request: DetailRequest
+        let badges: RouteBadgeIndex?
+        let language: Localization.Language
+        let pending: Bool
+        let showsIdentity: Bool
+    }
     @State private var detailRegion: Region = .jp
 
     private enum RebuildPhase: Equatable {
@@ -237,13 +249,22 @@ struct RideDetailContent: View {
                     .padding(RailSpacing.screenInset)
             }
         }
-        .task(id: DetailRequest(train: train)) {
+        .task(id: DetailPreparation(
+            request: DetailRequest(train: train), badges: network?.badges,
+            language: localization.language, pending: pendingConfirmationIDs.contains(train.id),
+            showsIdentity: includesIdentity
+        )) {
             let train = train
+            let badges = network?.badges
+            let showSummary = includesIdentity && !pendingConfirmationIDs.contains(train.id)
             let worker = Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
                 let result = JourneyDetailSnapshot(train: train)
                 try Task.checkCancellation()
-                return (result, Region.resolved(train))
+                let lines = RailPackStore.shared.riddenLines(for: train, badges: badges)
+                try Task.checkCancellation()
+                let summary = showSummary ? JourneyBranding.routeText(of: train, sequence: lines, badges: badges) : ""
+                return (result, Region.resolved(train), lines, summary)
             }
             do {
                 let result = try await withTaskCancellationHandler {
@@ -252,6 +273,8 @@ struct RideDetailContent: View {
                 try Task.checkCancellation()
                 prepared = result.0
                 detailRegion = result.1
+                detectedLines = result.2
+                routeSummary = result.3
             } catch { }
         }
     }
@@ -260,6 +283,10 @@ struct RideDetailContent: View {
         LazyVStack(spacing: RailSpacing.s16) {
             if includesIdentity { identityCard }
             if includesStationPair { stationPairCard }
+            if includesIdentity, !train.journeyGroups.isEmpty {
+                Label(train.journeyGroups.map(\.name).joined(separator: " · "), systemImage: "folder")
+                    .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            }
             timelineCard(detail)
             if let tripNoteFlow, !(train.tripNotes ?? []).isEmpty {
                 TripNotesCard(train: train, flow: tripNoteFlow, surface: surface)
@@ -303,11 +330,13 @@ struct RideDetailContent: View {
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
-                if !identityDetailText.isEmpty {
-                    Text(identityDetailText)
+                let subtitle = identityDetailText
+                if !subtitle.isEmpty {
+                    Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -342,7 +371,7 @@ struct RideDetailContent: View {
     /// Reads the detected route ahead of the recorded names, so this redraws
     /// once ``TraversedLineDetector`` lands.
     private var identityDetailText: String {
-        let route = JourneyBranding.routeText(of: train, sequence: lineSequence, badges: network?.badges)
+        let route = pendingConfirmationIDs.contains(train.id) ? "" : routeSummary
         return [train.trainType.flatMap { $0.isEmpty ? nil : $0 },
                 route.isEmpty ? nil : route]
             .compactMap { $0 }
@@ -357,7 +386,7 @@ struct RideDetailContent: View {
             pending.routeConfirmation = .pending
             return RiddenLineSequence(train: pending)
         }
-        return traversedLines?.lineSequence(for: train) ?? RiddenLineSequence(train: train)
+        return detectedLines ?? RiddenLineSequence(train: train)
     }
 
     // MARK: - 2. Route timing (§7.3)
@@ -416,7 +445,6 @@ struct RideDetailContent: View {
     ) -> some View {
         let timing = stop.flatMap { isArrival
             ? RideCardTimeText.arrivalDisplay(of: $0) : RideCardTimeText.departureDisplay(of: $0) }
-        let time = timing?.shown
         let spokenTime = timing.map { timing -> String in
             StopTimingStatus.spoken(role: nil, timing, localization: localization)
         }
@@ -432,7 +460,8 @@ struct RideDetailContent: View {
             regionCode: detailRegion.code, localization: localization)
         let caption = BracketedStationText.secondary(
             officialName: official, regionCode: detailRegion.code,
-            qualifier: identity.qualifier, localization: localization)
+            qualifier: identity.qualifier, localization: localization,
+            includeCountryCode: displaySettings?.showStationCountryCode ?? false)
         return VStack(alignment: isArrival ? .trailing : .leading, spacing: RailSpacing.s4) {
             Text(role)
                 .font(.caption.weight(.semibold))
@@ -442,7 +471,7 @@ struct RideDetailContent: View {
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
-            if stop != nil {
+            if stop != nil, !caption.isEmpty {
                 Text(caption)
                     .railText(.tertiary)
                     .lineLimit(2)
@@ -455,15 +484,17 @@ struct RideDetailContent: View {
             }
             if let timing {
                 HStack(spacing: RailSpacing.s4) {
-                    Text(timing.shown).font(.headline).monospacedDigit()
+                    let shown = JourneyTimeText(timing.shown)
+                    Text(shown.clock).font(.headline).monospacedDigit()
                     if let scheduled = timing.scheduled {
-                        Text(scheduled)
+                        let plan = JourneyTimeText(scheduled)
+                        Text(plan.dayOffset == shown.dayOffset ? plan.clock : JourneyTimeText.compact(scheduled))
                             .font(.subheadline)
                             .monospacedDigit()
                             .strikethrough()
                             .foregroundStyle(.secondary)
                     }
-                    if Dates.isCrossDayTimeString(timing.shown) { nextDayTag }
+                    dayTag(shown.dayOffset)
                 }
                 DelayMarker(display: timing, font: .caption)
             }
@@ -474,20 +505,12 @@ struct RideDetailContent: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             [role, stationSpoken(identity), spokenTime,
-             time.map(nextDayVoiceOver) ?? nil,
              platform.map { localization.platformText($0) }]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         )
         .contextMenu {
-            let copied = stationCopyText(stop: stop, index: isArrival ? max(train.stops.count - 1, 0) : 0)
-            Button {
-                StationQualifierCopy.copy(copied)
-            } label: {
-                Label(localization.text("ios.editor.copyStation", fallback: "Copy"), systemImage: "doc.on.doc")
-            }
-            ShareLink(item: copied) {
-                Label(localization.text("ios.share", fallback: "Share"), systemImage: "square.and.arrow.up")
-            }
+            StationCopyShareMenuItems(
+                stationCopyText(stop: stop, index: isArrival ? max(train.stops.count - 1, 0) : 0))
         }
     }
 
@@ -495,23 +518,56 @@ struct RideDetailContent: View {
 
     private func timelineCard(_ detail: JourneyDetailSnapshot) -> some View {
         let sequence = lineSequence
-        let lastInterval = train.stops.count - 2
-        let solvedIDs = Set(sequence.resolvedLineIDs)
-        let intervals = lastInterval < 0 ? [] : (0...lastInterval).map {
-            timelineLines(sequence.stopInterval($0), solvedIDs: solvedIDs)
+        let request = DetailRequest(train: train)
+        let enabled = expansionRequest == request && !pendingConfirmationIDs.contains(train.id)
+        let ready = expansion?.request == request
+        let expanded = enabled && ready ? expansion?.visits ?? [] : []
+        let visits = expanded.isEmpty ? train.stops.enumerated().map {
+            TripTimelineVisit(stop: $0.element, recordedIndex: $0.offset)
+        } : expanded
+        // Match the compiled day-break marker, skipping pass-throughs.
+        let overnight = Dates.dayBreaks(train).first.flatMap { boundary in
+            train.stops.indices.first { $0 > boundary.index && train.stops[$0].stopType != "pass_through" }
         }
-        // Deferring the card alone still lays out every stop when it appears.
+        let intervals = TripTimelineStyle(train: train, region: detailRegion.code, badges: network?.badges,
+                                          dark: colorScheme == .dark).intervals(sequence, visits: visits)
         return LazyVStack(alignment: .leading, spacing: 0) {
             Text(localization.countryText("sec.stops", fallback: "Stops"))
                 .railText(.cardTitle)
-                .padding(.bottom, RailSpacing.s12)
-            ForEach(Array(train.stops.enumerated()), id: \.offset) { index, stop in
+            Toggle(localization.text("ios.detail.autoPasses"), isOn: Binding(
+                get: { enabled },
+                set: { expansionRequest = $0 ? request : nil }
+            ))
+            .disabled(train.requiresRouteConfirmation || pendingConfirmationIDs.contains(train.id))
+            .accessibilityIdentifier("rideDetailAutoPasses")
+            .task(id: enabled ? request : nil) {
+                guard enabled, !ready else { return }
+                let train = train, badges = network?.badges
+                let worker = Task.detached(priority: .userInitiated) {
+                    RailPackStore.shared.timelineVisits(for: train, badges: badges)
+                }
+                let rows = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+                if !Task.isCancelled { expansion = (request, rows.visits, rows.partial) }
+            }
+            .padding(.vertical, RailSpacing.s8)
+            if enabled {
+                if !ready { ProgressView() }
+                else {
+                    Text(localization.text(expansion?.partial == true ? "ios.detail.partialPasses" : expanded.count > train.stops.count
+                        ? "ios.detail.inferredPasses" : "ios.detail.noExtraPasses"))
+                        .railText(.tertiary)
+                        .padding(.bottom, RailSpacing.s8)
+                }
+            }
+            ForEach(visits.indices, id: \.self) { index in
+                let visit = visits[index]
                 let lines = intervals.indices.contains(index) ? intervals[index] : nil
                 let previous = intervals.indices.contains(index - 1) ? intervals[index - 1] : nil
-                timelineRow(stop, index: index, detail: detail, lines: lines ?? previous ?? [],
-                            identity: stopIdentity(index: index, sequence: sequence),
-                            showsLineNames: lines != nil && (index == 0
-                                || lines?.map(\.name) != previous?.map(\.name)))
+                let identity = stationIdentity(visit.stop, arrive: previous?.last?.name, depart: lines?.first?.name)
+                timelineRow(visit, index: index, isLast: index == visits.count - 1,
+                            overnight: overnight != nil && visit.recordedIndex == overnight, detail: detail,
+                            lines: lines ?? previous ?? [], identity: identity, expanded: enabled && ready,
+                            showsLineNames: lines != nil && lines?.map(\.name) != previous?.map(\.name))
             }
             localTimeNote
         }
@@ -532,7 +588,7 @@ struct RideDetailContent: View {
     /// would be this app editing somebody else's schedule. So this is a note
     /// about what the record already holds, and it is the answer to the
     /// question a list of bare times raises for a reader who is not in the
-    /// region — which, with five networks in one store, is most of the time.
+    /// region — which, with four networks in one store, is most of the time.
     ///
     /// One note describes the journey's printed clock; any offset comparison
     /// uses the journey date rather than the day the record is viewed.
@@ -572,42 +628,28 @@ struct RideDetailContent: View {
             ])
     }
 
-    private func timelineRow(_ stop: Stop, index: Int, detail: JourneyDetailSnapshot,
-                             lines: [(name: String, color: Color)], identity: StationLabel.Text,
-                             showsLineNames: Bool) -> some View {
-        let markerColor = lines.first?.color ?? JourneyBranding.color(of: train)
-        // Stop: filled 12 pt. Recorded pass: hollow 9 pt. On the route with no
-        // record of stopping or passing: a small filled dot, no pass marker.
-        let evidence = stop.callEvidence
-        let markerSize: CGFloat = evidence == .stop ? 12 : evidence == .recordedPass ? 9 : 6
-        return HStack(alignment: .top, spacing: RailSpacing.s12) {
-            VStack(spacing: 0) {
-                Circle()
-                    .fill(evidence == .recordedPass ? Color.clear : markerColor)
-                    .overlay {
-                        Circle().stroke(evidence == .recordedPass ? markerColor : .white,
-                                        lineWidth: 1)
-                    }
-                    .frame(width: markerSize, height: markerSize)
-                    .opacity(stop.rideSegment ? 1 : 0.4)
-                    .frame(width: 18, height: 18)
-                    .accessibilityHidden(true)
-                if index < train.stops.count - 1 {
-                    HStack(spacing: 2) {
-                        if lines.isEmpty {
-                            Rectangle().fill(markerColor)
-                        } else {
-                            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                                Rectangle().fill(line.color)
-                            }
-                        }
-                    }
-                        .frame(width: CGFloat(max(lines.count, 1) * 3 + max(lines.count - 1, 0) * 2))
-                        .opacity(stop.rideSegment ? 1 : 0.2)
-                        .frame(minHeight: showsLineNames && !lines.isEmpty ? 44 : 26)
-                        .accessibilityHidden(true)
+    private func timelineRow(_ visit: TripTimelineVisit, index: Int, isLast: Bool, overnight: Bool,
+                             detail: JourneyDetailSnapshot, lines: [(name: String, color: Color)],
+                             identity: StationLabel.Text, expanded: Bool, showsLineNames: Bool) -> some View {
+        let stop = visit.stop
+        let captions = lines.enumerated().compactMap { index, line in
+            index == 0 || lines[index - 1].name != line.name ? line : nil
+        }
+        let review = visit.alternatives.isEmpty ? [] : [localization.text("ios.detail.tiedRoutes")] +
+            visit.alternatives.map { option in
+                let name = JourneyBranding.lineLabel(option.line, region: detailRegion.code, badges: network?.badges)
+                let stations = option.stations.map {
+                    localization.stationName($0.name, code: $0.code, region: detailRegion)
                 }
+                return name + "  " + stations.joined(separator: "–")
             }
+        let markerColor = lines.first?.color ?? JourneyBranding.color(of: train)
+        let evidence: StopCallEvidence = expanded && stop.stopType == "pass_through" ? .recordedPass : stop.callEvidence
+        return HStack(alignment: .top, spacing: RailSpacing.s12) {
+            TripTimelineRail(evidence: evidence, terminal: index == 0 || isLast, overnight: overnight,
+                             markerColor: markerColor, segments: isLast ? [] : (lines.isEmpty ? [markerColor] : lines.map(\.color)),
+                             ridden: stop.rideSegment)
+                .frame(minHeight: isLast ? 18 : (showsLineNames && !lines.isEmpty ? 62 : 44))
             VStack(alignment: .leading, spacing: RailSpacing.s2) {
                 HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s4) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -622,13 +664,17 @@ struct RideDetailContent: View {
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                             .layoutPriority(1)
-                        Text(BracketedStationText.secondary(
+                        let stopCaption = BracketedStationText.secondary(
                             officialName: stop.name, regionCode: detailRegion.code,
-                            qualifier: identity.qualifier, localization: localization))
-                            .railText(.tertiary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if stop.stationID?.isEmpty != false {
+                            qualifier: identity.qualifier, localization: localization,
+                            includeCountryCode: displaySettings?.showStationCountryCode ?? false)
+                        if !stopCaption.isEmpty {
+                            Text(stopCaption)
+                                .railText(.tertiary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if visit.recordedIndex != nil && stop.stationID?.isEmpty != false {
                             Text(localization.text(RegistryStationDisplay.unresolvedKey))
                                 .railText(.tertiary)
                         }
@@ -642,17 +688,22 @@ struct RideDetailContent: View {
                 if evidence == .onRouteUnknown {
                     Text(localization.text("ios.routeGuide.onRouteUnknown"))
                         .railText(.tertiary)
-                } else if evidence == .recordedPass,
+                } else if !expanded, evidence == .recordedPass,
                           stop.arrival?.isEmpty != false, stop.departure?.isEmpty != false {
                     Text(localization.text("ios.routeGuide.passUnknown"))
                         .railText(.tertiary)
                 }
+                if !review.isEmpty {
+                    Text(review.joined(separator: "\n"))
+                        .railText(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if showsLineNames {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    ForEach(Array(captions.enumerated()), id: \.offset) { lineIndex, line in
                         HStack(spacing: RailSpacing.s4) {
                             Rectangle().fill(line.color).frame(width: 18, height: 3)
                                 .accessibilityHidden(true)
-                            Text(line.name).railText(.tertiary)
+                            Text((lineIndex > 0 ? "→ " : "") + line.name).railText(.tertiary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -666,23 +717,16 @@ struct RideDetailContent: View {
                 }
             }
             Spacer(minLength: 8)
-            timeColumn(stop)
+            timeColumn(stop, expanded: expanded)
         }
         .frame(minHeight: RailSize.touch, alignment: .top)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(([accessibilityLabel(for: stop, stationSpoken: stationSpoken(identity))]
-            + (showsLineNames ? lines.map(\.name) : [])).joined(separator: ", "))
+            + (overnight ? [localization.text("ios.detail.overnightStation")] : [])
+            + (showsLineNames ? captions.map(\.name) : []) + review).joined(separator: ", "))
         .accessibilityIdentifier("rideDetailStop-\(index)")
         .contextMenu {
-            let copied = stationCopyText(stop: stop, index: index)
-            Button {
-                StationQualifierCopy.copy(copied)
-            } label: {
-                Label(localization.text("ios.editor.copyStation", fallback: "Copy"), systemImage: "doc.on.doc")
-            }
-            ShareLink(item: copied) {
-                Label(localization.text("ios.share", fallback: "Share"), systemImage: "square.and.arrow.up")
-            }
+            StationCopyShareMenuItems(stationCopyText(stop: stop, index: visit.recordedIndex ?? -1))
         }
     }
 
@@ -732,12 +776,12 @@ struct RideDetailContent: View {
                 JourneyBranding.lineLabel($0, region: region, badges: network?.badges)
             }.map(\.name)
         }
-        let country = region.uppercased()
-        let depart = shown(index).first
-        let arrive = shown(index - 1).last
-        let joinsHere = sequence.joins.values.contains { $0.stopIndex == index }
-            || sequence.joins.values.allSatisfy { $0.stopIndex == nil }
-        if let arrive, let depart, arrive != depart, joinsHere {
+        return stationIdentity(stop, arrive: shown(index - 1).last, depart: shown(index).first)
+    }
+
+    private func stationIdentity(_ stop: Stop, arrive: String?, depart: String?) -> StationLabel.Text {
+        let country = detailRegion.code.uppercased()
+        if let arrive, let depart, arrive != depart {
             return StationLabel.transferText(name: stop.name, countryCode: country, from: arrive, to: depart)
         }
         if let line = depart ?? arrive {
@@ -753,41 +797,13 @@ struct RideDetailContent: View {
             countryName: StationQualifierCopy.countryName(identity.countryCode, localization: localization))
     }
 
-    /// Each connecting straight line follows its run's railway palette, so a
-    /// through service changes colour at its changeover station. A stop
-    /// interval that runs through several lines (東横線 → みなとみらい線)
-    /// keeps the existing one-stripe-and-label-per-line layout, in run order.
-    private func timelineLines(
-        _ runs: (runs: [RiddenLineSequence.Line], boundaries: [RiddenLineSequence.Boundary]),
-        solvedIDs: Set<String>
-    ) -> [(name: String, color: Color)] {
-        let region = detailRegion.code
-        let dark = colorScheme == .dark
-                return JourneyLineText.folded(runs) {
-            JourneyBranding.lineLabel($0, region: region, badges: network?.badges)
-        }.map { shown in
-            let line = shown.line
-            // A line id from a solved route is trusted; a recorded run's id
-            // only when the package names it the same as the run.
-            let trustedID = line.lineID.flatMap {
-                solvedIDs.contains($0) || network?.badges.lineName(lineID: $0) == line.name ? $0 : nil
-            }
-            let colorHex = trustedID.flatMap { network?.badges.color(lineID: $0, dark: dark) }
-                ?? line.operatorName.flatMap {
-                    network?.badges.color(region: region, operatorName: $0, lineName: line.name, dark: dark)
-                }
-                ?? network?.badges.color(region: region, operatorName: nil, lineName: line.name, dark: dark)
-            return (shown.name, colorHex.flatMap { Color(hex: $0) } ?? JourneyBranding.color(of: train))
-        }
-    }
-
     /// Arrival above departure, always in that order, trailing-aligned and
     /// monospaced (§7.4). Both slots keep their place even when one is empty,
     /// so the column does not reshuffle from row to row.
-    private func timeColumn(_ stop: Stop) -> some View {
+    private func timeColumn(_ stop: Stop, expanded: Bool) -> some View {
         VStack(alignment: .trailing, spacing: 2) {
-            if stop.callEvidence == .recordedPass,
-               stop.arrival?.isEmpty != false, stop.departure?.isEmpty != false {
+            if expanded && stop.stopType == "pass_through" || stop.callEvidence == .recordedPass &&
+               stop.arrival?.isEmpty != false && stop.departure?.isEmpty != false {
                 Text("レ")
                     .font(.subheadline.monospaced())
                     .foregroundStyle(.secondary)
@@ -814,7 +830,9 @@ struct RideDetailContent: View {
     private func actualTimeRow(_ title: String, scheduled: String?, actual: String?) -> some View {
         if let actual, !actual.isEmpty {
             HStack(spacing: RailSpacing.s4) {
-                Text("\(title) \(actual)")
+                let value = JourneyTimeText(actual)
+                Text("\(title) \(value.clock)")
+                dayTag(value.dayOffset)
                 if let status = StopTimingStatus.localizedLabel(
                     scheduled: scheduled, actual: actual, localization: localization) {
                     Text(status).foregroundStyle(.secondary)
@@ -829,23 +847,27 @@ struct RideDetailContent: View {
         if let time, !time.isEmpty {
             HStack(spacing: RailSpacing.s4) {
                 Text(title).font(.caption2).foregroundStyle(.secondary)
-                Text(time)
+                let value = JourneyTimeText(time)
+                Text(value.clock)
                     .font(emphasised ? .subheadline : .caption)
                     .monospacedDigit()
                     .foregroundStyle(emphasised ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                if Dates.isCrossDayTimeString(time) { nextDayTag }
+                dayTag(value.dayOffset)
             }
         }
     }
 
-    private var nextDayTag: some View {
-        Text(localization.text("ios.detail.nextDay"))
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, RailSpacing.s4)
-            .padding(.vertical, 1)
-            .background(Color.secondary.opacity(0.14), in: Capsule())
-            .foregroundStyle(.secondary)
-            .accessibilityHidden(true)
+    @ViewBuilder
+    private func dayTag(_ offset: Int) -> some View {
+        if offset > 0 {
+            Text(offset == 1 ? localization.text("ios.detail.nextDay") : "+\(offset)")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, RailSpacing.s4)
+                .padding(.vertical, 1)
+                .background(Color.secondary.opacity(0.14), in: Capsule())
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
     }
 
     // MARK: - 4a. Not ridden yet (§5.3)
@@ -940,16 +962,7 @@ struct RideDetailContent: View {
                 }
             },
             onEditStops: onEditStops,
-            resourceWarnings: routeResourceWarnings,
             regionCode: detailRegion.code)
-    }
-
-    private var routeResourceWarnings: [String] {
-        var messages = riddenRoutes?.resourceWarnings(for: train) ?? []
-        if let failure = traversedLines?.failureMessage(forTrainID: train.id), !messages.contains(failure) {
-            messages.append(failure)
-        }
-        return messages
     }
 
     private var rebuiltSections: Int? {
@@ -1105,11 +1118,6 @@ struct RideDetailContent: View {
         Dates.hasCrossDayTimes(train)
     }
 
-    private func nextDayVoiceOver(_ time: String) -> String? {
-        Dates.isCrossDayTimeString(time)
-            ? localization.text("ios.detail.nextDay") : nil
-    }
-
     private func stopTypeName(_ type: String) -> String {
         localization.countryText("stoptype.\(type)", fallback: type)
     }
@@ -1127,27 +1135,27 @@ struct RideDetailContent: View {
         if let arrival = stop.arrival, !arrival.isEmpty {
             values.append(
                 [
-                    localization.countryText("popup.arrival", fallback: "arrival"), arrival,
-                    nextDayVoiceOver(arrival),
+                    localization.countryText("popup.arrival", fallback: "arrival"),
+                    StopTimingStatus.spokenClock(arrival, localization: localization),
                 ].compactMap { $0 }.joined(separator: " "))
         }
         if let departure = stop.departure, !departure.isEmpty {
             values.append(
                 [
-                    localization.countryText("popup.departure", fallback: "departure"), departure,
-                    nextDayVoiceOver(departure),
+                    localization.countryText("popup.departure", fallback: "departure"),
+                    StopTimingStatus.spokenClock(departure, localization: localization),
                 ].compactMap { $0 }.joined(separator: " "))
         }
         if let actual = stop.actualArrival, !actual.isEmpty {
             values.append([
-                localization.text("ios.editor.actualArrival"), actual,
+                localization.text("ios.editor.actualArrival"), StopTimingStatus.spokenClock(actual, localization: localization),
                 StopTimingStatus.localizedLabel(
                     scheduled: stop.arrival, actual: actual, localization: localization),
             ].compactMap { $0 }.joined(separator: " "))
         }
         if let actual = stop.actualDeparture, !actual.isEmpty {
             values.append([
-                localization.text("ios.editor.actualDeparture"), actual,
+                localization.text("ios.editor.actualDeparture"), StopTimingStatus.spokenClock(actual, localization: localization),
                 StopTimingStatus.localizedLabel(
                     scheduled: stop.departure, actual: actual, localization: localization),
             ].compactMap { $0 }.joined(separator: " "))
@@ -1187,10 +1195,10 @@ private struct RideRouteStateCard: View {
     let rebuiltSections: Int?
     let onRebuild: (() -> Void)?
     let onEditStops: (() -> Void)?
-    var resourceWarnings: [String] = []
     let regionCode: String
 
     @Environment(AppLocalization.self) private var localization
+    @Environment(DisplaySettings.self) private var displaySettings: DisplaySettings?
 
     var body: some View {
         VStack(alignment: .leading, spacing: RailSpacing.s12) {
@@ -1201,27 +1209,11 @@ private struct RideRouteStateCard: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !resourceWarnings.isEmpty {
-                VStack(alignment: .leading, spacing: RailSpacing.s4) {
-                    Label(localization.text("ios.route.resourceSupplementFailed"), systemImage: "exclamationmark.triangle")
-                        .font(.subheadline.weight(.semibold))
-                    ForEach(resourceWarnings, id: \.self) { message in
-                        Text(message).railText(.secondary)
-                    }
-                }
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
             if !gaps.isEmpty { affectedSections }
             // §13.3 line three, and §1.1's promise: nothing was deleted and no
             // straight line stood in for railway.
             if status.isNoteworthy, status != .unknown, status != .resolving {
                 Text(localization.text("ios.route.recordKept"))
-                    .railText(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if status.blocksPlayback, status != .noRoute {
-                Text(localization.text("ios.route.playbackBlocked"))
                     .railText(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1459,6 +1451,125 @@ private struct RideRouteStateCard: View {
         case .needsReview: RailStatusKind.warning.tint
         case .unavailable: RailStatusKind.error.tint
         default: .primary
+        }
+    }
+}
+
+/// The journey detail and its exported image use the same marker and rail.
+struct TripTimelineRail: View {
+    let evidence: StopCallEvidence
+    let terminal: Bool
+    let overnight: Bool
+    let markerColor: Color
+    let segments: [Color]
+    let ridden: Bool
+
+    var body: some View {
+        Color.clear
+            .frame(width: 18)
+            .overlay {
+                if !segments.isEmpty {
+                    connection(segments)
+                        .opacity(ridden ? 1 : 0.2)
+                }
+            }
+            .overlay(alignment: .top) {
+                visitSymbol(evidence, terminal: terminal, overnight: overnight, color: markerColor)
+                    .opacity(ridden ? 1 : 0.4)
+                    .frame(width: 18, height: 18)
+            }
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func visitSymbol(_ evidence: StopCallEvidence, terminal: Bool, overnight: Bool, color: Color) -> some View {
+        if overnight {
+            Image(systemName: "moon.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.yellow)
+                .frame(width: 17, height: 17)
+                .background(Color(red: 0.11, green: 0.15, blue: 0.36), in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white, lineWidth: 1))
+        } else if evidence == .onRouteUnknown {
+            Circle().fill(color).frame(width: 6, height: 6)
+        } else if evidence == .recordedPass {
+            Rectangle().fill(Color(white: 0.12))
+                .overlay(Rectangle().strokeBorder(.white, lineWidth: 1))
+                .frame(width: 8, height: 8)
+                .rotationEffect(.degrees(45))
+        } else {
+            Circle().fill(.white)
+                .overlay(Circle().strokeBorder(Color(white: 0.12), lineWidth: 1.6))
+                .overlay {
+                    if terminal { Circle().fill(Color(white: 0.12)).frame(width: 5, height: 5) }
+                }
+                .frame(width: terminal ? 15 : 12, height: terminal ? 15 : 12)
+        }
+    }
+
+    /// Equal portions between marker centres. A visible junction is
+    /// already an interval boundary, so its colour changes at the marker.
+    private func connection(_ segments: [Color]) -> some View {
+        let colors = segments.reduce(into: [Color]()) { result, color in
+            if result.last != color { result.append(color) }
+        }
+        return VStack(spacing: 0) {
+            ForEach(colors.indices, id: \.self) { index in
+                Rectangle().fill(colors[index]).frame(maxHeight: .infinity)
+            }
+        }
+        .frame(width: 3)
+        .offset(y: 9)
+        .accessibilityHidden(true)
+    }
+}
+
+struct TripTimelineStyle: Sendable {
+    typealias Line = (name: String, color: Color)
+    let train: Train
+    let region: String
+    let badges: RouteBadgeIndex?
+    let dark: Bool
+
+    func intervals(_ sequence: RiddenLineSequence, visits: [TripTimelineVisit]) -> [[Line]] {
+        let solvedIDs = Set(sequence.resolvedLineIDs).union(visits.compactMap { $0.outgoing?.lineID })
+        // Expansion can add hundreds of consecutive visits on one line.
+        // Resolve each unique line once for this language, palette and render.
+        var styles: [RiddenLineSequence.Line: [(name: String, color: Color)]] = [:]
+        return visits.dropLast().map { visit in
+            if let line = visit.outgoing {
+                if let cached = styles[line] { return cached }
+                let resolved = timelineLines(([line], []), solvedIDs: solvedIDs)
+                styles[line] = resolved
+                return resolved
+            }
+            return timelineLines(sequence.stopInterval(visit.recordedIndex ?? -1), solvedIDs: solvedIDs)
+        }
+    }
+
+    /// Each connecting straight line follows its run's railway palette, so a
+    /// through service changes colour at its changeover station. A stop
+    /// interval that runs through several lines (東横線 → みなとみらい線)
+    /// displays each colour in travel order on a single stroke.
+    private func timelineLines(
+        _ runs: (runs: [RiddenLineSequence.Line], boundaries: [RiddenLineSequence.Boundary]),
+        solvedIDs: Set<String>
+    ) -> [(name: String, color: Color)] {
+        return JourneyLineText.folded(runs, preserveOperatorChanges: true) {
+            JourneyBranding.lineLabel($0, region: region, badges: badges)
+        }.map { shown in
+            let line = shown.line
+            // A line id from a solved route is trusted; a recorded run's id
+            // only when the package names it the same as the run.
+            let trustedID = line.lineID.flatMap {
+                solvedIDs.contains($0) || badges?.lineName(lineID: $0) == line.name ? $0 : nil
+            }
+            let colorHex = trustedID.flatMap { badges?.color(lineID: $0, dark: dark) }
+                ?? line.operatorName.flatMap {
+                    badges?.color(region: region, operatorName: $0, lineName: line.name, dark: dark)
+                }
+                ?? badges?.color(region: region, operatorName: nil, lineName: line.name, dark: dark)
+            return (shown.name, colorHex.flatMap { Color(hex: $0) } ?? JourneyBranding.color(of: train))
         }
     }
 }

@@ -78,26 +78,6 @@ public enum RecordedRouteAdmission {
                                    admissionContext: admissionContext))
     }
 
-    enum MaterializedOrigin {
-        case authored, database, inferred, corridorPreference
-        var permitsFallback: Bool { self == .inferred || self == .corridorPreference }
-    }
-
-    static func materializedOrigin(section: RouteSection, recorded: RouteSection?,
-                                   database: Bool, stationInferred: Bool) -> MaterializedOrigin {
-        if database { return .database }
-        switch section.sectionCodesOrigin {
-        case .corridorPreference: return .corridorPreference
-        case .packageInference: return .inferred
-        case nil: break
-        }
-        if recorded?.sectionCodes?.isEmpty == false { return .authored }
-        if stationInferred || (section.sectionCodes?.isEmpty == false && recorded != nil) {
-            return .inferred
-        }
-        return .authored
-    }
-
     public static func search(
         in train: Train, package: CompactPackage, stationAliases: [String: String] = [:],
         maximumChoices: Int = 3, maximumExpansions: Int = 50_000,
@@ -129,7 +109,8 @@ public enum RecordedRouteAdmission {
                 package: constrained, originCode: first, destinationCode: last,
                 trainType: train.trainType, requiredStationCodes: codes, stationAliases: stationAliases,
                 maximumChoices: maximumChoices, maximumExpansions: maximumExpansions,
-                operatorID: train.operatorID, admissionContext: admissionContext)
+                operatorID: train.operatorID, serviceName: train.number, serviceDate: train.date,
+                admissionContext: admissionContext)
             let choices = result.choices.filter {
                 respectsSections($0, train: train, package: package, stationAliases: stationAliases,
                                  relaxLineConstraints: relaxLineConstraints)

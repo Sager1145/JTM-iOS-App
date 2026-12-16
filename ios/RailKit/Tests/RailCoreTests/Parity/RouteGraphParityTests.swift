@@ -3,6 +3,26 @@ import Testing
 
 @_spi(Testing) @testable import RailCore
 
+/// Test-local display query (moved out of RailCore production: no production
+/// caller reads `stationsInBBox`; the parity fixture is its only consumer).
+protocol DisplayLocatable {
+    var displayCoordinate: Coordinate? { get }
+}
+
+extension Coordinate: DisplayLocatable {
+    public var displayCoordinate: Coordinate? { self }
+}
+
+extension RouteGraph {
+    static func stationsInBBox<T: DisplayLocatable>(_ stations: [T], _ bbox: BBox) -> [T] {
+        stations.filter { station in
+            guard let c = station.displayCoordinate else { return false }
+            return c.lon >= bbox.minX && c.lon <= bbox.maxX && c.lat >= bbox.minY
+                && c.lat <= bbox.maxY
+        }
+    }
+}
+
 /// `app-route-graph.js` §27–28 against `port-fixtures/route-graph.json`.
 ///
 /// The fixture is the running JavaScript's own answers for all seven shipped
@@ -199,7 +219,7 @@ struct RouteGraphParityTests {
     }
 
     /// Only what `stationFeaturesInBbox` reads: where the station is.
-    struct StationFeature: Decodable, RouteGraph.DisplayLocatable {
+    struct StationFeature: Decodable, DisplayLocatable {
         let displayCoordinate: Coordinate?
 
         private enum CodingKeys: String, CodingKey { case properties }
@@ -450,7 +470,7 @@ struct RouteGraphParityTests {
 
     /// A station paired with its position in the shipped file — the only
     /// identity a station feature has, and what the fixture names them by.
-    struct StationIndexed: RouteGraph.DisplayLocatable {
+    struct StationIndexed: DisplayLocatable {
         let index: Int
         let station: StationFeature
         var displayCoordinate: Coordinate? { station.displayCoordinate }

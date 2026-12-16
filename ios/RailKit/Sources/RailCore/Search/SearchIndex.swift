@@ -258,10 +258,6 @@ public final class SearchIndex: Sendable {
         return nameBlob[from..<to].withUnsafeBufferPointer { String(decoding: $0, as: UTF8.self) }
     }
 
-    func keyUnits(_ record: KeyRecord) -> ArraySlice<UInt16> {
-        units[Int(record.start)..<(Int(record.start) + Int(record.length))]
-    }
-
     func withScratch<T>(_ body: (SearchScratch) -> T) -> T {
         let scratch = pool.take(documents: kinds.count)
         defer { pool.give(scratch) }

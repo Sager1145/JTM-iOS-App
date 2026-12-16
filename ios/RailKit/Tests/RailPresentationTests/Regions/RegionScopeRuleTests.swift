@@ -14,7 +14,7 @@ struct RegionScopeRuleTests {
     /// it: `allCases` order, Japan's six-digit N02 codes, Japan as the
     /// fallback for a ride that names nothing.
     private let rule = RegionScopeRule(
-        regionCodes: ["jp", "tw", "hk", "mo", "kr", "cn"],
+        regionCodes: ["jp", "tw", "hk", "mo"],
         numericCodeRegion: "jp",
         fallback: "jp")
 
@@ -47,11 +47,11 @@ struct RegionScopeRuleTests {
         #expect(rule.regionCode(forStationCode: "TW-OFFICIAL-TAIPEI") == "tw")
         #expect(rule.regionCode(forStationCode: "HK-OFFICIAL-CENTRAL") == "hk")
         #expect(rule.regionCode(forStationCode: "MO-OFFICIAL-BARRA") == "mo")
-        #expect(rule.regionCode(forStationCode: "kr-official-busan") == "kr")
-        #expect(rule.regionCode(forStationCode: "CN-12306-XJA") == "cn")
-        #expect(rule.regionCode(forStationCode: "cn-official-12306-xja") == "cn")
-        // An operator code that merely begins with its own region's letters.
-        #expect(rule.regionCode(forStationCode: "KR-GYEONGBUSEON-BUSAN") == "kr")
+        // Unsupported regions name nothing in this catalog.
+        #expect(rule.regionCode(forStationCode: "kr-official-busan") == nil)
+        #expect(rule.regionCode(forStationCode: "CN-12306-XJA") == nil)
+        #expect(rule.regionCode(forStationCode: "cn-official-12306-xja") == nil)
+        #expect(rule.regionCode(forStationCode: "KR-GYEONGBUSEON-BUSAN") == nil)
     }
 
     /// The codes a train store carries outside Japan are the operator's own
@@ -87,16 +87,13 @@ struct RegionScopeRuleTests {
         #expect(rule.matched(ride) == "hk")
         #expect(rule.regionCodesTouched(ride) == ["hk", "jp"])
         ride.stops[0].stationID = nil
-        ride.operatorID = "op:kr:2"
-        #expect(rule.matched(ride) == "kr")
-        #expect(rule.regionCodesTouched(ride) == ["kr", "jp"])
+        ride.operatorID = "op:tw:2"
+        #expect(rule.matched(ride) == "tw")
+        #expect(rule.regionCodesTouched(ride) == ["tw", "jp"])
     }
 
-    @Test("Hong Kong high speed is wholly China while Hong Kong transit remains independent")
-    func hongKongHighSpeedBelongsToChina() {
-        let highSpeed = train(stops: ["CN-12306-IOQ", "CN-12306-XJA"])
-        #expect(rule.matched(highSpeed) == "cn")
-        #expect(rule.regionCodesTouched(highSpeed) == ["cn"])
+    @Test("Hong Kong transit and Macao journeys remain independent")
+    func hongKongAndMacaoStayIndependent() {
         let metro = train(region: "hk", stops: ["MTR-AUS", "MTR-HOK"])
         #expect(rule.regionCodesTouched(metro) == ["hk"])
         let macao = train(region: "mo", stops: ["MLM-BARRA", "MLM-HENGQIN"])
@@ -107,10 +104,10 @@ struct RegionScopeRuleTests {
 
     @Test("a journey inside one country names one region")
     func singleRegion() {
-        let regional = train(region: "kr", stops: ["KR-OFFICIAL-SEOUL", "KR-OFFICIAL-BUSAN"])
-        #expect(rule.regionCodesTouched(regional) == ["kr"])
-        #expect(rule.matched(regional) == "kr")
-        #expect(rule.scopeKey(rule.regionCodesTouched(regional)) == "kr")
+        let regional = train(region: "tw", stops: ["TW-OFFICIAL-TAIPEI", "TW-OFFICIAL-KAOHSIUNG"])
+        #expect(rule.regionCodesTouched(regional) == ["tw"])
+        #expect(rule.matched(regional) == "tw")
+        #expect(rule.scopeKey(rule.regionCodesTouched(regional)) == "tw")
     }
 
     @Test("requested region order does not change the scope key or content order")
@@ -124,10 +121,10 @@ struct RegionScopeRuleTests {
     /// The catalog's order, not the alphabet's and not the ride's.
     @Test("the canonical order is the catalog's")
     func canonicalOrderIsTheCatalogs() {
-        #expect(rule.canonicalOrder(["mo", "jp", "kr"]) == ["jp", "mo", "kr"])
+        #expect(rule.canonicalOrder(["mo", "jp", "hk"]) == ["jp", "hk", "mo"])
         #expect(rule.canonicalOrder(["mx", "tw"]) == ["tw"])
         #expect(rule.canonicalOrder([]).isEmpty)
-        #expect(rule.scopeKey(["kr", "hk", "tw"]) == "tw+hk+kr")
+        #expect(rule.scopeKey(["mo", "hk", "tw"]) == "tw+hk+mo")
     }
 
     /// A single region is its own key, and a journey that names none still

@@ -105,6 +105,9 @@ final class TripDraftModel {
         let id = UUID()
         var station: CatalogStation
         var stationID: String?
+        var passengerCall = false
+        var incomingLineID: String?
+        var outgoingLineID: String?
     }
 
     var region: Region
@@ -122,6 +125,16 @@ final class TripDraftModel {
     var timetableRideSpan: ClosedRange<Int>?
     var timetableTrainTypeChanged = false
     var limitedExpressName = ""
+    var pendingTimeInput: Set<Field> = []
+    var orderLines: [String: CompactPackage.Line] = [:]
+    var insertion: Insertion?
+    var stationOrderEvidence: [String]?
+    var fillingPasses = false
+    var stationFillMessage: String?
+    var serviceGuidance = EditorServiceGuidance()
+    var acknowledgedMismatch: String?
+    var dismissedMatch: String?
+    var automaticMatch: String?
     var showsTimetablePicker = false
     var timetableFailed = false
     var trainNumber = ""
@@ -129,6 +142,8 @@ final class TripDraftModel {
     var departure: Date
     var arrival: Date
     var previousDeparture: Date
+    let originPinID = UUID()
+    let destinationPinID = UUID()
     var draftMapRevision = 0
     /// Date prefill remains live until the reader makes an explicit choice.
     var riddenOverride: Bool?
@@ -137,6 +152,19 @@ final class TripDraftModel {
     var outcome: TripRoutePlanner.Outcome?
     /// `routeIdentity` that `outcome` was planned for. A newer identity makes the outcome stale.
     var plannedIdentity = ""
+    /// A search applies to this exact set of waypoints and service inputs.
+    /// Adding stops invalidates it without starting another search mid-edit.
+    var requestedRouteIdentity: String?
+    var awaitingRouteRequest: Bool {
+        isNewTrip && routeEdited && timetableTrain == nil &&
+            requestedRouteIdentity != routeIdentity && plannedIdentity != routeIdentity
+    }
+
+    func requestRoutes() {
+        guard requiredInput == nil, package != nil else { return }
+        requestedRouteIdentity = routeIdentity
+    }
+
     var physicallyResolvedCorridorIDs: Set<String> = []
     /// Why the corridors on screen were not marked proven. Saving them stays allowed.
     var routeProofFailure: String?
@@ -177,14 +205,10 @@ final class TripDraftModel {
     var vias: [ViaStop] = []
     /// Station the reader tapped on the map, waiting for From / Via / To.
     var tappedStation: CatalogStation?
-    /// Track geometry for each planned corridor id, built off the main actor.
-    var corridorGeometry: [String: [TripRouteGeometry.Piece]] = [:]
     var lineColorByID: [String: String] = [:]
     var mapFitRevision = 0
     var mapZoomedIn = false
     var mapStations: [CatalogStation] = []
-    /// Routes on the map. Kept through a replan so the line does not blink out.
-    var drawnRoutes: [TripMapContent.Route] = []
     var routeFitIdentity = ""
     /// The record being edited. Route planning, a timetable and repair write
     /// into it only through `commit`, `applyCorridor` and the repair controller.
@@ -194,12 +218,7 @@ final class TripDraftModel {
     /// the catalog. Nil until then. While the identity still matches, the
     /// saved stops are the route and nothing is replanned.
     var seededStationIdentity: String?
-    /// Track of the saved route, drawn while it is unchanged.
-    var recordGeometry: [TripRouteGeometry.Piece] = []
     let repair = RouteRepairController()
-    /// Interval track decoded once per line for this editor session, over the
-    /// shared resident package. Planning, the saved route and repair reuse it.
-    var geometryCache: TripRouteGeometry.Cache?
     var repairStarted = false
     var showsFillDetails = false
     var detailIssues: [RideDraftIssue] = []
@@ -403,7 +422,18 @@ final class TripDraftModel {
     func apply(_ patch: Patch, source: PatchSource) {
         if let value = patch.trainType {
             if source == .reader, timetableTrain != nil, value != trainType { timetableTrainTypeChanged = true }
-            if source == .reader { markTouched(.trainType) }
+            if source == .reader {
+                if value != trainType, isNewTrip {
+                    clearTimetable()
+                    if typeChosen {
+                        detachServicePrefix()
+                        limitedExpressName = ""
+                        filledBy[.serviceName] = nil
+                        touched.remove(.serviceName)
+                    }
+                }
+                markTouched(.trainType)
+            }
             trainType = value
         }
         if let value = patch.departure { setTime(value, field: .departure, source: source) }
@@ -425,7 +455,6 @@ final class TripDraftModel {
             touched.insert(field)
             clearedClocks.remove(field)
             filledBy[field] = nil
-            if isDeparture { filledBy[.date] = nil }
         }
         if isDeparture { departure = value } else { arrival = value }
     }
@@ -453,7 +482,7 @@ final class TripDraftModel {
     /// The reader emptied a clock: it is unset, and the day it was on stays counted.
     func clearTime(isDeparture: Bool) {
         let side: Field = isDeparture ? .departure : .arrival
-        if isDeparture {
+        if isDeparture && !isNewTrip {
             if touched.contains(.departure) {
                 touched.insert(.date)
             } else if filledBy[.departure] == .ticket {
@@ -474,7 +503,7 @@ final class TripDraftModel {
         // A blank departure clock shows a placeholder hour. A typed arrival
         // follows a day move by whole days, keeping its own clock, and is
         // never clamped onto that placeholder.
-        if !scheduledIsSet(isDeparture: true), timeIsSet(.arrival) {
+        if (isNewTrip || !scheduledIsSet(isDeparture: true)), timeIsSet(.arrival) {
             let days = calendar.dateComponents(
                 [.day], from: calendar.startOfDay(for: previousDeparture),
                 to: calendar.startOfDay(for: newValue)).day ?? 0
@@ -507,6 +536,11 @@ final class TripDraftModel {
             originLine = line
             originStationID = stationID
         case .via:
+            guard orderAllowed(Array(orderedWaypoints.dropLast()) + [station.key.sourceCode] + Array(orderedWaypoints.suffix(1))) else {
+                stationFillMessage = "invalidOrder"
+                picking = nil
+                return
+            }
             vias.append(ViaStop(station: station, stationID: stationID))
         case .destination:
             destination = station
@@ -559,6 +593,10 @@ final class TripDraftModel {
             if !timeIsSet(.arrival), !touched.contains(.arrivalDate) { arrival = now }
         }
         limitedExpressName = ""
+        stationOrderEvidence = nil
+        insertion = nil
+        pendingTimeInput.removeAll()
+        orderLines.removeAll()
         origin = nil
         destination = nil
         originLine = nil
@@ -567,8 +605,6 @@ final class TripDraftModel {
         destinationStationID = nil
         vias = []
         tappedStation = nil
-        corridorGeometry = [:]
-        drawnRoutes = []
         routeFitIdentity = ""
         lineColorByID = [:]
         mapStations = []
@@ -581,9 +617,9 @@ final class TripDraftModel {
         }
         catalog = nil
         package = nil
-        geometryCache = nil
         outcome = nil
         plannedIdentity = ""
+        requestedRouteIdentity = nil
         physicallyResolvedCorridorIDs.removeAll()
         routeProofFailure = nil
         selectedCorridorID = nil
@@ -609,36 +645,13 @@ final class TripDraftModel {
         if actualDeparture != seededActual(isDeparture: true) || actualArrival != seededActual(isDeparture: false) {
             return true
         }
+        if isNewTrip && (!limitedExpressName.isEmpty || !touched.isDisjoint(with: [.date, .trainType])) { return true }
         if trainType != seed.trainType || trainNumber != seed.number || companyName != seed.company
             || departure != seed.departure || arrival != seed.arrival { return true }
         if clearedClocks.contains(.departure) && seed.departureKnown
             || clearedClocks.contains(.arrival) && seed.arrivalKnown { return true }
         if hasRecordRoute { return routeEdited }
         return origin != nil || destination != nil || !vias.isEmpty
-    }
-
-    struct RecordGeometryKey: Equatable {
-        var sections: [RouteSection]
-        var loaded: Bool
-    }
-
-    func loadRecordGeometry() async {
-        guard showsRecordRoute, let geometryCache else {
-            if !recordGeometry.isEmpty {
-                recordGeometry = []
-                refreshDrawnRoutes()
-            }
-            return
-        }
-        let sections = draft.routeSections ?? []
-        let pieces = await Task.detached(priority: .userInitiated) {
-            TripRouteGeometry.pieces(for: sections, cache: geometryCache)
-        }.value
-        guard !Task.isCancelled else { return }
-        let firstDraw = recordGeometry.isEmpty
-        recordGeometry = pieces
-        refreshDrawnRoutes()
-        if firstDraw, !pieces.isEmpty { mapFitRevision += 1 }
     }
 
     func applyRepair(_ expected: Train, _ result: Train) -> Bool {
@@ -648,35 +661,26 @@ final class TripDraftModel {
     }
 
     func startRepair(gaps repairGaps: [RouteRepair.Gap]?, text repairText: @escaping RouteRepairController.Text) {
-        guard let package, let geometryCache, let gaps = repairGaps else { return }
+        guard let package, let gaps = repairGaps else { return }
         repairStarted = true
-        repair.start(train: draft, gaps: gaps, package: package, geometry: geometryCache, text: repairText, apply: applyRepair)
+        repair.start(train: draft, gaps: gaps, package: package, text: repairText, apply: applyRepair)
     }
 
     func chooseRepair(
         _ index: Int, confirmedRemoval: Bool = false, text repairText: @escaping RouteRepairController.Text
     ) {
-        guard let package, let geometryCache, let pause = repair.pause, pause.choices.indices.contains(index) else { return }
+        guard let package, let pause = repair.pause, pause.choices.indices.contains(index) else { return }
         let choice = pause.choices[index]
         if !confirmedRemoval, let plan = repair.plan(for: choice), plan.requiresConfirmation {
             removal = RemovalRequest(action: .repair(index), stations: plan.conflictingStops.map(\.name))
             return
         }
-        repair.choose(choice, package: package, geometry: geometryCache, text: repairText, apply: applyRepair)
+        repair.choose(choice, package: package, text: repairText, apply: applyRepair)
     }
 
     func skipRepair(text repairText: @escaping RouteRepairController.Text) {
-        guard let package, let geometryCache else { return }
-        repair.skip(package: package, geometry: geometryCache, text: repairText, apply: applyRepair)
-    }
-
-    enum MapRole: Equatable { case origin, via(UUID), destination }
-
-    func mapRole(of station: CatalogStation) -> MapRole? {
-        if origin?.key == station.key { return .origin }
-        if destination?.key == station.key { return .destination }
-        if let via = vias.first(where: { $0.station.key == station.key }) { return .via(via.id) }
-        return nil
+        guard let package else { return }
+        repair.skip(package: package, text: repairText, apply: applyRepair)
     }
 
     func assign(_ station: CatalogStation, to field: StationField, reduceMotion: Bool) {
@@ -699,86 +703,10 @@ final class TripDraftModel {
         }
     }
 
-    func removeFromTrip(_ station: CatalogStation, role: MapRole, reduceMotion: Bool) {
-        clearTimetable()
-        switch role {
-        case .origin:
-            origin = nil
-            originLine = nil
-            originStationID = nil
-        case .destination:
-            destination = nil
-            destinationLine = nil
-            destinationStationID = nil
-        case .via(let id):
-            vias.removeAll { $0.id == id }
-        }
-        withAnimation(RailMotion.animation(RailMotion.enter, reduceMotion: reduceMotion)) {
-            tappedStation = nil
-        }
-    }
-
     /// Endpoints and vias only; a change reframes the camera.
     var endpointIdentity: String {
         ([origin, destination].map { $0?.key.sourceCode ?? "" }
             + vias.map(\.station.key.sourceCode)).joined(separator: ",")
-    }
-
-    func mapRoute(id: String, pieces: [TripRouteGeometry.Piece], selected: Bool) -> TripMapContent.Route {
-        TripMapContent.Route(
-            id: id,
-            pieces: pieces.map { piece in
-                TripMapContent.Piece(
-                    coordinates: AppleMapDatum.display(piece.coordinates, country: region.code)
-                        .map(\.clLocation),
-                    colorHex: piece.lineID.flatMap { lineColorByID[$0] },
-                    isConnector: piece.isConnector)
-            },
-            isSelected: selected)
-    }
-
-    func refreshDrawnRoutes() {
-        if showsRecordRoute {
-            var routes: [TripMapContent.Route] = []
-            if !recordGeometry.isEmpty {
-                routes.append(mapRoute(id: Self.recordRouteID, pieces: recordGeometry, selected: true))
-            }
-            // A paused repair offers its span's tracks as the alternatives.
-            for (index, pieces) in (repair.pause?.geometry ?? []).prefix(JourneyEditorView.maximumDrawnRoutes).enumerated()
-            where !pieces.isEmpty {
-                routes.append(mapRoute(id: Self.repairRoutePrefix + String(index), pieces: pieces, selected: false))
-            }
-            drawnRoutes = routes
-            return
-        }
-        guard origin != nil, destination != nil, timetableTrain == nil else {
-            drawnRoutes = []
-            return
-        }
-        // Mid-replan the previous routes stay until the new sections land.
-        guard !sections.isEmpty else { return }
-        var routes: [TripMapContent.Route] = []
-        // The active section's other candidates, grey and tappable.
-        if sections.indices.contains(activeSection) {
-            let section = sections[activeSection]
-            let chosen = choice(for: section)
-            for corridor in section.candidates.prefix(JourneyEditorView.maximumDrawnRoutes) where corridor.id != chosen
-                || section.candidates.count > 1 && chosen == nil {
-                guard let pieces = section.geometry[corridor.id], !pieces.isEmpty else { continue }
-                routes.append(mapRoute(
-                    id: [Self.alternativePrefix, String(activeSection), corridor.id].joined(separator: "|"),
-                    pieces: pieces, selected: false))
-            }
-        }
-        // Every section's choice so far, as one selected route.
-        let chosenPieces = sections.flatMap { section -> [TripRouteGeometry.Piece] in
-            guard let id = choice(for: section) else { return [] }
-            return section.geometry[id] ?? []
-        }
-        if !chosenPieces.isEmpty {
-            routes.append(mapRoute(id: selectedCorridorID ?? "chosen", pieces: chosenPieces, selected: true))
-        }
-        drawnRoutes = routes
     }
 
     /// The standard service types, plus a saved journey's own type so it
@@ -877,6 +805,7 @@ final class TripDraftModel {
         seed = seeded
         trainType = seeded.trainType
         trainNumber = seeded.number
+        limitedExpressName = TrainNumberParser.parse(seeded.number)?.name ?? ""
         companyName = seeded.company
         departure = seeded.departure
         arrival = seeded.arrival
@@ -959,8 +888,7 @@ final class TripDraftModel {
         return arrived.serviceMinutes < left.serviceMinutes
     }
 
-    /// The time part of saving: only the date is required, and a clock the
-    /// reader never set cannot make the order wrong.
+    /// Presence is checked separately for new trips, so older records can still be edited.
     var timesAllowSave: Bool { !scheduledTimesConflict && !actualTimesConflict }
 
     /// Writes only the scheduled clocks that are real onto a new trip's
@@ -1031,8 +959,12 @@ final class TripDraftModel {
         return value.isEmpty || ["up", "down", "unknown"].contains(value) ? nil : value
     }
 
+    func databaseLineName(for id: String) -> String? {
+        catalog?.line(id: id, regionCode: region.code)?.name ?? package?.lines.first(where: { $0.id == id })?.name
+    }
+
     func lineName(for id: String) -> String? {
-        lineLabelByID[id] ?? package?.lines.first(where: { $0.id == id })?.name
+        lineLabelByID[id] ?? databaseLineName(for: id)
     }
 
     func historicalNotice(for section: PlannedSection) -> JourneyEditorView.HistoricalNotice? {
@@ -1066,7 +998,7 @@ final class TripDraftModel {
         result.date = dayString(departure)
         writeHeaderClocks(into: &result, departureIndex: 0, arrivalIndex: 1)
         result.trainType = trainType
-        let typedNumber = trainNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typedNumber = resolvedTrainNumber
         result.number = typedNumber.isEmpty
             ? (originLine?.name ?? "\(origin.name) → \(destination.name)") : typedNumber
         commitCompany(companyName, on: &result)
@@ -1087,14 +1019,7 @@ final class TripDraftModel {
         }
     }
 
-    var canSave: Bool {
-        guard draft.journeyGroup?.name.isEmpty != true, !repair.isRunning, regionConflicts.isEmpty else { return false }
-        if let timetableTrain { return timetableTrain.stops.count >= 2 && timesAllowSave }
-        if !routeEdited { return hasRecordRoute && timesAllowSave }
-        return origin != nil && destination != nil && timesAllowSave
-            && plannedIdentity == routeIdentity
-            && (selectedCorridor != nil || historicalSaveAllowed) && !searching
-    }
+    var canSave: Bool { saveBlocker == nil }
 
     /// Stations, lines and vias: the inputs that pick a physical route.
     var stationIdentity: String {
@@ -1128,17 +1053,21 @@ final class TripDraftModel {
     }
 
     var routeIdentity: String {
-        [
+        let viaKey = vias.map {
+            [$0.station.key.sourceCode, $0.incomingLineID ?? "", $0.outgoingLineID ?? "",
+             $0.passengerCall ? "stop" : "via"].joined(separator: "/")
+        }.joined(separator: ",")
+        return [
             region.code,
             origin?.key.sourceCode ?? "",
             destination?.key.sourceCode ?? "",
             originLine?.id ?? "",
             destinationLine?.id ?? "",
-            vias.map(\.station.key.sourceCode).joined(separator: ","),
+            viaKey,
             dayString(departure),
             String(departure.timeIntervalSinceReferenceDate),
             String(arrival.timeIntervalSinceReferenceDate),
-            trainNumber.trimmingCharacters(in: .whitespacesAndNewlines),
+            resolvedTrainNumber,
             trainType,
             companyName,
             package == nil ? "0" : "1",
@@ -1157,9 +1086,7 @@ final class TripDraftModel {
             lineLabelByID = [:]
             return
         }
-        let names = Dictionary(
-            catalog.operators(in: region.code).map { ($0.id, $0.name) },
-            uniquingKeysWith: { first, _ in first })
+        let names = catalog.operatorNames(in: region.code)
         operatorNameByID = names
         lineLabelByID = StationLabel.lineLabels(in: catalog, regionCode: region.code)
         if let package {
@@ -1224,7 +1151,12 @@ final class TripDraftModel {
         let previousID = originStationID
         originStationID = destinationStationID
         destinationStationID = previousID
-        vias.reverse()
+        vias = vias.reversed().map { via in
+            var reversed = via
+            reversed.incomingLineID = via.outgoingLineID
+            reversed.outgoingLineID = via.incomingLineID
+            return reversed
+        }
     }
 
     func endpointStop(
@@ -1236,6 +1168,7 @@ final class TripDraftModel {
         RegistryStationSelection.fill(
             &stop, regionCode: region.code, sourceCode: station.key.sourceCode,
             catalogName: station.name, stationID: stationID)
+        stop.n02StationCode = station.key.sourceCode
         stop.stopType = stopType
         stop.rideSegment = ridden
         return stop
@@ -1256,7 +1189,7 @@ final class TripDraftModel {
         let generation = draftGeneration
         let worker = Task.detached(priority: .utility) { () async throws -> (EditorCatalog, CompactPackage) in
             let catalog = try loadCatalog(for: region)
-            let package = try await DisplayNetworkCache.shared.package(country: region.code).package
+            let package = try await DisplayNetworkCache.shared.package(country: region.code)
             return (catalog, package)
         }
         do {
@@ -1268,7 +1201,7 @@ final class TripDraftModel {
             guard !Task.isCancelled, region == self.region, generation == draftGeneration else { return }
             catalog = loaded.0
             package = loaded.1
-            geometryCache = TripRouteGeometry.Cache(package: loaded.1)
+            orderLines = Dictionary(loaded.1.lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             mapStations = loaded.0.stations(in: region.code)
             if hasRecordRoute, seededStationIdentity == nil { seedStations(from: loaded.0) }
             lineColorByID = Dictionary(
@@ -1281,7 +1214,6 @@ final class TripDraftModel {
             guard !Task.isCancelled, region == self.region, generation == draftGeneration else { return }
             catalog = nil
             package = nil
-            geometryCache = nil
             loadFailed = true
         }
     }
@@ -1372,7 +1304,7 @@ final class TripDraftModel {
                     ?? clock(arrival, extraDays: extraDays(from: serviceDate, to: arrival))
             }
         }
-        let number = trainNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = resolvedTrainNumber
         if number != seed.number.trimmingCharacters(in: .whitespacesAndNewlines), !number.isEmpty {
             result.number = number
         }
@@ -1429,9 +1361,23 @@ final class TripDraftModel {
         // Physical confirmation comes from the resolver result for this exact planning input.
         guard let proposal = LocalJourneyAutofill.proposal(train: result, choice: corridor.choice),
               proposal.train.stops.count >= 2 else { return nil }
-        result = proposal.train
+        result = RailPackStore.shared.sanitizedForPack(proposal.train, country: region.code)
         result.routeConfirmation = plannedIdentity == routeIdentity
             && physicallyResolvedCorridorIDs.contains(corridor.id) ? .confirmed : .pending
+        // Anchor by occurrence so a reversing service can visit the same
+        // station twice. A routing pivot never promotes a pass to a call.
+        var position = 0
+        for (index, via) in vias.enumerated() {
+            guard sections.indices.contains(index),
+                  let chosen = sections[index].candidates.first(where: { $0.id == choice(for: sections[index]) }) else { return nil }
+            position += chosen.choice.stations.count - 1
+            guard result.stops.indices.contains(position),
+                  result.stops[position].n02StationCode == via.station.key.sourceCode else { return nil }
+            if via.passengerCall, RailwayRouteEditing.isUntouchedGenerated(result.stops[position]) {
+                result.stops[position].stopType = "passenger_stop"
+                result.stops[position].routeEditing?.generatedBy = nil
+            }
+        }
         result.region = region.code
         let last = result.stops.count - 1
         for (index, station, stationID) in [(0, origin, originStationID), (last, destination, destinationStationID)]
@@ -1445,7 +1391,7 @@ final class TripDraftModel {
             result.date = dayString(departure)
             writeHeaderClocks(into: &result, departureIndex: 0, arrivalIndex: last)
             result.trainType = trainType
-            let typedNumber = trainNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+            let typedNumber = resolvedTrainNumber
             result.number = typedNumber.isEmpty
                 ? (corridor.lineNames.first ?? originLine?.name ?? "")
                 : typedNumber

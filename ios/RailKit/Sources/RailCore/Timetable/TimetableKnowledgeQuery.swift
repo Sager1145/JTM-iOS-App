@@ -127,11 +127,9 @@ public enum TimetableKnowledgeQuery {
     private static func filteredPatterns(
         _ patterns: [TrainServicePatterns.Pattern], country: String, serviceID: String?
     ) -> [TrainServicePatterns.Pattern] {
-        let servicesByID = Dictionary(
-            uniqueKeysWithValues: TrainServiceBranding.services.map { ($0.id, $0) })
         return patterns.filter { pattern in
             if let serviceID, pattern.serviceId != serviceID { return false }
-            if let service = servicesByID[pattern.serviceId], service.region != country { return false }
+            if let service = TrainServiceBranding.servicesByID[pattern.serviceId], service.region != country { return false }
             return true
         }
     }

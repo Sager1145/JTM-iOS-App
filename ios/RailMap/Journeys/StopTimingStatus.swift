@@ -1,4 +1,5 @@
 import RailCore
+import RailPresentation
 
 enum StopTimingStatus {
     @MainActor
@@ -61,14 +62,23 @@ enum StopTimingStatus {
         return "checkmark.circle"
     }
 
+    @MainActor
+    static func spokenClock(_ raw: String, localization: AppLocalization) -> String {
+        let value = JourneyTimeText(raw)
+        guard value.dayOffset > 0 else { return value.clock }
+        let day = value.dayOffset == 1 ? localization.text("ios.detail.nextDay")
+            : localization.text("ios.editor.serviceDaysLater", params: ["count": .number(Double(value.dayOffset))])
+        return "\(value.clock) \(day)"
+    }
+
     /// "Departure 10:35, scheduled 10:30, 5 min late".
     @MainActor
     static func spoken(
         role: String?, _ display: TimeDisplay, localization: AppLocalization
     ) -> String {
-        var parts = [[role, display.shown].compactMap { $0 }.joined(separator: " ")]
+        var parts = [[role, spokenClock(display.shown, localization: localization)].compactMap { $0 }.joined(separator: " ")]
         if let scheduled = display.scheduled {
-            parts.append(localization.text("ios.delay.scheduledSpoken", params: ["time": .string(scheduled)]))
+            parts.append(localization.text("ios.delay.scheduledSpoken", params: ["time": .string(spokenClock(scheduled, localization: localization))]))
         }
         if let minutes = display.offsetMinutes {
             parts.append(offsetLabel(minutes, localization: localization))

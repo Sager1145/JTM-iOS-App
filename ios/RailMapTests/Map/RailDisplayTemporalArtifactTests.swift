@@ -140,14 +140,14 @@ struct RailDisplayTemporalArtifactTests {
     }
 
     private func manifest(format: String, history: Data) -> [String: Any] {
-        let regions = ["jp", "tw", "hk", "mo", "kr", "cn"].map { country -> [String: Any] in
+        let regions = ["jp", "tw", "hk", "mo"].map { country -> [String: Any] in
             if country == "jp" { return region(history: history) }
             return ["region": country, "file": "\(country).display.bin", "bytes": 1,
                     "sha256": digest, "minZoomMapLibre": 0, "stationsFile": "\(country).stations.json"]
         }
         return [
             "format": format, "requiredFeatures": ["dated_service_bank_v1"],
-            "packageSHA256": Dictionary(uniqueKeysWithValues: ["jp", "tw", "hk", "mo", "kr", "cn"].map { ($0, digest) }),
+            "packageSHA256": Dictionary(uniqueKeysWithValues: ["jp", "tw", "hk", "mo"].map { ($0, digest) }),
             "regions": regions,
             "lines": ["jp|isumi": ["id": "isumi", "region": "jp", "name": "Isumi", "rank": 1,
                                      "color": "#000000", "colorDark": "#000000", "minZoomMapLibre": 0,

@@ -189,7 +189,7 @@ struct RegistryUnavailableTests {
                     route: route, options: TransferGuide.BuildOptions(region: "jp"), stations: index)
             }
             let waited = Task {
-                _ = await SolverRegistryInput.awaitReady(region: "jp")
+                await RegistryIdentityLookup.waitUntilSettled(region: "jp")
                 return TransferGuide.build(
                     route: route, options: TransferGuide.BuildOptions(region: "jp"), stations: index)
             }

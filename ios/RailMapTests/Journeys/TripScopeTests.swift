@@ -158,36 +158,16 @@ struct TripScopeTests {
     }
 }
 
-/// Region support lives in `RailCore.RegionConnectivity`; a disabled region
-/// keeps its stored trips but offers no UI and draws nothing.
+/// Region support lives in `RailCore.RegionConnectivity`; regions whose
+/// networks are not connected never merge into one route scope.
 @MainActor
 struct DisabledRegionScopeTests {
-    @Test("mainland China is absent from the enabled regions and its trips are hidden from the scoped list")
-    func chinaDisabled() {
-        #expect(!Region.enabledOrdered.contains(.cn))
-        #expect(Region.cn.isEnabled == false)
-        #expect(Region.enabledOrdered.contains(.hk))
-
-        var cn = StoreOperations.createBlankTrain(country: "cn")
-        cn.id = "cn-1"; cn.region = "cn"; cn.date = "2026-07-01"
-        var jp = StoreOperations.createBlankTrain(country: "jp")
-        jp.id = "jp-1"; jp.region = "jp"; jp.date = "2026-07-01"
-        let trains = [cn, jp]
-        let days = [ItineraryStore.Loaded.Day(date: "2026-07-01", trains: trains)]
-        let loaded = ItineraryStore.Loaded(regions: [], trains: trains, days: days, elapsed: .zero)
-        let defaults = UserDefaults(suiteName: "disabled-region-\(UUID().uuidString)")!
-        let filter = TripHideFilter(defaults: defaults, storageID: nil)
-        #expect(filter.scoped(loaded).trains.map(\.id) == ["jp-1"])
-        #expect(filter.scoped(loaded).hiddenIDs == ["cn-1"])
-        #expect(StatisticsScope.everything.regions.contains(.cn) == false)
-    }
-
-    @Test("a Hong Kong trip naming a CN-OSM source code never gets a merged route scope")
+    @Test("a Hong Kong trip naming another region's source code never gets a merged route scope")
     func unconnectedSourceCodesDoNotMerge() {
         var hk = StoreOperations.createBlankTrain(country: "hk")
         hk.region = "hk"
         hk.routeSections = [RouteSection(
-            from: "A", to: "B", fromN02StationCode: "CN-OSM-N1", toN02StationCode: "CN-OSM-N2")]
+            from: "A", to: "B", fromN02StationCode: "TW-OSM-N1", toN02StationCode: "TW-OSM-N2")]
         let scope = RouteScope(hk)
         #expect(!scope.crossesBorder)
         #expect(scope.graphRegions.count == 1)

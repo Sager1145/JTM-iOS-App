@@ -23,7 +23,7 @@ import Testing
 ///     SAMPLE_CANONICAL_WRITE=1 swift test --filter SampleStoreCanonicalFormTests
 struct SampleStoreCanonicalFormTests {
     static let stores = [
-        "train-store.json", "train-store-tw.json", "train-store-hk.json", "train-store-kr.json",
+        "train-store.json", "train-store-tw.json", "train-store-hk.json",
         "train-store-mo.json", "special-samples/new-year-grand-loop.json",
         "special-samples/tokyo-limited-express-loop.json",
     ]
@@ -63,7 +63,6 @@ struct SampleStoreCanonicalFormTests {
             let url = root.appending(path: "app/data/\(name)")
             let data = try Data(contentsOf: url)
             let store = try JSONDecoder().decode(TrainStore.self, from: data)
-            for train in store.trains { try TrainValidation.validateSupportedRegions(train) }
             var canonical = try Self.canonicalBytes(store, bundles: bundle)
             // Canonical bytes are a fixed point: decoding and re-exporting them changes nothing.
             let again = try Self.canonicalBytes(

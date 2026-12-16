@@ -51,6 +51,7 @@ struct RailEditingToolbar: ToolbarContent {
     var confirmTitle: Text?
     var confirmID: String?
     var canConfirm = true
+    var plainWhenDisabled = false
     var confirmShortcut: KeyboardShortcut?
     var onConfirm: (() -> Void)?
 
@@ -78,8 +79,10 @@ struct RailEditingToolbar: ToolbarContent {
             .disabled(!canConfirm)
             .optionalShortcut(confirmShortcut)
             .optionalIdentifier(confirmID)
-        if #available(iOS 26.0, *) {
-            button.buttonStyle(.glassProminent)
+        if plainWhenDisabled && !canConfirm {
+            button.buttonStyle(.plain).foregroundStyle(.primary)
+        } else if #available(iOS 26.0, *) {
+            button.buttonStyle(.glassProminent).tint(RailPalette.accent)
         } else {
             button.fontWeight(.semibold)
         }
@@ -111,10 +114,15 @@ enum RailSheetHeight {
 }
 
 extension View {
-    /// Standard sheet presentation. No-op on Mac Catalyst, where a form sheet
-    /// is a window that ignores detents (see `railHalfSheetDetents`).
-    @ViewBuilder
     func railSheet(_ height: RailSheetHeight) -> some View {
+        railSheetDetents(height)
+            .scrollContentBackground(.hidden)
+            .railMenuPresentationBackground()
+            .railMenuPresentationCornerRadius()
+    }
+
+    @ViewBuilder
+    private func railSheetDetents(_ height: RailSheetHeight) -> some View {
         #if targetEnvironment(macCatalyst)
         self
         #else

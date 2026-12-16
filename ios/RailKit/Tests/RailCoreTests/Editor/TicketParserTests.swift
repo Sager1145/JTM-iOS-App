@@ -141,59 +141,6 @@ struct TicketParserTests {
         #expect(result.fare?.value == 149_000)
     }
 
-    // MARK: KR
-
-    @Test func krKTX() {
-        let result = TicketParser.parse(
-            lines: lines([
-                "코레일 승차권", "2026.11.06 (금)", "서울 → 부산", "KTX 123", "10:30 → 13:10",
-                "5호차 12A", "일반실", "₩59,800", "발매일 2026.10.30",
-            ]),
-            region: .kr)
-        #expect(result.origin?.value == "서울")
-        #expect(result.destination?.value == "부산")
-        #expect(result.date?.value == TicketDate(year: 2026, month: 11, day: 6))
-        #expect(result.departureTime?.value == ServiceClockTime(dayOffset: 0, hour: 10, minute: 30))
-        #expect(result.serviceName?.value == "KTX")
-        #expect(result.serviceNumber?.value == "123")
-        #expect(result.car?.value == "5")
-        #expect(result.seat?.value == "12A")
-        #expect(result.seatClass?.value == "일반실")
-        #expect(result.fare?.value == 59_800)
-        #expect(result.currency?.value == "KRW")
-        #expect(result.kind?.value == .seatReservation)
-    }
-
-    @Test func krLabelsAndHangulDate() {
-        let result = TicketParser.parse(
-            lines: lines([
-                "승차일 2026년 11월 6일", "출발 서울역 10:30", "도착 동대구역", "KTX-산천 401",
-                "7호차 좌석 3B", "특실", "￦87,800",
-            ]),
-            region: .kr)
-        #expect(result.origin?.value == "서울")
-        #expect(result.destination?.value == "동대구")
-        #expect(result.date?.value == TicketDate(year: 2026, month: 11, day: 6))
-        #expect(result.departureTime?.value == ServiceClockTime(dayOffset: 0, hour: 10, minute: 30))
-        #expect(result.serviceName?.value == "KTX-산천")
-        #expect(result.serviceNumber?.value == "401")
-        #expect(result.car?.value == "7")
-        #expect(result.seat?.value == "3B")
-        #expect(result.seatClass?.value == "특실")
-        #expect(result.fare?.value == 87_800)
-    }
-
-    @Test func krInlineTimesOnRouteLine() {
-        let result = TicketParser.parse(
-            lines: lines(["서울 10:30 → 부산 13:10", "KTX123", "12호차 5C"]), region: .kr)
-        #expect(result.origin?.value == "서울")
-        #expect(result.destination?.value == "부산")
-        #expect(result.departureTime?.value == ServiceClockTime(dayOffset: 0, hour: 10, minute: 30))
-        #expect(result.serviceNumber?.value == "123")
-        #expect(result.car?.value == "12")
-        #expect(result.seat?.value == "5C")
-    }
-
     // MARK: arrival time
 
     @Test func jpArrivalIsReadFromTheChakuMarker() {
@@ -226,12 +173,4 @@ struct TicketParserTests {
         #expect(arrived.arrivalTime?.value == ServiceClockTime(dayOffset: 0, hour: 12, minute: 20))
     }
 
-    @Test func krArrivalIsReadFromTheDochakMarker() {
-        let ticket = TicketParser.parse(
-            lines: lines(["서울 → 부산", "KTX 101", "출발 08:00", "도착 10:37"]), region: .kr)
-        #expect(ticket.departureTime?.value == ServiceClockTime(dayOffset: 0, hour: 8, minute: 0))
-        #expect(ticket.arrivalTime?.value == ServiceClockTime(dayOffset: 0, hour: 10, minute: 37))
-        let spoken = TicketParser.parse(lines: lines(["10시 37분 도착"]), region: .kr)
-        #expect(spoken.arrivalTime?.value == ServiceClockTime(dayOffset: 0, hour: 10, minute: 37))
-    }
 }

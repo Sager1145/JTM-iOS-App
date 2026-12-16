@@ -17,6 +17,18 @@ public enum AppControl {
     public static let rootFolderName = "RailMapAppControl"
     /// Launch environment key that starts the inbox poller.
     public static let pollEnvironmentKey = "RAILMAP_APP_CONTROL"
+    /// Launch environment key that opts OUT of the auto-started localhost
+    /// HTTP control server (DEBUG Mac Catalyst starts it by default).
+    public static let httpNoControlEnvironmentKey = "RAILMAP_NO_HTTP_CONTROL"
+    /// Launch environment key overriding the HTTP server's preferred port.
+    public static let httpPortEnvironmentKey = "RAILMAP_HTTP_CONTROL_PORT"
+    /// Preferred localhost port of the HTTP control server; when taken, the
+    /// server falls back to an ephemeral port and records the real one in
+    /// `ready.json`.
+    public static let httpDefaultPort = 28765
+    /// Header every HTTP control request must carry (the per-launch token
+    /// from `ready.json`).
+    public static let httpTokenHeader = "X-RailControl-Token"
     public static let inboxFolder = "inbox"
     public static let resultsFolder = "results"
     public static let screenshotsFolder = "screenshots"
@@ -281,13 +293,31 @@ public enum AppControlCommand: Equatable, Sendable {
     /// or null.
     /// `doubleTap` runs the first tap and then the double tap, as two taps in the window.
     case tapMap(AppControlMapPoint, doubleTap: Bool = false)
+    /// Read-only introspection of what is DRAWN at a point: the held Metal
+    /// frame's station markers and displaced lane centrelines (nearest first,
+    /// with distances in points), plus the nearest ride segments. Takes
+    /// `lat`+`lon` or `x`+`y`, exactly one pair (as `tapMap`), an optional
+    /// `tolerancePt` (default 30) search radius and `limit` (default 8).
+    /// Unlike `tapMap` it answers nothing and selects nothing, so it runs on
+    /// the shared store. Falls back to the network store's drawn lines and
+    /// stations when no Metal frame is held; `source` in the result says
+    /// which geometry answered.
+    case hitTest(AppControlMapPoint, tolerancePt: Double, limit: Int)
+    /// Read-only: the camera centre/zoom and the stations and lines that
+    /// intersect the visible rect in the current layout. `limit` (default
+    /// 200) caps the item lists; the counts always report the full totals.
+    case visibleFeatures(limit: Int)
+    /// Read-only: the station markers currently displayed (id, name, icon
+    /// centre lat/lon, radius, animator alpha). `limit` (default 500) caps
+    /// the list.
+    case markers(limit: Int)
 
     /// Every command name the parser accepts, for the CLI's help and tests.
     public static let names = [
         "loadSamples", "useStorage", "reloadAll", "state", "selectTrip", "focusTrip", "openEditor",
         "addTrip", "editTrip", "saveEditor", "cancelEditor", "deleteTrip", "openStats", "setHideFilter",
         "screenshot", "wait", "devtools", "exportDiagnostics", "clearRouteCaches", "memoryWarning", "setLayer",
-        "camera", "perf", "tapMap",
+        "camera", "perf", "tapMap", "hitTest", "visibleFeatures", "markers",
     ]
 
     public static let perfActions = ["start", "stop", "read"]
@@ -328,6 +358,9 @@ public enum AppControlCommand: Equatable, Sendable {
         case .camera: "camera"
         case .perf: "perf"
         case .tapMap: "tapMap"
+        case .hitTest: "hitTest"
+        case .visibleFeatures: "visibleFeatures"
+        case .markers: "markers"
         }
     }
 
@@ -341,7 +374,8 @@ public enum AppControlCommand: Equatable, Sendable {
     public var allowedOnSharedStore: Bool {
         switch self {
         case .state, .screenshot, .wait, .useStorage, .devtools, .exportDiagnostics, .memoryWarning,
-             .clearRouteCaches, .setLayer, .focusTrip, .openStats, .camera, .perf:
+             .clearRouteCaches, .setLayer, .focusTrip, .openStats, .camera, .perf,
+             .hitTest, .visibleFeatures, .markers:
             true
         case .loadSamples, .reloadAll, .selectTrip, .tapMap, .openEditor, .addTrip, .editTrip, .saveEditor,
              .cancelEditor, .deleteTrip, .setHideFilter:
@@ -391,6 +425,28 @@ public enum AppControlCommand: Equatable, Sendable {
             guard let raw = args[key] else { return value }
             guard let flag = raw.bool else { throw AppControlError.invalidArgument(key, "expected a boolean") }
             return flag
+        }
+        /// `lat`+`lon` or `x`+`y`, exactly one pair (shared by `tapMap`/`hitTest`).
+        func mapPoint() throws -> AppControlMapPoint {
+            let hasCoordinate = args["lat"] != nil || args["lon"] != nil
+            let hasView = args["x"] != nil || args["y"] != nil
+            if hasCoordinate && hasView {
+                throw AppControlError.invalidArgument("x", "give lat+lon or x+y, not both")
+            }
+            if hasView {
+                return .view(
+                    x: try double("x", in: AppControlMapPoint.viewRange),
+                    y: try double("y", in: AppControlMapPoint.viewRange))
+            }
+            guard hasCoordinate else { throw AppControlError.missingArgument("lat") }
+            return .coordinate(lat: try double("lat", in: -90...90), lon: try double("lon", in: -180...180))
+        }
+        func limit(default value: Int) throws -> Int {
+            let count = try int("limit", default: value)
+            guard (1...5000).contains(count) else {
+                throw AppControlError.invalidArgument("limit", "expected 1...5000")
+            }
+            return count
         }
         func tripSpec(requiresEndpoints: Bool) throws -> AppControlTripSpec {
             var spec = AppControlTripSpec(
@@ -514,23 +570,19 @@ public enum AppControlCommand: Equatable, Sendable {
                 throw AppControlError.invalidArgument("action", action)
             }
         case "tapMap":
-            let hasCoordinate = args["lat"] != nil || args["lon"] != nil
-            let hasView = args["x"] != nil || args["y"] != nil
-            if hasCoordinate && hasView {
-                throw AppControlError.invalidArgument("x", "give lat+lon or x+y, not both")
-            }
+            let point = try mapPoint()
             let taps = try int("tapCount", default: 1)
             guard taps == 1 || taps == 2 else { throw AppControlError.invalidArgument("tapCount", "expected 1 or 2") }
-            let doubleTap = taps == 2
-            if hasView {
-                return .tapMap(.view(
-                    x: try double("x", in: AppControlMapPoint.viewRange),
-                    y: try double("y", in: AppControlMapPoint.viewRange)), doubleTap: doubleTap)
-            }
-            guard hasCoordinate else { throw AppControlError.missingArgument("lat") }
-            return .tapMap(
-                .coordinate(lat: try double("lat", in: -90...90), lon: try double("lon", in: -180...180)),
-                doubleTap: doubleTap)
+            return .tapMap(point, doubleTap: taps == 2)
+        case "hitTest":
+            return .hitTest(
+                try mapPoint(),
+                tolerancePt: try optionalDouble("tolerancePt", in: 0...500) ?? 30,
+                limit: try limit(default: 8))
+        case "visibleFeatures":
+            return .visibleFeatures(limit: try limit(default: 200))
+        case "markers":
+            return .markers(limit: try limit(default: 500))
         case "perf":
             let action = try string("action")
             guard Self.perfActions.contains(action) else { throw AppControlError.invalidArgument("action", action) }

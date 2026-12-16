@@ -48,11 +48,10 @@ import Foundation
 ///     Hong Kong    60 of 60   median  42 m
 ///     Taiwan       49 of 60   median  34 m   (one more the service failed on)
 ///     Japan         0 of 40   the service answers nothing at all
-///     Korea         0 of 40   the service answers nothing at all
 ///
 /// Taiwan's ten are stations that service holds ONLY as the bus stop outside
 /// them — 龙泉车站(公交站), 石龟车站(公交站) — which is not the station and is
-/// refused. Japan and Korea are not a matching failure: that service returns
+/// refused. Japan is not a matching failure: that service returns
 /// `MKError.placemarkNotFound` for every query outside Greater China, the
 /// Eiffel Tower included, so there is nothing to match against and the card
 /// sends the pin. Re-run the tool from a device on another service to measure
@@ -92,7 +91,7 @@ public enum StationPlaceLink {
         /// Every spelling, most authoritative first. The package's own name
         /// leads because it is the one the local map service uses.
         public var names: [String]
-        /// The package's country code — `jp`, `tw`, `hk`, `mo`, `kr`. It
+        /// The package's country code — `jp`, `tw`, `hk`, `mo`. It
         /// decides which word for "station" a fallback query appends.
         public var country: String
 
@@ -159,20 +158,17 @@ public enum StationPlaceLink {
     /// answering nothing for some Taiwan and Hong Kong stations too — 灣仔
     /// found only Admiralty, 動物園 only the gondola — while "Wan Chai
     /// Station" and "Taipei Zoo Station" found the station itself at 18-89 m.
-    /// Korea's own packages already spell the word into the station's name
-    /// (서울역), so there is nothing a third, English query would add there.
     public static func queries(for station: Station) -> [String] {
         guard let primary = station.names.first else { return [] }
         let word = stationWord(country: station.country)
-        // Korea's packages spell the word into the station's own name (서울역),
-        // and 東京駅前 is a Japanese name that ends in one without being one.
-        // Either way a second query would ask for 서울역역.
+        // 東京駅前 is a Japanese name that ends in a station word without
+        // being one, so a second query would ask for the word twice.
         var plan = primary.hasSuffix(word) ? [primary] : [primary, primary + word]
-        let countriesWithARomajiFallback: Set<String> = ["jp", "tw", "hk", "mo", "cn"]
+        let countriesWithARomajiFallback: Set<String> = ["jp", "tw", "hk", "mo"]
         if countriesWithARomajiFallback.contains(station.country.lowercased()),
             let romaji = station.names.first(where: isLatinScript)
         {
-            // `word` is the CJK/Hangul word for "station" and is never a
+            // `word` is the CJK word for "station" and is never a
             // suffix of a Latin name, so the check has to read the Latin
             // spelling's own endings instead.
             // Whole last words only: "Costa" and "Vista" are not stations.
@@ -190,15 +186,14 @@ public enum StationPlaceLink {
 
     /// The local word for "station", appended only when the bare query failed.
     ///
-    /// Korea's 역 and Japan's 駅 are suffixes of the station's own name in both
-    /// countries' data; the Chinese-speaking regions write 站. There is no
+    /// Japan's 駅 is a suffix of the station's own name in its data; the
+    /// Chinese-speaking regions write 站. There is no
     /// entry for a country this app does not carry, and the default is 站
     /// rather than an empty string so that a sixth package added later gets a
     /// query rather than a repeat of the first one.
     public static func stationWord(country: String) -> String {
         switch country.lowercased() {
         case "jp": return "駅"
-        case "kr": return "역"
         default: return "站"
         }
     }
@@ -210,7 +205,7 @@ public enum StationPlaceLink {
     ///
     /// `nil` is a real answer and the common one outside the map service's own
     /// territory: a device on the China service returns
-    /// `MKError.placemarkNotFound` for every Japanese and Korean query it is
+    /// `MKError.placemarkNotFound` for every Japanese query it is
     /// given. The caller falls back to the coordinate pin, which is what this
     /// card sent before any of this existed — the feature can only add a
     /// better link, never take the working one away.
@@ -598,14 +593,14 @@ public enum StationPlaceLink {
 
     // MARK: - Tables
 
-    /// Written 站 in Chinese, 駅 in Japanese, 역 in Korean and "station" in
+    /// Written 站 in Chinese, 駅 in Japanese and "station" in
     /// English, with the compounds listed so the loop can take them off whole.
     /// Both scripts of every Chinese compound appear because the strip runs
     /// once before the Simplified fold and once after it.
     static let stationWords: [String] = [
         "火車站", "火车站", "車站", "车站", "地鐵站", "地铁站",
         "捷運站", "捷运站", "輕軌站", "轻轨站",
-        "站", "駅", "역", "mainstation", "railwaystation", "trainstation", "station", "stn",
+        "站", "駅", "mainstation", "railwaystation", "trainstation", "station", "stn",
     ]
 
     /// Operator marks either side glues to a station's name — 港铁金钟站 on
@@ -622,11 +617,11 @@ public enum StationPlaceLink {
         "taiwanhighspeedrail", "highspeedrail", "hsr", "lightrail",
     ]
 
-    /// What a road stop is called, in the languages the five packages are read
+    /// What a road stop is called, in the languages the shipped packages are read
     /// in. Matched against the raw name, qualifier included.
     static let roadMarkers: [String] = [
         "公交", "巴士", "公車", "公车", "客運站", "客运站",
-        "バス", "버스", "bus stop", "bus station",
+        "バス", "bus stop", "bus station",
     ]
 
     private static let openers: Set<Character> = ["(", "（", "[", "［", "【", "〔", "〈"]

@@ -261,22 +261,20 @@ struct TripNoteGeometryTests {
         #expect(TripNoteMapSnapshot(trains: [noted, plain], selectedTrainID: "t2").selectedNotes.isEmpty)
     }
 
-    @Test("badges show only with no selection, routes drawn, no playback, in scope and visible")
+    @Test("badges show only with no selection, routes drawn, in scope and visible")
     func badgeVisibility() {
         let rides = [Self.ride("r1"), Self.ride("r2", visible: false), Self.ride("r3")]
         let counts = ["r1": 2, "r2": 1, "r3": 1]
         func badges(_ snapshot: TripNoteMapSnapshot, selected: String? = nil, routes: Bool = true,
-                    playback: Bool = false,
                     inScope: @escaping (RiddenRouteStore.DrawnRide) -> Bool = { _ in true }) -> [MKAnnotation] {
             MapTripNoteLayer.annotations(snapshot, rides: rides, selectedTrainID: selected,
-                                         routesDrawn: routes, playbackActive: playback, isInScope: inScope)
+                                         routesDrawn: routes, isInScope: inScope)
         }
         let overview = TripNoteMapSnapshot(noteCounts: counts)
         let shown = badges(overview).compactMap { $0 as? TripNoteBadgeAnnotation }
         #expect(shown.map(\.rideID) == ["r1", "r3"])
         #expect(shown.first?.count == 2)
         #expect(badges(overview, routes: false).isEmpty)
-        #expect(badges(overview, playback: true).isEmpty)
         #expect(badges(overview, inScope: { $0.id != "r3" }).compactMap { ($0 as? TripNoteBadgeAnnotation)?.rideID } == ["r1"])
 
         let selectedSnapshot = TripNoteMapSnapshot(

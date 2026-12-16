@@ -46,7 +46,7 @@ public enum RouteSectionServiceEditing {
     /// use the existing adjacent-pair fallback before their ranges are mapped.
     public static func applying(
         _ info: RouteSectionServiceInfo, to train: Train,
-        fromStopIndex: Int, toStopIndex: Int
+        fromStopIndex: Int, toStopIndex: Int, selectedLineIDs: [String]? = nil
     ) -> Train {
         guard fromStopIndex >= 0, toStopIndex < train.stops.count,
               fromStopIndex < toStopIndex else { return train }
@@ -54,7 +54,7 @@ public enum RouteSectionServiceEditing {
         guard let mapping = RecordedRouteMapping(stops: train.stops, sections: sections),
               let sectionRange = mapping.sectionRange(fromStopIndex: fromStopIndex, toStopIndex: toStopIndex)
         else { return train }
-        return updating(info, train: train, sections: sections, sectionRange: sectionRange)
+        return updating(info, train: train, sections: sections, selectedLineIDs: selectedLineIDs, sectionRange: sectionRange)
     }
 
     /// Edits an existing service leg's exact physical span. Two legs can share
@@ -62,16 +62,16 @@ public enum RouteSectionServiceEditing {
     /// `toSectionIndex` is exclusive, matching JourneyServiceSections.Leg.
     public static func applying(
         _ info: RouteSectionServiceInfo, to train: Train,
-        fromSectionIndex: Int, toSectionIndex: Int
+        fromSectionIndex: Int, toSectionIndex: Int, selectedLineIDs: [String]? = nil
     ) -> Train {
         let sections = RecordedRouteMapping.editableRouteSections(for: train)
         guard fromSectionIndex >= 0, fromSectionIndex < toSectionIndex,
               toSectionIndex <= sections.count else { return train }
-        return updating(info, train: train, sections: sections, sectionRange: fromSectionIndex..<toSectionIndex)
+        return updating(info, train: train, sections: sections, selectedLineIDs: selectedLineIDs, sectionRange: fromSectionIndex..<toSectionIndex)
     }
 
     private static func updating(
-        _ info: RouteSectionServiceInfo, train: Train, sections: [RouteSection], sectionRange: Range<Int>
+        _ info: RouteSectionServiceInfo, train: Train, sections: [RouteSection], selectedLineIDs: [String]?, sectionRange: Range<Int>
     ) -> Train {
         var result = train
         var sections = sections
@@ -82,9 +82,12 @@ public enum RouteSectionServiceEditing {
             // Stable physical identities constrain the old line and operator.
             // A manual route change must not leave those constraints pointing
             // to a different corridor; number/name-only edits retain them.
-            if (sections[index].lineNames ?? []) != cleaned.lineNames
+            // nil leaves a number-only edit alone. An explicit empty
+            // selection returns just this span to automatic routing.
+            if selectedLineIDs != nil || (sections[index].lineNames ?? []) != cleaned.lineNames
                 || (sections[index].operatorNames ?? []) != cleaned.operatorNames {
-                sections[index].lineIDs = nil
+                sections[index].lineIDs = selectedLineIDs.flatMap { $0.isEmpty ? nil : $0 }
+                sections[index].sectionCodesOrigin = nil
                 sections[index].sectionCodes = nil
             }
             sections[index].lineNames = cleaned.lineNames.isEmpty ? nil : cleaned.lineNames

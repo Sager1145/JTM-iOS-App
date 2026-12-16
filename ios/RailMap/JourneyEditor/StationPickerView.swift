@@ -33,8 +33,7 @@ enum StationCatalogText {
     }
 
     static func rows(catalog: EditorCatalog, regionCode: String) -> [CatalogStationRow] {
-        let operators = Dictionary(
-            uniqueKeysWithValues: catalog.operators(in: regionCode).map { ($0.id, $0.name) })
+        let operators = catalog.operatorNames(in: regionCode)
         return catalog.stations(in: regionCode).map { station in
             CatalogStationRow(
                 station: station,
@@ -85,6 +84,16 @@ struct StationPickerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let regionCode: String
     var selectedLineIDs: Set<String> = []
+    var reachableStations: [String: Set<String>]?
+    @State private var showAllLines = false
+    private var reachable: [String: Set<String>]? { showAllLines ? nil : reachableStations }
+    private var scopedLineIDs: Set<String> { reachable.map { Set($0.keys) } ?? selectedLineIDs }
+
+    private func inScope(_ code: String, on line: String? = nil) -> Bool {
+        guard let reachable else { return true }
+        if let line { return reachable[line]?.contains(code) == true }
+        return reachableCodes.contains(code)
+    }
     var onSelect: ((CatalogStation, String?) -> Void)? = nil
     var rideDate: String? = nil
     var onSelectRetired: ((RetiredStation) -> Void)? = nil
@@ -93,6 +102,9 @@ struct StationPickerView: View {
     var onSelectWithLine: ((CatalogStation, CatalogLine?, String?) -> Void)? = nil
     /// Opened for an empty field: the cursor starts in the search box.
     var focusesSearchOnAppear = false
+    var stationAllowed: ((CatalogStation) -> Bool)? = nil
+    var preferredLineIDs: Set<String> = []
+    var allowedLineIDs: Set<String>? = nil
     /// A stop keeps free text; only its suggestions use the shared picker.
     var inlineQuery: Binding<String>? = nil
     var showsSuggestions = true
@@ -102,6 +114,8 @@ struct StationPickerView: View {
     @State private var isSearchPresented = false
     /// Company, then optionally one of its lines. Both narrow the results
     /// and the map; a line also lists its stations in route order.
+    private enum FilterList { case company, line }
+    @State private var filterList: FilterList?
     @State private var filterOperatorID: String?
     @State private var filterLineID: String?
     /// Operators of this region, most ridden first. Built once per load from
@@ -109,12 +123,8 @@ struct StationPickerView: View {
     @State private var filterOperators: [CatalogOperator] = []
     @State private var operatorLabels: [String: String] = [:]
     @State private var riddenByLine: [String: Int] = [:]
-    @State private var lineFitRevision = 0
     /// Filter results, computed once per filter change rather than per render.
     @State private var filterLines: [CatalogLine] = []
-    @State private var mapStations: [CatalogStation] = []
-    @State private var mapStationsRevision = 0
-    @State private var filterMapContent = TripMapContent()
     @State private var lineRows: [CatalogStationRow] = []
     @State private var hints = PickerHints()
     /// Recent searches typed in this picker's region, for the empty box.
@@ -138,8 +148,7 @@ struct StationPickerView: View {
     @State private var retiredByID: [String: RetiredStation] = [:]
     @State private var subtitleByCode: [String: String] = [:]
     /// Copy text per station, filled only for rows that are actually shown.
-    /// Each label scans every same-named station in the region, so computing
-    /// all of them up front was quadratic and held the picker on its spinner.
+    /// Resolve homonyms only for stations the picker actually presents.
     @State private var copyLabels = CopyLabelMemo()
     @State private var lineLabelByID: [String: String] = [:]
     @State private var didLoad = false
@@ -150,44 +159,74 @@ struct StationPickerView: View {
     private var queryBinding: Binding<String> { inlineQuery ?? $query }
     private var searchText: String { queryBinding.wrappedValue }
     private var loadToken: String {
-        "\(regionCode)|\(selectedLineIDs.sorted().joined(separator: ","))|\(rideDate ?? "")|\(onSelectRetired != nil)"
+        "\(regionCode)|\(scopedLineIDs.sorted().joined(separator: ","))|\(rideDate ?? "")|\(onSelectRetired != nil)"
     }
     /// Saved rides, to rank companies and lines by use. Optional: the picker
     /// also works where no store is in the environment.
     @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
 
-    private var operatorNames: [String: String] {
-        guard let catalog else { return [:] }
-        return Dictionary(
-            uniqueKeysWithValues: catalog.operators(in: regionCode).map { ($0.id, $0.name) })
+    @State private var reachableCodes: Set<String> = []
+
+    private func subtitle(_ station: CatalogStation, in catalog: EditorCatalog) -> String {
+        subtitleByCode[station.key.sourceCode] ?? StationLabel.text(
+            for: station, catalog: catalog, labels: lineLabelByID).qualifier
     }
 
-    private var lineGroups: [CatalogStationLineGroup] {
-        guard let catalog else { return [] }
-        return search.output.lines.compactMap { line in
-            let rows = line.hits.compactMap { hit -> CatalogStationRow? in
-                guard case .current(let key, _) = hit.subject,
-                      let station = catalog.station(key) else { return nil }
-                let detail = lineLabelByID[line.id] ?? ""
-                let caption = detail.isEmpty
-                    ? (subtitleByCode[station.key.sourceCode] ?? "")
-                    : StationLabel.caption(countryCode: regionCode.uppercased(), detail: detail)
-                let legacy = StationCatalogText.subtitle(
-                    for: station, catalog: catalog, operators: operatorNames)
-                let copy = StationReferenceResolution.copyLabel(
-                    for: station, catalog: catalog, preferredLineID: line.id)
-                return CatalogStationRow(
-                    station: station, subtitle: caption,
-                    detail: StationCatalogText.detailBeyondQualifier(legacy, qualifier: caption),
-                    copyText: copy, stationID: hit.stationID,
-                    match: search.matches[station.key.sourceCode])
-            }
-            guard !rows.isEmpty,
-                  let catalogLine = catalog.line(id: line.id, regionCode: regionCode) else { return nil }
-            return CatalogStationLineGroup(line: catalogLine, operatorID: line.operatorID,
-                                           operatorName: line.operatorName, rows: rows)
-        }
+    private func displayLine(_ line: CatalogLine) -> String {
+        guard regionCode == "jp", localization.language == .en else { return line.name }
+        return JapaneseRailNames.shared?.line(id: line.id, name: line.name) ?? line.name
     }
+
+    private struct RowRequest: Equatable {
+        let revision: Int
+        let reachable: [String: Set<String>]?
+        let needsLines: Bool
+    }
+    @State private var lineGroups: [CatalogStationLineGroup] = []
+
+    /// Compute line-specific labels once per published search. An inline
+    /// picker displays suggestions only and never needs the full directory.
+    private func prepareRows(_ request: RowRequest) async {
+        guard request.needsLines, let catalog else { lineGroups = []; return }
+        let lines = search.output.lines
+        let matches = search.matches
+        let worker = Task.detached(priority: .userInitiated) {
+            [lineLabelByID, subtitleByCode, regionCode] () -> [CatalogStationLineGroup] in
+            let names = catalog.operatorNames(in: regionCode)
+            return lines.compactMap { line in
+                guard !Task.isCancelled else { return nil }
+                let rows = line.hits.compactMap { hit -> CatalogStationRow? in
+                    guard case .current(let key, _) = hit.subject,
+                          request.reachable?[line.id]?.contains(key.sourceCode) ?? (request.reachable == nil),
+                          let station = catalog.station(key) else { return nil }
+                    let detail = lineLabelByID[line.id] ?? ""
+                    let caption = detail.isEmpty
+                        ? (subtitleByCode[key.sourceCode] ?? StationLabel.text(
+                            for: station, catalog: catalog, labels: lineLabelByID).qualifier)
+                        : StationLabel.caption(countryCode: regionCode.uppercased(), detail: detail)
+                    let legacy = StationCatalogText.subtitle(
+                        for: station, catalog: catalog, operators: names)
+                    let copy = StationReferenceResolution.copyLabel(
+                        for: station, catalog: catalog, preferredLineID: line.id)
+                    return CatalogStationRow(
+                        station: station, subtitle: caption,
+                        detail: StationCatalogText.detailBeyondQualifier(legacy, qualifier: caption),
+                        copyText: copy, stationID: hit.stationID,
+                        match: matches[station.key.sourceCode])
+                }
+                guard !rows.isEmpty,
+                      let catalogLine = catalog.line(id: line.id, regionCode: regionCode) else { return nil }
+                return CatalogStationLineGroup(line: catalogLine, operatorID: line.operatorID,
+                                               operatorName: line.operatorName, rows: rows)
+            }
+        }
+        let groups = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: { worker.cancel() }
+        guard !Task.isCancelled, request.revision == search.outputRevision else { return }
+        lineGroups = groups
+    }
+
     private var suggestions: [CatalogStationRow] {
         guard let catalog else { return [] }
         return search.output.suggestions.flatMap { hit -> [CatalogStationRow] in
@@ -198,10 +237,10 @@ struct StationPickerView: View {
                   let station = catalog.station(key) else { return [] }
             return [CatalogStationRow(
                 station: station,
-                subtitle: hit.qualifier ?? subtitleByCode[key.sourceCode] ?? "",
+                subtitle: hit.qualifier ?? subtitle(station, in: catalog),
                 copyText: copyLabels.label(for: station, catalog: catalog),
                 stationID: hit.stationID, match: search.matches[key.sourceCode])]
-        }
+        }.filter { inScope($0.station.key.sourceCode) }
     }
 
     /// Line rows for a complex that contains more than one company station.
@@ -218,7 +257,7 @@ struct StationPickerView: View {
                       let station = catalog.station(key) else { continue }
                 rows.append(CatalogStationRow(
                     station: station,
-                    subtitle: qualifier ?? subtitleByCode[key.sourceCode] ?? "",
+                    subtitle: qualifier ?? subtitle(station, in: catalog),
                     copyText: copyLabels.label(for: station, catalog: catalog),
                     stationID: stationID, match: search.matches[key.sourceCode]))
             }
@@ -241,6 +280,12 @@ struct StationPickerView: View {
             return $0.id < $1.id
         }
     }
+    private var rowRequest: RowRequest {
+        RowRequest(revision: search.outputRevision, reachable: reachable,
+                   needsLines: didLoad && inlineQuery == nil
+                       && (isSearching || (filterOperatorID == nil && onSelectWithLine == nil)))
+    }
+
     private var isSearching: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -257,16 +302,23 @@ struct StationPickerView: View {
             } else {
                 browser
                     .navigationTitle(localization.text("ios.editor.chooseStation"))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: queryBinding, isPresented: $isSearchPresented,
+                    .railInlineNavigation()
+                    .railPageSearch(text: queryBinding, isPresented: $isSearchPresented,
                                 placement: .navigationBarDrawer(displayMode: .always),
-                                prompt: Text(localization.text("ios.editor.stationSearch")))
-                    .onSubmit(of: .search) { readHints(latestResponse ?? search.output.response, submitted: true) }
+                                prompt: Text(localization.text("ios.newTrip.searchBoth"))) {
+                        readHints(latestResponse ?? search.output.response, submitted: true)
+                    }
                     .task { if focusesSearchOnAppear { isSearchPresented = true } }
             }
         }
         .task(id: loadToken) { await load() }
+        .task(id: rowRequest) { await prepareRows(rowRequest) }
+        .onChange(of: reachableStations, initial: true) { _, stations in
+            reachableCodes = stations?.values.reduce(into: Set<String>()) { $0.formUnion($1) } ?? []
+            refreshFilterState()
+        }
         .onChange(of: searchText) { _, needle in
+            filterList = nil
             search.apply(query: needle, companyName: nil)
             if needle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { hints = PickerHints() }
         }
@@ -275,10 +327,7 @@ struct StationPickerView: View {
             readHints(response)
         }
         .onChange(of: filterOperatorID) { _, _ in refreshFilterState() }
-        .onChange(of: filterLineID) { _, _ in
-            lineFitRevision += 1
-            refreshFilterState()
-        }
+        .onChange(of: filterLineID) { _, _ in refreshFilterState() }
         .onDisappear { search.cancel() }
     }
 
@@ -289,64 +338,69 @@ struct StationPickerView: View {
             ProgressView()
         } else {
             VStack(spacing: 0) {
-                if !isSearching { mapHeader }
+                if reachableStations != nil {
+                    Toggle(localization.text("ios.newTrip.allNetworks"), isOn: $showAllLines)
+                        .font(.subheadline)
+                        .padding(.horizontal, RailSpacing.screenInset)
+                        .frame(minHeight: RailSize.touch)
+                        .accessibilityIdentifier("newTripShowAllLines")
+                        .onChange(of: showAllLines) { _, _ in
+                            filterOperatorID = nil
+                            filterLineID = nil
+                            filterList = nil
+                        }
+                }
                 filterChips
-                list
+                results.tripEntryForm()
             }
+            .railAnimation(RailMotion.enter, value: filterList, reduceMotion: reduceMotion)
         }
     }
 
-    /// The same map the journey editor uses: zoom in and tap a station.
-    private var mapHeader: some View {
-        TripMapView(
-            regionCode: regionCode,
-            stations: mapStations,
-            content: filterMapContent,
-            reduceMotion: reduceMotion,
-            onStation: { station in
-                recordPick(station)
-                if let onSelectWithLine { onSelectWithLine(station, nil, nil) }
-                else { onSelect?(station, nil) }
-                dismiss()
-            },
-            onRoute: { _ in },
-            onBackground: {},
-            onZoomChange: { _ in },
-            onRegionChange: { rect in search.setSignals(visibleRegion: rect) },
-            showsAllStations: filterOperatorID != nil,
-            stationsRevision: mapStationsRevision)
-            .overlay(alignment: .top) {
-                Text(localization.text("ios.newTrip.pickOnMap", fallback: "Tap a station on the map, or search"))
-                    .font(.footnote.weight(.medium)) // ui-token-ok: map overlay hint
-                    .padding(.horizontal, RailSpacing.s12)
-                    .padding(.vertical, RailSpacing.s8)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.top, RailSpacing.s8)
-                    .allowsHitTesting(false)
+    // Keep list margins local. The horizontal chips own their own insets.
+    @ViewBuilder private var results: some View {
+        switch filterList {
+        case .company:
+            List(filterOperators, id: \.id) { company in
+                filterOption(operatorLabel(company), selected: company.id == filterOperatorID) {
+                    filterOperatorID = company.id
+                    filterLineID = nil
+                    filterList = nil
+                }
             }
-            .frame(height: 220) // ui-token-ok: map viewport height
-            .accessibilityIdentifier("stationPickerMap")
+        case .line:
+            List(filterLines, id: \.id) { line in
+                filterOption(displayLine(line), selected: line.id == filterLineID) {
+                    filterLineID = line.id
+                    filterList = nil
+                }
+            }
+        case nil:
+            list
+        }
     }
 
     private var list: some View {
-            List {
+            let retiredStations = self.retiredStations
+            return List {
                 if let line = filterLineID.flatMap({ catalog?.line(id: $0, regionCode: regionCode) }), !isSearching {
-                    Section(line.name) {
+                    Section(displayLine(line)) {
                         ForEach(lineRows) { row in stationButton(row, line: line) }
                     }
                 } else if isSearching {
-                    ForEach(filteredLineGroups) { group in
+                    let groups = filteredLineGroups
+                    ForEach(groups) { group in
                         Section {
                             ForEach(group.rows) { row in stationButton(row, line: group.line) }
                         } header: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(group.operatorName)
-                                Text(group.line.name).font(.caption)
+                                Text(displayLine(group.line)).font(.caption)
                             }
                         }
                     }
                     ForEach(retiredStations) { station in retiredStationButton(station) }
-                    if filteredLineGroups.isEmpty && retiredStations.isEmpty {
+                    if groups.isEmpty && retiredStations.isEmpty {
                         Text(localization.text("ios.editor.stationUnmatched")).foregroundStyle(.secondary)
                     }
                 } else if onSelectWithLine != nil, filterOperatorID == nil {
@@ -359,7 +413,7 @@ struct StationPickerView: View {
                         // The company's lines: choosing one lists its stations in order.
                         ForEach(filterLines, id: \.id) { line in
                             Button { filterLineID = line.id } label: {
-                                Text(line.name).frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
+                                Text(displayLine(line)).frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
                             }
                             .accessibilityIdentifier("stationPickerFilterLine-\(line.id)")
                         }
@@ -368,12 +422,12 @@ struct StationPickerView: View {
                         Section(company.name) {
                             ForEach(company.lines) { group in
                                 NavigationLink {
-                                    StationLinePickerView(title: group.line.name, rows: group.rows,
+                                    StationLinePickerView(title: displayLine(group.line), rows: group.rows,
                                                           accessibilityPrefix: accessibilityPrefix) { row in
                                         select(row, line: group.line)
                                     }
                                 } label: {
-                                    Text(group.line.name).frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
+                                    Text(displayLine(group.line)).frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
                                 }
                                 .accessibilityIdentifier("rideEditorStationLine-\(group.line.id)")
                             }
@@ -392,7 +446,14 @@ struct StationPickerView: View {
 
     /// Search results on the chosen company's lines, or on the chosen line.
     private var filteredLineGroups: [CatalogStationLineGroup] {
-        guard let filterOperatorID else { return lineGroups }
+        let groups = companyFilteredLineGroups
+        guard !preferredLineIDs.isEmpty else { return groups }
+        return groups.filter { preferredLineIDs.contains($0.line.id) }
+            + groups.filter { !preferredLineIDs.contains($0.line.id) }
+    }
+
+    private var companyFilteredLineGroups: [CatalogStationLineGroup] {
+        guard filterOperatorID != nil else { return lineGroups }
         let lineIDs = filterLineID.map { Set([$0]) } ?? Set(filterLines.map(\.id))
         return lineGroups.filter { lineIDs.contains($0.line.id) }
     }
@@ -404,9 +465,6 @@ struct StationPickerView: View {
     /// Recomputes what the filters show. Runs when a filter changes.
     private func refreshFilterState() {
         filterLines = computeFilterLines()
-        mapStations = computeMapStations()
-        mapStationsRevision += 1
-        filterMapContent = computeFilterMapContent()
         lineRows = filterLineID.flatMap { catalog?.line(id: $0, regionCode: regionCode) }.map(lineStationRows) ?? []
     }
 
@@ -414,7 +472,7 @@ struct StationPickerView: View {
     private func computeFilterLines() -> [CatalogLine] {
         guard let filterOperatorID, let catalog else { return [] }
         return catalog.lines(operatorID: filterOperatorID)
-            .filter { $0.regionCode == regionCode }
+            .filter { $0.regionCode == regionCode && (reachable == nil || reachable?[$0.id] != nil) }
             .sorted {
                 let lhs = riddenByLine[$0.id] ?? 0
                 let rhs = riddenByLine[$1.id] ?? 0
@@ -432,36 +490,13 @@ struct StationPickerView: View {
         return catalog.memberships(lineID: line.id, regionCode: regionCode)
             .sorted { $0.sequence < $1.sequence }
             .compactMap { membership in
-                guard seen.insert(membership.stationKey).inserted,
+                guard inScope(membership.stationKey.sourceCode, on: line.id), seen.insert(membership.stationKey).inserted,
                       let station = catalog.station(membership.stationKey) else { return nil }
                 return CatalogStationRow(
-                    station: station, subtitle: subtitleByCode[station.key.sourceCode] ?? "",
+                    station: station, subtitle: subtitle(station, in: catalog),
                     copyText: copyLabels.label(for: station, catalog: catalog),
                     stationID: nil)
             }
-    }
-
-    /// Stations the map offers: the chosen line's, the company's, or all.
-    private func computeMapStations() -> [CatalogStation] {
-        guard let catalog, let filterOperatorID else { return allStations }
-        let lineIDs = filterLineID.map { [$0] } ?? catalog.lines(operatorID: filterOperatorID).map(\.id)
-        var seen: Set<StationKey> = []
-        return lineIDs.flatMap { catalog.memberships(lineID: $0, regionCode: regionCode) }
-            .compactMap { seen.insert($0.stationKey).inserted ? catalog.station($0.stationKey) : nil }
-    }
-
-    /// The chosen line drawn through its stations, so the camera frames it.
-    private func computeFilterMapContent() -> TripMapContent {
-        guard let catalog, let filterLineID else { return TripMapContent() }
-        let coordinates = catalog.memberships(lineID: filterLineID, regionCode: regionCode)
-            .sorted { $0.sequence < $1.sequence }
-            .map { AppleMapDatum.display(Coordinate(lon: $0.longitude, lat: $0.latitude), country: regionCode).clLocation }
-        guard coordinates.count >= 2 else { return TripMapContent() }
-        let route = TripMapContent.Route(
-            id: filterLineID,
-            pieces: [.init(coordinates: coordinates, colorHex: nil, isConnector: false)],
-            isSelected: false)
-        return TripMapContent(routes: [route], marks: [], fitRevision: lineFitRevision)
     }
 
     /// Filters and corrections the shared engine read from the text. Only the
@@ -480,7 +515,7 @@ struct StationPickerView: View {
             hints = PickerHints()
             return
         }
-        let operatorIDs = Set(catalog.operators(in: regionCode).map(\.id))
+        let operatorIDs = catalog.operatorNames(in: regionCode).keys
         func known(_ filters: [SearchFilter]) -> [PickerHints.Filter] {
             filters.compactMap { filter in
                 switch filter.entity.kind {
@@ -497,7 +532,7 @@ struct StationPickerView: View {
         var applied = known(response.parsed.applied)
         var suggested = known(response.parsed.suggested)
         if !selectedLineIDs.isEmpty {
-            let selectedLines = catalog.lines(in: regionCode).filter { selectedLineIDs.contains($0.id) }
+            let selectedLines = selectedLineIDs.compactMap { catalog.line(id: $0, regionCode: regionCode) }
             let allowedOperators = Set(selectedLines.flatMap(\.operatorIDs))
             func allowed(_ filter: PickerHints.Filter) -> Bool {
                 switch filter.kind {
@@ -617,7 +652,8 @@ struct StationPickerView: View {
 
     /// The empty box's stations: recent picks, the most ridden, the visible map, then hubs.
     @ViewBuilder private var suggestedSection: some View {
-        if filterOperatorID == nil, !suggestions.isEmpty {
+        let suggestions = filterOperatorID == nil ? self.suggestions : []
+        if !suggestions.isEmpty {
             Section {
                 ForEach(suggestions) { row in stationButton(row) }
             } header: {
@@ -627,6 +663,7 @@ struct StationPickerView: View {
                     if recentSearches.isEmpty, recentPickCount > 0 {
                         Button(localization.text("ios.search.clearRecent", fallback: "Clear"), action: clearRecents)
                             .textCase(nil)
+                            .buttonStyle(.railTertiary)
                             .accessibilityIdentifier("stationPickerRecentClear")
                     }
                 }
@@ -639,33 +676,25 @@ struct StationPickerView: View {
         if !filterOperators.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: RailSpacing.s8) {
-                    Menu {
-                        ForEach(filterOperators, id: \.id) { op in
-                            Button(operatorLabel(op)) {
-                                filterOperatorID = op.id
-                                filterLineID = nil
-                            }
-                        }
-                    } label: {
+                    Button { filterList = filterList == .company ? nil : .company } label: {
                         chip(filterOperators.first { $0.id == filterOperatorID }.map(operatorLabel)
                              ?? localization.text("ios.newTrip.filterCompany", fallback: "Company"),
-                             active: filterOperatorID != nil)
+                             active: filterOperatorID != nil, expanded: filterList == .company)
                     }
+                    .buttonStyle(RailPressStyle())
                     .accessibilityIdentifier("stationPickerCompanyFilter")
                     if filterOperatorID != nil, !filterLines.isEmpty {
-                        Menu {
-                            ForEach(filterLines, id: \.id) { line in
-                                Button(line.name) { filterLineID = line.id }
-                            }
-                        } label: {
+                        Button { filterList = filterList == .line ? nil : .line } label: {
                             chip(filterLines.first { $0.id == filterLineID }?.name
                                  ?? localization.text("ios.newTrip.filterLine", fallback: "Line"),
-                                 active: filterLineID != nil)
+                                 active: filterLineID != nil, expanded: filterList == .line)
                         }
+                        .buttonStyle(RailPressStyle())
                         .accessibilityIdentifier("stationPickerLineFilter")
                     }
                     if filterOperatorID != nil {
                         Button {
+                            filterList = nil
                             filterOperatorID = nil
                             filterLineID = nil
                             // A filter the search applied gives its words back.
@@ -695,23 +724,42 @@ struct StationPickerView: View {
         }
     }
 
-    private func chip(_ title: String, active: Bool) -> some View {
+    private func filterOption(_ label: String, selected: Bool, apply: @escaping () -> Void) -> some View {
+        Button(action: apply) {
+            HStack {
+                Text(label)
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true) }
+            }
+            .frame(minHeight: RailSize.touch)
+            .contentShape(.rect)
+        }
+        .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func chip(_ title: String, active: Bool, expanded: Bool = false) -> some View {
         HStack(spacing: RailSpacing.s4) {
             Text(title).lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.semibold))
+                .rotationEffect(.degrees(expanded ? 180 : 0))
+                .animation(reduceMotion ? nil : RailMotion.selection, value: expanded)
         }
         .font(.subheadline.weight(active ? .semibold : .regular))
         .padding(.horizontal, RailSpacing.s12)
-        .padding(.vertical, RailSpacing.s8)
-        .foregroundStyle(active ? Color.white : Color.primary)
-        .background(active ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
-        .frame(minHeight: RailSize.touch)
+        .padding(.vertical, WorkspaceMenuMetrics.compactButtonVerticalInset)
+        .frame(minHeight: RailSize.compactControl)
+        .foregroundStyle(Color.primary)
+        .railMenuControlSurface(in: Capsule(), isActive: active || expanded)
+        .railMinimumTouchTarget()
     }
 
     /// Operators with lines here, ranked by how often the reader rode them.
     /// Labels come from the operator registry, the app's one display-name path.
-    private func prepareFilters(catalog: EditorCatalog) {
-        let operators = catalog.operators(in: regionCode).filter { !catalog.lines(operatorID: $0.id).isEmpty }
+    private func prepareFilters(catalog: EditorCatalog, rideCounts: [SearchEntityID: Int]) {
+        let allOperators = catalog.operators(in: regionCode)
+        let operators = allOperators.filter { !catalog.lines(operatorID: $0.id).isEmpty }
         let identity = RegistryIdentityCache.identity(forRegion: regionCode)
         var labels: [String: String] = [:]
         if let identity {
@@ -723,9 +771,7 @@ struct StationPickerView: View {
             }
         }
         var byLine: [String: Int] = [:]
-        for train in itineraries?.loaded?.trains ?? [] where (train.region ?? regionCode) == regionCode {
-            for id in Set((train.routeSections ?? []).flatMap { $0.lineIDs ?? [] }) { byLine[id, default: 0] += 1 }
-        }
+        for (entity, count) in rideCounts where entity.kind == .line { byLine[entity.id] = count }
         var byOperator: [String: Int] = [:]
         for op in operators {
             byOperator[op.id] = catalog.lines(operatorID: op.id).reduce(0) { $0 + (byLine[$1.id] ?? 0) }
@@ -747,10 +793,11 @@ struct StationPickerView: View {
 
     private func load() async {
         let regionCode = regionCode
-        let lineIDs = selectedLineIDs
+        let lineIDs = scopedLineIDs
         let rideDate = rideDate
         let includesRetired = onSelectRetired != nil && rideDate?.isEmpty == false
         let sourceCatalog = sourceCatalog
+        let needsAllQualifiers = onLoad != nil
         let loadID = search.beginLoad()
         didLoad = false
         loadError = nil
@@ -773,9 +820,7 @@ struct StationPickerView: View {
         let recent = StationPickerRecents.load(regionCode: regionCode, defaults: preferences)
         recentSearches = RecentSearchStore.load(.stationPicker, regionCode: regionCode, defaults: preferences)
         recentPickCount = recent.count
-        let rideCounts = StationPickerRecents.rideCounts(
-            trains: itineraries?.loaded?.trains ?? [], regionCode: regionCode)
-        search.setSignals(recentPicks: recent, rideCounts: rideCounts)
+        let trains = itineraries?.loaded?.trains ?? []
         if sourceCatalog == nil {
             SharedSearchEngine.shared.prepare(regionCode: regionCode, readings: readings)
         }
@@ -783,6 +828,7 @@ struct StationPickerView: View {
             regionCode: regionCode, rideDate: rideDate, lineIDs: lineIDs, includesRetired: includesRetired)
         do {
             let loaded = try await Task.detached(priority: .userInitiated) {
+                let rideCounts = StationPickerRecents.rideCounts(trains: trains, regionCode: regionCode)
                 let catalog = try sourceCatalog ?? loadCatalog(for: region)
                 // One index per region, shared with the line search. An injected
                 // catalog is not the bundled one, so it gets its own index.
@@ -798,16 +844,17 @@ struct StationPickerView: View {
                 let output = index.search(first, retired: directory)
                 let labels = StationLabel.lineLabels(in: catalog, regionCode: regionCode)
                 var qualifiers: [String: String] = [:]
-                for station in catalog.stations(in: regionCode) {
+                for station in needsAllQualifiers ? catalog.stations(in: regionCode) : [] {
                     qualifiers[station.key.sourceCode] = StationLabel.text(
                         for: station, catalog: catalog, labels: labels).qualifier
                 }
                 let openRetired = index.eligibleRetired(directory, rideDate: rideDate, lineIDs: lineIDs)
-                return (catalog, index, directory, output, qualifiers, openRetired, labels)
+                return (catalog, index, directory, output, qualifiers, openRetired, labels, rideCounts)
             }.value
             guard !Task.isCancelled, search.acceptsLoad(loadID),
                   search.install(index: loaded.1, retired: loaded.2, request: request,
                                  output: loaded.3, loadID: loadID) else { return }
+            search.setSignals(recentPicks: recent, rideCounts: loaded.7)
             catalog = loaded.0
             allStations = loaded.0.stations(in: regionCode)
             retiredByID = Dictionary(loaded.2.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -815,7 +862,7 @@ struct StationPickerView: View {
             lineLabelByID = loaded.6
             onLoad?(loaded.0, loaded.5, loaded.4)
             didLoad = true
-            prepareFilters(catalog: loaded.0)
+            prepareFilters(catalog: loaded.0, rideCounts: loaded.7)
             refreshFilterState()
             if isSearching { search.apply(query: searchText, companyName: nil) }
         } catch {
@@ -824,9 +871,16 @@ struct StationPickerView: View {
         }
     }
 
+    private func accepts(_ station: CatalogStation, line: CatalogLine?) -> Bool {
+        guard inScope(station.key.sourceCode, on: line?.id) else { return false }
+        if let allowedLineIDs, let line, !allowedLineIDs.contains(line.id) { return false }
+        return stationAllowed?(station) != false
+    }
+
     private func stationButton(_ row: CatalogStationRow, line: CatalogLine? = nil) -> some View {
         Button { select(row, line: line) } label: { CatalogStationLabel(row: row) }
             .buttonStyle(RailRowPressStyle(cornerRadius: 0))
+            .disabled(!accepts(row.station, line: line))
             .accessibilityIdentifier(stationIdentifier(row.station, line: line))
     }
     private func stationIdentifier(_ station: CatalogStation, line: CatalogLine?) -> String {
@@ -849,6 +903,7 @@ struct StationPickerView: View {
         recentPickCount = recent.count
     }
     private func select(_ row: CatalogStationRow, line: CatalogLine? = nil) {
+        guard accepts(row.station, line: line) else { return }
         recordPick(row.station)
         if isSearching, inlineQuery == nil {
             recentSearches = RecentSearchStore.record(
@@ -897,6 +952,7 @@ struct RetiredStationLabel: View {
 }
 
 private struct CatalogStationLabel: View {
+    @Environment(DisplaySettings.self) private var displaySettings: DisplaySettings?
     @Environment(AppLocalization.self) private var localization
     let row: CatalogStationRow
 
@@ -927,14 +983,7 @@ private struct CatalogStationLabel: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
         .contextMenu {
-            Button {
-                StationQualifierCopy.copy(full)
-            } label: {
-                Label(localization.text("ios.editor.copyStation", fallback: "Copy"), systemImage: "doc.on.doc")
-            }
-            ShareLink(item: full) {
-                Label(localization.text("ios.share", fallback: "Share"), systemImage: "square.and.arrow.up")
-            }
+            StationCopyShareMenuItems(full)
         }
     }
 
@@ -978,7 +1027,8 @@ private struct CatalogStationLabel: View {
     private var caption: String {
         BracketedStationText.secondary(
             officialName: row.station.name, regionCode: row.station.key.regionCode,
-            qualifier: row.subtitle, localization: localization)
+            qualifier: row.subtitle, localization: localization,
+            includeCountryCode: displaySettings?.showStationCountryCode ?? false)
     }
 
     private var full: String {
@@ -1010,7 +1060,7 @@ private struct StationLinePickerView: View {
             .accessibilityIdentifier("\(accessibilityPrefix)-\(row.station.key.sourceCode)")
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
     }
 }
 
@@ -1052,10 +1102,12 @@ struct StationQualifierCaption: View {
     var text: String
 
     var body: some View {
-        Text(text)
-            .railText(.tertiary)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
+        if !text.isEmpty {
+            Text(text)
+                .railText(.tertiary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

@@ -515,15 +515,7 @@ extension CompactPackage {
                     nameRoma: line.nameRoma,
                     operatorName: line.operator,
                     operatorShort: line.operatorShort,
-                    stations: line.stations.map { station in
-                        EditorCatalogStationSource(
-                            sourceCode: station.id,
-                            name: station.name,
-                            nameRoma: station.nameRoma,
-                            longitude: station.coordinate.lon,
-                            latitude: station.coordinate.lat
-                        )
-                    },
+                    stations: line.stations.map(EditorCatalogStationSource.init),
                     lineCode: line.lineCode,
                     rank: line.rank
                 )

@@ -105,6 +105,7 @@ struct StationCardView: View {
     @Environment(\.popupHost) private var popupHost
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var card: StationCard
     var network: RailNetworkStore
@@ -265,9 +266,8 @@ struct StationCardView: View {
                 .scrollContentBackground(.hidden)
                 .accessibilityIdentifier("stationDetailsList")
             }
-            .background(Color.railMenuBackground)
             .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(item: $shareRequest) { request in
@@ -356,7 +356,7 @@ struct StationCardView: View {
         pendingLineFocus = rect
         #if !targetEnvironment(macCatalyst)
         if popupHost != .panel {
-        withAnimation(RailMotion.spring) {
+        withAnimation(RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)) {
             detailDetent = dynamicTypeSize.isAccessibilitySize ? .large
                 : .height(WorkspaceMenuMetrics.journeyCompactHeight)
         }

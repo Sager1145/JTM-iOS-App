@@ -635,11 +635,16 @@ struct StationsParityTests {
     @Test("the fixture covers every name the app has to resolve")
     func coverage() throws {
         let fixture = try Self.fixture()
-        #expect(Set(fixture.countries.map(\.country)) == Set(PortFixtures.countries))
+        // Only supported regions are exercised; fixture rows for retired
+        // regions describe packages and stores that no longer ship.
+        let summaries = fixture.countries.filter {
+            PortFixtures.countries.contains($0.country)
+        }
+        #expect(Set(summaries.map(\.country)) == Set(PortFixtures.countries))
 
         var packageNames = 0
         var storeNames = 0
-        for summary in fixture.countries {
+        for summary in summaries {
             let features = try Self.collection(summary.country).features.count
             #expect(features == summary.features, "\(summary.country)")
             let names = Set(
@@ -651,7 +656,7 @@ struct StationsParityTests {
             packageNames += summary.packageNames
             // Compare the actual stores rather than a historical minimum that
             // included unsupported generated pass-through calls.
-            let storeCountries: Set<String> = ["jp", "tw", "hk", "mo", "kr"]
+            let storeCountries: Set<String> = ["jp", "tw", "hk", "mo"]
             if storeCountries.contains(summary.country) {
                 struct Store: Decodable { let trains: [Fixture.TrainShape] }
                 let suffix = summary.country == "jp" ? "" : "-\(summary.country)"
@@ -671,8 +676,8 @@ struct StationsParityTests {
             }
             storeNames += summary.storeNames
         }
-        // The supported five-package name census stays exact.
-        #expect(packageNames == 10_364)
+        // The supported four-package name census stays exact.
+        #expect(packageNames == 9_264)
         #expect(fixture.sharedNames.count == 33)
 
         // Every bare-name query in the fixture is one of those names, one of
@@ -686,7 +691,7 @@ struct StationsParityTests {
 
     @Test(
         "the JSONSerialization reader answers what the Decodable conformance answers",
-        arguments: ["jp", "tw", "hk", "mo", "kr"])
+        arguments: ["jp", "tw", "hk", "mo"])
     func loadMatchesTheDecodableConformance(country: String) throws {
         // `FeatureCollection.load` reads through `JSONSerialization` because
         // the `Decodable` path spends most of its time throwing and discarding

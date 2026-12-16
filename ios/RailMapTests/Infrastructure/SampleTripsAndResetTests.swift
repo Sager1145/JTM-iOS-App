@@ -132,8 +132,8 @@ struct SampleTripsAndResetTests {
     @Test func everyBundledSampleIsKnownToTheRemoval() {
         // The removal matches ids read from these resources; a sample missing
         // from `Sample.all` would be impossible to remove.
-        #expect(RideLibrary.Sample.all.count == 7)
-        #expect(Set(RideLibrary.Sample.all.map(\.resource)).count == 7)
+        #expect(RideLibrary.Sample.all.count == 6)
+        #expect(Set(RideLibrary.Sample.all.map(\.resource)).count == 6)
     }
 
     @Test func resetToDefaultsChangesExactlyTheFieldsTheFooterNames() throws {

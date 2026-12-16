@@ -74,7 +74,10 @@ public enum RailwayRouteChoices {
     }
 
     static func permits(_ line: CompactPackage.Line, trainType: String?,
-                        admissionContext: AdmissionContext? = nil) -> Bool {
+                        admissionContext: AdmissionContext? = nil, policy: JapanRoutePolicy? = nil) -> Bool {
+        if let policy {
+            return (admissionContext?.permits(line) ?? line.isTraversableForSearch) && policy.permits(line)
+        }
         let type = (trainType ?? "local").lowercased()
         let highSpeed = ["highspeed", "high speed", "high-speed", "shinkansen", "新幹線", "新干线", "高速"]
             .contains { type.contains($0) }

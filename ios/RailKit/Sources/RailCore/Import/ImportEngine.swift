@@ -577,30 +577,7 @@ public enum ImportEngine {
                     selectFirstTrain: false)
                 return Result(count: 0, ids: [])
             }
-            let total = rows.count
-            resetTrainStoreForProgressiveLoad()
-            emit(.progressBar(count: 0, total: total, label: MessageKey.prepare))
-            // The sink, not `self`: `onProgress` is an optional closure
-            // parameter and therefore escaping, and an escaping closure may
-            // not capture the mutable `self` of a mutating method.
-            let sink = onEvent
-            let appendedIDs = try runProgressiveAppend(
-                source: .trains(rows),
-                persistEachStep: options.persistEachStep,
-                finalRender: false
-            ) { progress in
-                sink?(
-                    .progressBar(
-                        count: progress.count, total: progress.total, label: MessageKey.loading))
-            }
-            try finalizeProgressiveLoad(
-                appendedIDs,
-                finalPersist: options.finalPersist,
-                showAllDates: options.showAllDates,
-                selectFirstTrain: options.selectFirstTrain)
-            emit(.progressBar(count: total, total: total, label: MessageKey.done))
-            emit(.status(label: MessageKey.restoredAll, tone: "ok"))
-            return Result(count: appendedIDs.count, ids: appendedIDs)
+            return try replaceRows(.trains(rows), options: options)
         }
 
         /// `replaceTrainStoreFromPartsProgressive` — the static deploy's
@@ -630,6 +607,11 @@ public enum ImportEngine {
                 importInProgress = false
                 emit(.finished)
             }
+            return try replaceRows(.parts(total: total, fetch: fetchPart), options: options)
+        }
+
+        private mutating func replaceRows(_ source: Source, options: ReplaceOptions) throws -> Result {
+            let total = source.total
             resetTrainStoreForProgressiveLoad()
             emit(.progressBar(count: 0, total: total, label: MessageKey.prepare))
             // The sink, not `self`: `onProgress` is an optional closure
@@ -637,7 +619,7 @@ public enum ImportEngine {
             // not capture the mutable `self` of a mutating method.
             let sink = onEvent
             let appendedIDs = try runProgressiveAppend(
-                source: .parts(total: total, fetch: fetchPart),
+                source: source,
                 persistEachStep: options.persistEachStep,
                 finalRender: false
             ) { progress in
@@ -650,12 +632,13 @@ public enum ImportEngine {
                 finalPersist: options.finalPersist,
                 showAllDates: options.showAllDates,
                 selectFirstTrain: options.selectFirstTrain)
-            let skipped = total - appendedIDs.count
+            let skipped: Bool
+            if case .parts = source { skipped = total != appendedIDs.count } else { skipped = false }
             // The bar's own arguments are (total, total); it is the message
             // parameter that counts what arrived, which is why the count is
             // also on the ``Result`` for the shell to interpolate.
             emit(.progressBar(count: total, total: total, label: MessageKey.done))
-            emit(.status(label: MessageKey.restoredAll, tone: skipped != 0 ? "warn" : "ok"))
+            emit(.status(label: MessageKey.restoredAll, tone: skipped ? "warn" : "ok"))
             return Result(count: appendedIDs.count, ids: appendedIDs)
         }
 

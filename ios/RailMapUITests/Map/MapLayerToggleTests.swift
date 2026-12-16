@@ -144,6 +144,36 @@ final class MapLayerToggleTests: XCTestCase {
                 + "must not answer a tap on where it used to be.")
     }
 
+    func testGroupEntryAllowsTemporaryNetworkChangesAndRestoresOriginalSetting() {
+        let app = launch()
+        let network = app.buttons["mapNetworkToggle"]
+        let routes = app.buttons["mapRoutesToggle"]
+        let groups = app.buttons["journeyGroupsButton"]
+        XCTAssertTrue(network.waitForExistence(timeout: 12))
+        XCTAssertTrue(groups.waitForExistence(timeout: 12))
+        groups.tap()
+        let create = app.buttons["groupCreate"]
+        XCTAssertTrue(create.waitForExistence(timeout: 8))
+        for enabled in [true, false] {
+            if network.isSelected != enabled { network.tap() }
+            XCTAssertTrue(waitFor(timeout: 6) { network.isSelected == enabled })
+            create.tap()
+            let cancel = app.buttons["groupCreateCancel"]
+            XCTAssertTrue(cancel.waitForExistence(timeout: 6))
+            XCTAssertTrue(waitFor(timeout: 6) { network.isEnabled && !network.isSelected })
+            XCTAssertTrue(routes.isSelected)
+            network.tap()
+            XCTAssertTrue(waitFor(timeout: 6) { network.isSelected })
+            // Leave the temporary switch opposite its original state.
+            if enabled {
+                network.tap()
+                XCTAssertTrue(waitFor(timeout: 6) { !network.isSelected })
+            }
+            cancel.tap()
+            XCTAssertTrue(waitFor(timeout: 6) { network.isEnabled && network.isSelected == enabled })
+        }
+    }
+
     /// The network group exists and both of its switches operate.
     func testNetworkStationSwitchesExist() {
         let app = launch()

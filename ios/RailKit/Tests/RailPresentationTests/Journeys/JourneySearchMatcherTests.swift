@@ -96,7 +96,7 @@ struct JourneySearchMatcherTests {
         #expect(!JourneySearchMatcher.matches(Self.train(), query: "のぞみ"))
     }
 
-    @Test("the Latin name is searched, and listed right after the caption")
+    @Test("the Latin name is searched")
     func latinNameIsSearched() {
         // A needle the id ("t-odoriko-1") cannot answer, so the hit is the
         // Latin name's alone.
@@ -104,8 +104,6 @@ struct JourneySearchMatcherTests {
         #expect(!JourneySearchMatcher.matches(train, query: "dancing"))
         train.numberEn = "Dancing Girl 1"
         #expect(JourneySearchMatcher.matches(train, query: "dancing"))
-        let fields = JourneySearchMatcher.fields(of: train)
-        #expect(Array(fields.prefix(2)) == ["踊り子1号", "Dancing Girl 1"])
     }
 
     // MARK: - how it matches
@@ -144,25 +142,17 @@ struct JourneySearchMatcherTests {
         #expect(JourneySearchMatcher.matches(Self.train(), query: "  踊り子  "))
     }
 
-    // MARK: - the field list itself
+    // MARK: - sparse records
 
     @Test
-    func absentOptionalFieldsContributeNothingRatherThanEmptyStrings() {
+    func sparseTrainStillMatchesItsRemainingFields() {
         let sparse = Self.train(
             date: nil, direction: nil, trainType: nil, company: nil,
             stops: [Stop(name: "東京", departure: "09:00", rideSegment: true)])
-        #expect(!JourneySearchMatcher.fields(of: sparse).contains(""))
-        // And an empty query still does not fall through to "matches nothing".
+        // Absent optionals contribute nothing, and an empty query still
+        // does not fall through to "matches nothing".
+        #expect(JourneySearchMatcher.matches(sparse, query: "東京"))
         #expect(JourneySearchMatcher.matches(sparse, query: ""))
-    }
-
-    /// §3.2 forbids the record id leading a journey's identity. The field
-    /// order is the scan order, and the id is last in it.
-    @Test
-    func theRecordIdentifierIsLastInTheScanOrder() {
-        let fields = JourneySearchMatcher.fields(of: Self.train())
-        #expect(fields.first == "踊り子1号")
-        #expect(fields.last == "t-odoriko-1")
     }
 
     // MARK: - the names the record does not carry
@@ -228,7 +218,6 @@ struct JourneySearchMatcherTests {
     @Test
     func withoutTheCallersNamesOnlyTheRecordIsSearched() {
         #expect(!JourneySearchMatcher.matches(Self.taipeiRide(), query: "Taipei Main Station"))
-        #expect(!JourneySearchMatcher.fields(of: Self.taipeiRide()).contains("Taipei Main Station"))
     }
 
     /// Producing those names costs a table lookup per stop, so a journey any
@@ -275,27 +264,14 @@ struct JourneySearchMatcherTests {
         }
     }
 
-    /// §5.1 is reviewed by reading ``JourneySearchMatcher/fields(of:)``, so
-    /// the alternate spellings sit with the stations they re-spell rather than
-    /// at the end — and the record id stays last regardless.
     @Test
-    func theCallersNamesFollowTheStationsTheyRespell() {
-        let fields = JourneySearchMatcher.fields(of: Self.taipeiRide(), alsoNamed: Self.englishNames)
-        let stops = fields.firstIndex(of: "新北產業園區站")
-        let localized = fields.firstIndex(of: "Taipei Main Station")
-        let date = fields.firstIndex(of: "2026-08-02")
-        #expect(stops != nil && localized != nil && date != nil)
-        #expect(stops! < localized!)
-        #expect(localized! < date!)
-        #expect(fields.last == Self.taipeiRide().id)
-    }
-
-    @Test
-    func anEmptyLocalizedNameIsNotAField() {
-        let fields = JourneySearchMatcher.fields(
-            of: Self.taipeiRide(), alsoNamed: { _ in ["", "Taipei Main Station", ""] })
-        #expect(!fields.contains(""))
-        #expect(fields.contains("Taipei Main Station"))
+    func anEmptyLocalizedNameIsIgnored() {
+        let ride = Self.taipeiRide()
+        #expect(JourneySearchMatcher.matches(
+            ride, query: "Taipei Main Station",
+            alsoNamed: { _ in ["", "Taipei Main Station", ""] }))
+        #expect(!JourneySearchMatcher.matches(
+            ride, query: "Taipei Main Station", alsoNamed: { _ in [""] }))
     }
 
     // MARK: - filtering a day
@@ -307,23 +283,30 @@ struct JourneySearchMatcherTests {
             Self.train(id: "b", number: "こだま700号"),
             Self.train(id: "c", number: "踊り子9号"),
         ]
-        #expect(JourneySearchMatcher.filter(trains, query: "踊り子").map(\.id) == ["a", "c"])
+        #expect(trains.filter {
+            JourneySearchMatcher.matches($0, query: "踊り子")
+        }.map(\.id) == ["a", "c"])
     }
 
     @Test
     func filteringWithNoQueryReturnsEverythingUntouched() {
         let trains = [Self.train(id: "a"), Self.train(id: "b")]
-        #expect(JourneySearchMatcher.filter(trains, query: " ").map(\.id) == ["a", "b"])
+        #expect(trains.filter {
+            JourneySearchMatcher.matches($0, query: " ")
+        }.map(\.id) == ["a", "b"])
     }
 
     @Test
     func filteringSeesTheCallersNamesToo() {
         let trains = [Self.train(id: "a"), Self.taipeiRide(), Self.train(id: "c")]
         #expect(
-            JourneySearchMatcher.filter(
-                trains, query: "Taipei Main Station", alsoNamed: Self.englishNames)
-                .map(\.id) == [Self.taipeiRide().id])
-        #expect(JourneySearchMatcher.filter(trains, query: "Taipei Main Station").isEmpty)
+            trains.filter {
+                JourneySearchMatcher.matches(
+                    $0, query: "Taipei Main Station", alsoNamed: Self.englishNames)
+            }.map(\.id) == [Self.taipeiRide().id])
+        #expect(trains.filter {
+            JourneySearchMatcher.matches($0, query: "Taipei Main Station")
+        }.isEmpty)
     }
 }
 
@@ -426,15 +409,20 @@ struct JourneySearchMatcherLocalizedNameTests {
     func englishFindsWhatTheRecordSpellsInChinese() throws {
         let trains = try Self.taiwanTrains()
         let alsoNamed = Self.localizedNames(try Self.taiwanNaming(.en))
-        let byChinese = JourneySearchMatcher.filter(trains, query: "台北車站").map(\.id)
+        let byChinese = trains.filter {
+            JourneySearchMatcher.matches($0, query: "台北車站")
+        }.map(\.id)
         #expect(!byChinese.isEmpty, "the shipped Taiwanese sample should call at 台北車站")
 
         // The defect: without the caller's names, the spelling on the screen
         // answered nothing at all.
-        #expect(JourneySearchMatcher.filter(trains, query: "Taipei Main Station").isEmpty)
+        #expect(trains.filter {
+            JourneySearchMatcher.matches($0, query: "Taipei Main Station")
+        }.isEmpty)
 
-        let byEnglish = JourneySearchMatcher.filter(
-            trains, query: "Taipei Main Station", alsoNamed: alsoNamed).map(\.id)
+        let byEnglish = trains.filter {
+            JourneySearchMatcher.matches($0, query: "Taipei Main Station", alsoNamed: alsoNamed)
+        }.map(\.id)
         #expect(byEnglish == byChinese)
     }
 
@@ -443,8 +431,12 @@ struct JourneySearchMatcherLocalizedNameTests {
         let trains = try Self.taiwanTrains()
         let alsoNamed = Self.localizedNames(try Self.taiwanNaming(.ja))
         #expect(
-            JourneySearchMatcher.filter(trains, query: "台北駅", alsoNamed: alsoNamed).map(\.id)
-                == JourneySearchMatcher.filter(trains, query: "台北車站").map(\.id))
+            trains.filter {
+                JourneySearchMatcher.matches($0, query: "台北駅", alsoNamed: alsoNamed)
+            }.map(\.id)
+                == trains.filter {
+                    JourneySearchMatcher.matches($0, query: "台北車站")
+                }.map(\.id))
     }
 
     /// Traditional Chinese is what a Taiwanese store is written in, so the
@@ -486,7 +478,7 @@ struct JourneySearchMatcherLocalizedNameTests {
 /// The fast path and the field list may not disagree.
 ///
 /// The prepared matcher walks the fields inline rather than building
-/// ``JourneySearchMatcher/fields(of:)`` first, which is what makes a keystroke
+/// a field list first, which is what makes a keystroke
 /// cheap — and which is also how the two could drift apart, silently, the next
 /// time a field is added to one of them. So the contract is checked directly:
 /// over the real national store and over queries chosen to land on each field
@@ -535,7 +527,9 @@ struct JourneySearchMatcherFastPathTests {
     @Test("a whitespace-only query still matches everything")
     func blankQuery() throws {
         let trains = try Self.sampleTrains()
-        #expect(JourneySearchMatcher.filter(trains, query: "  \n ").count == trains.count)
+        #expect(trains.filter {
+            JourneySearchMatcher.matches($0, query: "  \n ")
+        }.count == trains.count)
     }
 
     @Test("an untrimmed query answers what its trimmed form answers")
@@ -544,8 +538,12 @@ struct JourneySearchMatcherFastPathTests {
         for needle in ["  東京 ", "\tOdoriko\n"] {
             let trimmed = needle.trimmingCharacters(in: .whitespacesAndNewlines)
             #expect(
-                JourneySearchMatcher.filter(trains, query: needle).map(\.id)
-                    == JourneySearchMatcher.filter(trains, query: trimmed).map(\.id))
+                trains.filter {
+                    JourneySearchMatcher.matches($0, query: needle)
+                }.map(\.id)
+                    == trains.filter {
+                        JourneySearchMatcher.matches($0, query: trimmed)
+                    }.map(\.id))
         }
     }
     @Test func numericAndOperatorPrecision() {
@@ -573,11 +571,17 @@ struct JourneySearchMatcherFastPathTests {
     func warmThousandRideBenchmark() {
         let rides = (0..<1000).map { JourneySearchMatcherTests.train(id: "ride-\($0)", number: "のぞみ\($0)号") }
         let queries = ["501", "Tokyo 地铁", "熱海", "nonexistent"]
-        for query in queries { _ = JourneySearchMatcher.filter(rides, query: query) }
+        for query in queries {
+            _ = rides.filter { JourneySearchMatcher.matches($0, query: query) }
+        }
         let start = Date()
         var count = 0
         for _ in 0..<25 {
-            for query in queries { count += JourneySearchMatcher.filter(rides, query: query).count }
+            for query in queries {
+                count += rides.filter {
+                    JourneySearchMatcher.matches($0, query: query)
+                }.count
+            }
         }
         let microseconds = Date().timeIntervalSince(start) * 1_000_000 / 100_000
         print("SEARCH_BENCH warm 1000 rides: \(microseconds) µs/row; matches=\(count)")

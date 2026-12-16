@@ -8,8 +8,7 @@ import UniformTypeIdentifiers
 import UIKit
 
 /// Resident map workspace with a resizable panel in tall windows and a docked card in wide windows.
-/// Journey sheets preserve the source menu's filters and selection. Shared stores and the
-/// playback controller are injected by AppShell; JourneyPresentationResolver owns action priority.
+/// Journey sheets preserve the source menu's filters and selection. JourneyPresentationResolver owns action priority.
 struct RailWorkspaceView: View {
     /// Read for one reason: `PanelHeader` drops its subtitle in a short
     /// window at an accessibility text size, and the compact stop must not
@@ -17,6 +16,7 @@ struct RailWorkspaceView: View {
     @Environment(AppLocalization.self) private var localization
     @Environment(PresentationHost.self) private var presentationHost
     @Environment(TripHideFilter.self) private var tripHide
+    @Environment(DisplaySettings.self) private var displaySettings
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
 
@@ -25,14 +25,6 @@ struct RailWorkspaceView: View {
     @Bindable var library: RideLibrary
     @Bindable var riddenRoutes: RiddenRouteStore
     @Bindable var controller: RailMapController
-    /// The app's ONE transport, owned by the shell.
-    ///
-    /// It used to be `@State` here, which was right while Journeys was the
-    /// only workspace that could play anything. §5.3.5 gives Passport a replay
-    /// entry point and §5.2 keeps the map live under Network, so a controller
-    /// per workspace would mean a run started in one tab going on playing,
-    /// unreachable, while another tab drew a map that knew nothing about it.
-    @Bindable var playback: PlaybackController
     /// §5.3's numbers, computed once for the whole app.
     @Bindable var statistics: MileageStatisticsStore
     /// Which region Upcoming, All Journeys and the statistics are scoped to.
@@ -48,8 +40,10 @@ struct RailWorkspaceView: View {
     /// rather than from the shell — a controller that is already presenting
     /// the resident sheet cannot present a second one.
     @Binding var appearance: String
-    @State private var render: RailMapView.RenderStats?
     @State private var query = ""
+    @State private var showsGroups = false
+    @State private var groupPage: JourneyGroupsPanel.Page = .library
+    @State private var latestGroupAddition: String?
     /// Which list the reader is on: `.upcoming` or `.all` (History).
     /// `selection` holds `.search` while there is a query — a search over
     /// THIS list — and returns to this when the field is cleared.
@@ -110,6 +104,9 @@ struct RailWorkspaceView: View {
     }
     /// The journey editor lives in the resident sheet, not a second presentation.
     @State private var journeyEditor: JourneyEditorLaunch?
+    @State private var comparison: EditorRouteComparison?
+    @State private var comparisonHits: Set<String> = []
+    @State private var comparisonStage: SheetStage?
     /// Once an editor mutation reaches the working set, retries replace this
     /// exact record instead of adding the same draft again.
     @State private var journeyEditorRecordID: String?
@@ -126,19 +123,11 @@ struct RailWorkspaceView: View {
     /// adopt the window's current layout.
     @State private var presentationLayoutMode: WorkspaceLayoutMode?
     @State private var importFlow = ImportFlow()
-    /// Filming a run — see ``VideoExportFlow``, which owns the recorder, the
-    /// reader's choices and the length the options sheet quotes.
-    @State private var videoExport = VideoExportFlow()
-    @State private var didRunDebugPlayback = false
     @State private var didRunDebugSheet = false
 #if DEBUG
     // Loading another region must not reapply the starting camera mid-gesture.
     @State private var didApplyDebugCamera = false
 #endif
-    /// The 已乘路線顯示 filter's edge indexes and their build — see
-    /// ``CategoryIndexes``. What stays here is only WHEN to ask, which is
-    /// `categoryIndexKey`.
-    @State private var categoryIndexes = CategoryIndexes()
     /// The workspace's memoised answers — see ``WorkspaceDerived``.
     ///
     /// Not observable and not observed: it is a cache whose every entry is a
@@ -147,6 +136,18 @@ struct RailWorkspaceView: View {
     /// expensive questions several times per pass, and a sheet drag is one
     /// pass per frame.
     @State private var derived = WorkspaceDerived()
+    /// Memo for `metalTripTrains`' filter+cap (see there): a plain holder,
+    /// not observable state, for the same reason `derived` is a class.
+    @State private var metalTripMemo = MetalTripMemo()
+
+    private final class MetalTripMemo {
+        var visibility = JourneyGroupVisibility()
+        var preview: JourneyGroupPreview?
+        var capPriorityID: String?
+        var source: [Train]?
+        var selectedID: String?
+        var value: [Train] = []
+    }
     @State private var journeySearch = JourneySearch()
     /// The dates the reader typed in — see ``ManualDates``, which owns them
     /// and their persistence.
@@ -213,7 +214,6 @@ struct RailWorkspaceView: View {
     /// it out from under the status bar knows where its top edge is. See
     /// `mapLayout`'s `railFade`.
     @State private var railHeight: CGFloat = 0
-    @State private var playbackBarHeight: CGFloat = 0
 
     /// §13's haptics, and only where they earn a place.
     ///
@@ -256,7 +256,7 @@ struct RailWorkspaceView: View {
             let renderedMode = presentationLayoutMode ?? layout.mode
 
             // One state graph, two compositions. Selection, search, filters,
-            // playback, map camera, and presentation state all remain owned by
+            // map camera, and presentation state all remain owned by
             // this view while the window crosses the breakpoint.
             Group {
                 if #available(iOS 27.1, *), hasHingedDisplay {
@@ -275,10 +275,17 @@ struct RailWorkspaceView: View {
                 renderedLayoutMode = mode
             }
             .onChange(of: selection, initial: true) { _, tab in
-                if tab == .stats { searchFocused = false }
+                if tab == .stats { searchFocused = false; showsGroups = false }
                 if tab == .upcoming || tab == .all { journeyMode = tab }
                 let shown = listTab(for: tab)
                 if tabSelection != shown { tabSelection = shown }
+            }
+            .onChange(of: showsGroups) { _, showing in
+                if !showing { groupPage = .library }
+            }
+            .onChange(of: groupPage) { _, _ in
+                latestGroupAddition = nil
+                controller.cancelAutoFocus()
             }
             .onChange(of: tabSelection) { previous, tab in
                 // Add trip is a button in a tab's clothing: it opens the add
@@ -289,6 +296,7 @@ struct RailWorkspaceView: View {
                     return
                 }
                 guard tab != listTab(for: selection) else { return }
+                addTripMenuPresented = false
                 switch tab {
                 case .stats: selection = .stats
                 case .upcoming, .history:
@@ -370,17 +378,13 @@ struct RailWorkspaceView: View {
         .ignoresSafeArea(.keyboard, edges: hasHingedDisplay ? [] : .bottom)
         .environment(itineraries)
         .environment(riddenRoutes)
-        .environment(riddenRoutes.lineDetector)
         .environment(\.openShare, OpenShareAction { AnyView(shareComposer($0)) })
         .focusedSceneValue(\.railCommandBridge, railCommands)
+        .onChange(of: usesTemporaryNetworkSetting, initial: true) { _, active in
+            controller.useTemporaryNetworkSetting(active)
+        }
         .onChange(of: railCommandRefreshKey, initial: true) { _, _ in
             installRailCommands()
-        }
-        .onChange(of: playback.currentTrainID) { _, id in
-            if let id {
-                journeyMenuSelection = nil
-                itineraries.selectedTrainID = id
-            }
         }
         // Where the map opens: the whole country the reader's first journey is
         // in. One step, and one only.
@@ -424,13 +428,6 @@ struct RailWorkspaceView: View {
                 alsoNamed: localization.localizedStationNames(of:))
         }
         .task { manualDates.load() }
-        // Built off the main actor, published as each region's arrives, and
-        // never torn down: a reader who ticks 地下鐵 back off a minute later
-        // should not wait for the network to be read a second time.
-        .task(id: categoryIndexKey) {
-            guard controller.layers.categories.anyHidden else { return }
-            await categoryIndexes.load(for: riddenCountries)
-        }
 #if DEBUG
         .overlay(alignment: .topLeading) {
             if RouteStressHarness.enabled {
@@ -444,7 +441,7 @@ struct RailWorkspaceView: View {
         // screenshot harness driving `simctl` cannot perform — so every state
         // in §5.2, including the ones that only appear when a route fails,
         // would otherwise be unreviewable outside a human session. Same shape,
-        // and the same DEBUG-only reach, as `RAILMAP_UI_TEST_PLAYBACK` above.
+        // and the same DEBUG-only reach as the other headless tasks here.
         .task(id: "\(itineraries.loaded?.trains.count ?? 0)") {
             guard let wanted = UITestLaunchConfiguration.current[.select],
                   itineraries.selectedTrainID == nil,
@@ -577,15 +574,12 @@ struct RailWorkspaceView: View {
                 importFlow.load(StoreOperations.stringify(StoreOperations.json(document)), origin: .pasted)
                 sheet = .importData
             case "layers": sheet = .mapLayers
-            // §4.1's two Utility destinations and the export options. All
-            // three are reached by a tap on a control the harness cannot
-            // press — the data button, the gear, and the transport's export
-            // button — so without these the Data Library, Settings and the
-            // shape/quality/bitrate sheet are the only surfaces left that
-            // nothing but a hand session ever opens.
+            // §4.1's two Utility destinations. Both are reached by a tap on
+            // a control the harness cannot press — the data button and the
+            // gear — so without these the Data Library and Settings are the
+            // only surfaces left that nothing but a hand session ever opens.
             case "data": sheet = .utility(.data)
             case "settings": sheet = .utility(.settings)
-            case "video": shareRequest = ShareRequest(scope: .list, format: .video)
             case "station":
                 // The station card replaced the map's callout, and a callout
                 // was already unreachable from a `simctl` harness — a tap on a
@@ -688,26 +682,6 @@ struct RailWorkspaceView: View {
         // Test control channel: lend the workspace's own actions (AppControlHost).
         .onAppear { AppControlHost.shared.workspace = appControlHandle }
 #endif
-        .task(id: "\(riddenRoutes.rides.count)|\(controller.isMapReady)") {
-            guard !didRunDebugPlayback,
-                  UITestLaunchConfiguration.current[.playback] == "1",
-                  controller.isMapReady, !riddenRoutes.rides.isEmpty,
-                  let train = itineraries.loaded?.trains.first(where: {
-                      let requestedID = UITestLaunchConfiguration.current[.playbackTrainId]
-                      return rideIDs.contains($0.id)
-                          && (requestedID == nil || requestedID == $0.id)
-                  }) else { return }
-            didRunDebugPlayback = true
-            try? await Task.sleep(for: .milliseconds(500))
-            startPlayback([train])
-            // Arming is not running. A harness that stopped at the overview
-            // would screenshot a map with no train on it and call that
-            // playback, so it presses play the way a reader does — after the
-            // opening move has landed.
-            try? await Task.sleep(
-                for: .milliseconds(Int(Playback.Tuning.overviewMilliseconds) + 200))
-            playback.begin()
-        }
 #endif
     }
 
@@ -732,8 +706,8 @@ struct RailWorkspaceView: View {
                editorOpen: journeyEditor != nil)
         {
             journeyMenuSelection = nil
-            // Playback or another pick has claimed the selection since
-            // the card opened: theirs stands. A successor card owns
+            // Another pick has claimed the selection since the card
+            // opened: theirs stands. A successor card owns
             // the lease, so switching cards restores nothing.
             itineraries.restoreSelection(lease.previous, ifUnchangedSince: lease.revision)
         } else if journeyMenuSelection != nil, journeyEditor != nil {
@@ -783,15 +757,15 @@ struct RailWorkspaceView: View {
         .fullScreenCover(item: $shareRequest) { request in
             shareComposer(request)
         }
-        // Add trip (pass 3): the tab bar's search-role button opens this.
-        .confirmationDialog(
-            localization.text("ios.tab.addTrip", fallback: "Add trip"),
-            isPresented: $addTripMenuPresented, titleVisibility: .visible
-        ) {
-            addTripActions
-        }
         .fileImporter(isPresented: $addTripFileImporter, allowedContentTypes: [.json]) { result in
             if case .success(let url) = result { addTripFile = url }
+        }
+        .onOpenURL { url in
+            guard url.isFileURL, url.pathExtension.lowercased() == "json",
+                  sheet == nil, dialog == nil, shareRequest == nil,
+                  !addTripFileImporter, !importFlow.isRunning else { return }
+            importFlow.destination = JourneyGroupDestination()
+            addTripFile = url
         }
         .task(id: addTripFile) {
             guard let url = addTripFile else { return }
@@ -800,8 +774,9 @@ struct RailWorkspaceView: View {
             let text = await Task.detached(priority: .userInitiated) {
                 String(decoding: data, as: UTF8.self)
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, sheet == nil, !importFlow.isRunning else { return }
             importFlow.load(text, origin: .file(url.lastPathComponent))
+            importFlow.mode = .append
             sheet = .importData
         }
         // §13.2's harmony rule: the tap has to arrive with the change, so it is
@@ -818,49 +793,16 @@ struct RailWorkspaceView: View {
         // The sheet settling on a stop. Not while it is dragged — that would be
         // a buzz following the finger; only on the value the system commits to.
         .onChange(of: stageSelection) { _, _ in signal(.settled) }
-        .onDisappear {
-            // The RECORDING cannot survive this: it captures the map view this
-            // workspace owns. See `VideoExportFlow.abandonRecording` for why
-            // the run itself is left playing.
-            videoExport.abandonRecording()
-            // The PLAYBACK deliberately does not stop here. §5.3.5 gives
-            // Passport its own replay entry point over the same transport, and
-            // the shell holds one `PlaybackController` for the whole app for
-            // exactly that reason — so stopping it because a tab went off
-            // screen would mean a run started in Journeys dying the moment the
-            // reader opened Passport to watch it. A `TabView` calls
-            // `onDisappear` on every tab switch, so this line was doing that
-            // on each one. Stopping is a thing the reader asks for, from the
-            // transport controls, in any workspace.
-        }
     }
 
     private func shareComposer(_ request: ShareRequest) -> some View {
         ShareComposer(
-            request: request,
+            request: request, localization: localization, network: store,
             itineraries: itineraries, riddenRoutes: riddenRoutes, statistics: statistics,
             statisticsTitle: "\(regionScopeName) · \(statisticsScopeLabel)", colorScheme: colorScheme,
-            listTrains: shareListTrains, listTitle: shareListTitle,
-            video: ShareVideoInputs(
-                settings: videoExport.settings, sourceRect: playbackFilmedRect,
-                displayScale: PlaybackVideoExporter.displayScale(of: controller.mapView),
-                estimateSeconds: { trains in
-                    videoExport.plan(
-                        playback: playback, trains: trains, rides: riddenRoutes.rides,
-                        reducedMotion: reduceMotion)
-                    return videoExport.plannedSeconds
-                },
-                film: { trains in
-                    // The composer covers the map it would film: start once
-                    // it (and a card sheet it was opened over) has gone,
-                    // with the sheet lowered as Play lowers it.
-                    sheet = nil
-                    presentationHost.afterTeardown {
-                        journeyMenuSelection = nil
-                        stageSelection = .compact
-                        startVideoExport(trains)
-                    }
-                }))
+            listTrains: request.list?.trains ?? shareListTrains,
+            listTitle: request.list?.title ?? shareListTitle,
+            statisticsTrains: request.list == nil ? statisticsScope.trains : [])
     }
 
     /// Every Share entry goes through here. A card inside a sheet asks while
@@ -875,8 +817,7 @@ struct RailWorkspaceView: View {
     }
 
     /// The Journeys list as its search and filter currently show it — what
-    /// the composer's "Journey list" scope shares, and (minus hidden and
-    /// single-call journeys) what Play and a film play.
+    /// the composer's "Journey list" scope shares.
     private var shareListTrains: [Train] {
         guard let loaded = itineraries.loaded else { return [] }
         let searchQuery = selection == .search ? query : ""
@@ -925,6 +866,9 @@ struct RailWorkspaceView: View {
                 WorkspaceJourneyMenu(
                     trainID: id, itineraries: itineraries, library: library, controller: controller,
                     host: host, onClose: { sheet = nil },
+                    previewGroup: groupPreview?.groupID.flatMap { id in
+                        itineraries.orderedJourneyGroups.first { $0.id == id }
+                    },
                     presentation: { presentation(for: $0) },
                     onSave: { edited, originalID in
                         editing.replaceAndPersist(edited, replacing: originalID)
@@ -932,7 +876,10 @@ struct RailWorkspaceView: View {
                     onRebuild: rebuildRoute,
                     onPrimary: { action, train in
                         // Only a system sheet lowers; the panel keeps its stage.
-                        if action == .locate, host == .systemSheet { stageSelection = .compact }
+                        if action == .locate, host == .systemSheet {
+                            stageSelection = .compact
+                            controller.journeyMenuBottomObstruction = WorkspaceMenuMetrics.journeyCompactHeight
+                        }
                         perform(action, on: train)
                     },
                     onSecondary: { action, train in perform(action, on: train) },
@@ -944,20 +891,19 @@ struct RailWorkspaceView: View {
             case .importData:
                 DataImportView(flow: importFlow, itineraries: itineraries, library: library)
             case .transferGuide:
-                TransferGuideImportView(itineraries: itineraries, library: library)
+                TransferGuideImportView(itineraries: itineraries, library: library, destination: $importFlow.destination)
             case .hideTrips:
                 TripHideSheet(filter: tripHide, trains: itineraries.loaded?.trains ?? [])
             case .mapInfo:
                 MapInfoView()
             case .mapLayers:
-                MapLayersView(controller: controller, classifying: categoryIndexes.isBuilding,
-                    classificationFailure: categoryIndexes.failureMessage)
+                MapLayersView(controller: controller, classifying: false,
+                    classificationFailure: nil)
             case .station(let card):
                 StationCardView(card: card, network: store, controller: controller,
                     onLinePreview: { linePreview = $0 })
             case .chooseRide(let trains):
-                RideChooserView(trains: trains, showsDate: selectedDate == Dates.allDates,
-                    presentation: { presentation(for: $0) }) { train in
+                RideChooserView(trains: trains, showsDate: selectedDate == Dates.allDates) { train in
                     if host == .panel {
                         // Straight swap, as chooseLine: no dismissal to hand the selection back.
                         pick(train)
@@ -981,10 +927,10 @@ struct RailWorkspaceView: View {
                     }
                 }
             case .groupPicker(let id):
-                if let train = itineraries.store?.trains.first(where: { $0.id == id }) {
+                if let train = itineraries.workingTrain(id: id) {
                     JourneyGroupAssignmentView(
                         train: train,
-                        groups: JourneyGroupCatalog.groups(in: itineraries.store?.trains ?? []),
+                        groups: itineraries.orderedJourneyGroups,
                         editing: editing)
                 }
             case .utility(let destination):
@@ -992,6 +938,9 @@ struct RailWorkspaceView: View {
                     library: library, appearance: $appearance, network: store, controller: controller)
             }
         }
+        // Catalyst can host a system sheet outside the resident tab tree.
+        // Layers and Settings must edit the same object as the live map.
+        .environment(displaySettings)
         .environment(store)
         .environment(\.popupHost, host)
         .environment(\.closePanelSurface, closePanelSurface)
@@ -1016,13 +965,11 @@ struct RailWorkspaceView: View {
             bottomInset: geometry.safeAreaInsets.bottom,
             selectedStage: stageSelection,
             hidesMenu: hidesWorkspaceMenu,
-            showsPlaybackBar: showsPlaybackBar,
             measurements: sheetMeasurements,
             morph: panelMorph,
             controller: controller,
             detent: detentBinding(metrics),
             mapContent: map,
-            playbackContent: playbackBar,
             controls: controlStack(),
             menu: withPresentations(workspaceTabs()))
             .onAppear { rememberPanelCommand(metrics, docked: false) }
@@ -1077,32 +1024,37 @@ struct RailWorkspaceView: View {
     /// keeps its scroll position for when it closes.
     @ViewBuilder private func workspaceTabs(panelSheet: WorkspaceSheet? = nil) -> some View {
         if let launch = journeyEditor {
-            journeyEditorPage(launch)
+            ArrivingJourneyCard(reduceMotion: reduceMotion) {
+                journeyEditorPage(launch)
+            }
+            .id(launch.id)
+        } else if addTripMenuPresented, panelSheet == nil {
+            ArrivingJourneyCard(reduceMotion: reduceMotion) { addTripPage }
         } else {
             WorkspaceTabs(selection: workspaceTabSelection) { tab in
                 workspacePage(pageTab(tab))
             }
-            .opacity(panelSheet == nil ? 1 : 0)
-            .allowsHitTesting(panelSheet == nil)
-            .accessibilityHidden(panelSheet != nil)
+            .residentLayer(isTop: panelSheet == nil)
             .overlay {
                 if let panelSheet {
-                    presentedSheet(panelSheet)
-                        .id(panelSheet.id)
-                        .onPreferenceChange(PanelNestedSurfaceKey.self) { panelNestedSurface = $0 }
-                        // Esc closes the panel's card, as it does a sheet. It
-                        // stands down over a nested surface (details, a note,
-                        // a save), which answers Esc itself.
-                        .background {
-                            Button(localization.text("ios.close", fallback: "Close")) {
-                                // A card with a back step steps back first.
-                                if let back = panelBackStep(for: panelSheet) { back() } else { self.sheet = nil }
-                            }
-                            .keyboardShortcut(.cancelAction)
-                            .disabled(panelNestedSurface)
-                            .opacity(0)
-                            .accessibilityHidden(true)
+                    ArrivingJourneyCard(reduceMotion: reduceMotion) {
+                        presentedSheet(panelSheet)
+                    }
+                    .id(panelSheet.id)
+                    .onPreferenceChange(PanelNestedSurfaceKey.self) { panelNestedSurface = $0 }
+                    // Esc closes the panel's card, as it does a sheet. It
+                    // stands down over a nested surface (details, a note,
+                    // a save), which answers Esc itself.
+                    .background {
+                        Button(localization.text("ios.close", fallback: "Close")) {
+                            // A card with a back step steps back first.
+                            if let back = panelBackStep(for: panelSheet) { back() } else { self.sheet = nil }
                         }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(panelNestedSurface)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                    }
                 }
             }
         }
@@ -1110,7 +1062,7 @@ struct RailWorkspaceView: View {
 
     private func journeyEditorPage(_ launch: JourneyEditorLaunch) -> some View {
         let title = localization.text(
-            launch.isNew ? "ios.editorTitleNew" : "ios.edit",
+            launch.isNew ? "ios.addTrip.new" : "ios.edit",
             fallback: launch.isNew ? "New" : "Edit")
         return JourneyEditorView(
             train: launch.train,
@@ -1126,6 +1078,14 @@ struct RailWorkspaceView: View {
                 guard controller.acceptsDraftMap else { return }
                 controller.draftMap = snapshot
             },
+            onDraftPreview: { preview in
+                guard controller.acceptsDraftMap else { return }
+                controller.draftPreviewTrain = preview
+                if let preview {
+                    controller.requestAutoFocus(.journey(preview.id), enabled: true)
+                }
+            },
+            compareRoutes: { showComparison($0) },
             onSave: { commitJourneyEditor($0, launch: launch) })
         // A new identity per launch: a second edit never reuses the first draft.
         .id(launch.id)
@@ -1152,6 +1112,7 @@ struct RailWorkspaceView: View {
     }
 
     private func presentJourneyEditor(_ launch: JourneyEditorLaunch) {
+        addTripMenuPresented = false
         journeyMenuSelection = nil
         // The editor replaces a panel popup, as the card's own Edit does.
         if panelSheet != nil { sheet = nil }
@@ -1165,9 +1126,39 @@ struct RailWorkspaceView: View {
         journeyEditor = launch
     }
 
+    private func showComparison(_ value: EditorRouteComparison?) {
+        comparisonHits = []
+        withAnimation(RailMotion.animation(RailMotion.enter, reduceMotion: reduceMotion)) {
+            comparison = value
+        }
+        if let value {
+            if comparisonStage == nil { comparisonStage = stageSelection }
+            withAnimation(reduceMotion ? nil : RailMotion.gesture) { stageSelection = .compact }
+            if !value.bounds.isNull {
+                let rect = value.bounds.insetBy(dx: -value.bounds.width * 0.18, dy: -value.bounds.height * 0.18)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(360))
+                    guard comparison?.entries.first?.id == value.entries.first?.id else { return }
+                    controller.fit(rect)
+                }
+            }
+        } else if let stage = comparisonStage {
+            comparisonStage = nil
+            withAnimation(reduceMotion ? nil : RailMotion.gesture) { stageSelection = stage }
+        }
+    }
+
+    private func finishComparison(_ id: String?) {
+        let current = comparison
+        showComparison(nil)
+        if let entry = current?.entries.first(where: { $0.id == id }) { current?.choose(entry.index) }
+    }
+
     private func closeJourneyEditor() {
+        showComparison(nil)
         controller.acceptsDraftMap = false
         controller.onDraftPin = nil
+        controller.draftPreviewTrain = nil
         controller.draftMap = DraftMapSnapshot(revision: 0, pins: [])
         journeyEditorRecordID = nil
         journeySaveAttemptID = nil
@@ -1181,34 +1172,21 @@ struct RailWorkspaceView: View {
 
         let persistence: Task<RideLibrary.SaveResult, Never>
         let rollback: @MainActor () -> Bool
-        if let committedID = journeyEditorRecordID {
-            let attempt = editing.replaceAndPersist(train, replacing: committedID)
-            guard let task = attempt.persistence, let undo = attempt.rollback else { return }
-            switch attempt.outcome {
-            case .saved:
-                journeyEditorRecordID = train.id
-            case let .savedKeepingID(keptID, _):
-                journeyEditorRecordID = keptID
-            case .refusedImportRunning, .notFound, .unsupportedRegion:
-                return
-            }
-            persistence = task
-            rollback = undo
-        } else if launch.isNew {
+        if journeyEditorRecordID == nil && launch.isNew {
             guard let attempt = editing.addAndPersist(train) else { return }
             journeyEditorRecordID = attempt.id
             persistence = attempt.persistence
             rollback = attempt.rollback
         } else {
             let attempt = editing.replaceAndPersist(
-                train, replacing: launch.originalID ?? launch.train.id)
+                train, replacing: journeyEditorRecordID ?? launch.originalID ?? launch.train.id)
             guard let task = attempt.persistence, let undo = attempt.rollback else { return }
             switch attempt.outcome {
             case .saved:
                 journeyEditorRecordID = train.id
             case let .savedKeepingID(keptID, _):
                 journeyEditorRecordID = keptID
-            case .refusedImportRunning, .notFound, .unsupportedRegion:
+            case .refusedImportRunning, .notFound:
                 return
             }
             persistence = task
@@ -1311,14 +1289,11 @@ struct RailWorkspaceView: View {
         let trains = scopedTrains
         let date = statistics.selectedDate
         let region = regionScope
-        let areaScope = StatisticsScope(region: region, area: statisticsArea)
-        let members = derived.memberIDs(
-            scope: areaScope, trains: trains, rides: riddenRoutes.rides)
-        let areaKey = "\(areaScope.key)|\(members.key)"
+        let members = statistics.areaMemberIDs(statisticsArea)
         return derived.statisticsScope(
             trains: trains, region: region, date: date, year: statistics.selectedYear,
             groupID: statistics.selectedJourneyGroupID, dates: statistics.dateSelection,
-            areaKey: areaKey, memberIDs: members.ids
+            areaKey: statisticsArea?.rawValue ?? "", memberIDs: members
         )
     }
 
@@ -1354,29 +1329,31 @@ struct RailWorkspaceView: View {
     /// The one share composer (pass 3): every Share entry sets this.
     @State private var shareRequest: ShareRequest?
 
+    private func showGroupStatistics(_ id: String?) {
+        regionScope = nil
+        statisticsArea = nil
+        statistics.selectYear(nil)
+        statistics.selectJourneyGroup(id)
+    }
+
     private var statisticsPanel: some View {
         PassportWorkspaceView(
             itineraries: itineraries,
             statistics: statistics,
-            riddenRoutes: riddenRoutes,
-            network: store,
-            controller: controller,
-            playback: playback,
             region: $regionScope,
             area: statisticsArea,
-            scopedTrains: statisticsScope.trains,
             derived: derived,
-            journeyPresentation: { presentation(for: $0) },
-            openJourney: { sheet = .detail($0.id) },
-            openData: openData,
-            openSettings: openSettings)
+            selectGroup: showGroupStatistics,
+            openJourney: { sheet = .detail($0.id) })
+        .accessibilityHidden(statisticsScopePresented)
     }
 
     // MARK: - the panel header (§9.5.6: 左上大标题, 右上功能按钮)
 
     /// The title changes with the destination or selected journey, never its height.
     private func panelTitle(for tab: PrimaryTab) -> String {
-        switch tab {
+        if showsGroups && tab.isJourneyList { return localization.text("ios.journeyGroup.groups") }
+        return switch tab {
         case .stats:
             localization.text("nav.stats", fallback: "Stats")
         case .upcoming, .all, .search:
@@ -1387,26 +1364,17 @@ struct RailWorkspaceView: View {
     }
 
     private func panelSubtitle(for tab: PrimaryTab) -> String? {
+        if showsGroups && tab.isJourneyList { return nil }
         switch tab {
-        case .upcoming:
-            guard let count = upcomingCount else { return nil }
-            return localization.journeyText(
-                "ios.journey.daySummary", ["journeys": .number(Double(count))],
-                fallback: "{journeys} journeys")
         case .stats:
             // Nothing. §5.3.1's Scope is the pair of capsules in the action
             // row beside this title — always visible, at every sheet stop —
             // and the subtitle used to spell the date one of them already
             // states. One value, one place it is written.
             return nil
-        case .all:
-            // The FILTERED counts, not the store's: this line is now the
-            // list's own summary row (§5.1), which the search field and the
-            // date filter both narrow. A header that kept saying "231
-            // journeys" over four search results would be describing a list
-            // that is not on screen.
+        case .upcoming, .all:
             guard let loaded = itineraries.loaded else { return nil }
-            let days = partitioned(filteredDays(loaded, region: regionScope), for: .history)
+            let days = journeyDays(loaded, list: listTab(for: tab), query: "")
             let journeys = days.reduce(0) { $0 + $1.trains.count }
             return selectedDate == Dates.allDates
                 ? localization.journeyText(
@@ -1423,8 +1391,7 @@ struct RailWorkspaceView: View {
         case .search:
             let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !needle.isEmpty, let loaded = itineraries.loaded else { return nil }
-            let journeys = partitioned(
-                filteredDays(loaded, region: nil, query: needle), for: listTab(for: tab))
+            let journeys = journeyDays(loaded, list: listTab(for: tab), query: needle)
                 .reduce(0) { $0 + $1.trains.count }
             return localization.journeyText(
                 "ios.journey.daySummary",
@@ -1457,28 +1424,37 @@ struct RailWorkspaceView: View {
     private func panelActions(for tab: PrimaryTab) -> some View {
         return WorkspacePanelActions(
             tab: tab,
-            showsPlayback: listTab(for: tab) == .history,
-            playback: { playbackButton },
             scopeFilter: {
-                if tab.isJourneyList { journeyFilterMenu } else { statisticsFilterMenu }
+                if tab.isJourneyList {
+                    Button {
+                        searchFocused = false
+                        if !showsGroups, stageSelection == .compact { performTogglePanel() }
+                        withAnimation(RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)) {
+                            showsGroups.toggle()
+                        }
+                    } label: {
+                        SheetIconLabel(systemImage: showsGroups ? "list.bullet" : "folder",
+                                       isActive: showsGroups || itineraries.groupVisibility.active)
+                            .railSymbolChange()
+                    }
+                    .accessibilityLabel(localization.text(showsGroups ? "ios.journeyGroup.trips" : "ios.journeyGroup.groups"))
+                    .accessibilityIdentifier("journeyGroupsButton")
+                    journeyFilterMenu
+                } else { statisticsFilterMenu }
             },
             share: {
                 if tab.isJourneyList { journeysShareButton } else { statisticsShareButton }
             },
-            destinationMenu: { destinationMenu(for: tab) })
+            destinationMenu: {
+                WorkspaceUtilityMenuItems(onOpenData: openData, onOpenSettings: openSettings)
+            })
     }
 
-    /// The gear: utilities only. The date filter now lives in the Journeys
-    /// filter button on every list mode, "Clear selection" is the journey
-    /// card's own close button, and Save/Restore my rides are in Data Library.
-    @ViewBuilder
-    private func destinationMenu(for tab: PrimaryTab) -> some View {
-        // Legend and sources are map chrome on every layout now, the Duo
-        // toolbar included, so the gear holds the two utilities only.
-        WorkspaceUtilityMenuItems(
-            onOpenData: openData,
-            onOpenSettings: openSettings)
-    }
+    // The gear (in `panelActions` above) holds the two utilities only: the
+    // date filter lives in the Journeys filter button on every list mode,
+    // "Clear selection" is the journey card's own close button, and
+    // Save/Restore my rides are in Data Library. Legend and sources are map
+    // chrome on every layout now, the Duo toolbar included.
 
     /// The regions the globe menu offers: the ones this store has journeys in.
     ///
@@ -1551,10 +1527,7 @@ struct RailWorkspaceView: View {
                 availableDates: statisticsDates,
                 groups: statisticsJourneyGroups,
                 region: regionScope,
-                selectGroup: { groupID in
-                    if groupID != nil { regionScope = nil }
-                    statistics.selectJourneyGroup(groupID)
-                })
+                selectGroup: showGroupStatistics)
                 .presentationCompactAdaptation(.sheet)
         }
         .accessibilityLabel(Text(localization.text("ios.stats.filter", fallback: "Statistics filter")))
@@ -1576,15 +1549,12 @@ struct RailWorkspaceView: View {
     /// switching classification always offers all ridden days in this region/year.
     private var statisticsDates: [String] {
         guard let loaded = itineraries.loaded else { return [] }
-        let scope = StatisticsScope(region: regionScope, area: statisticsArea)
         let visible = scopedLoaded(loaded)
-        let members = derived.memberIDs(
-            scope: scope, trains: visible.trains, rides: riddenRoutes.rides)
         return derived.scopedDates(
             trains: visible.trains, days: visible.days, region: regionScope,
             year: statistics.selectedYear,
-            scopeKey: "\(scope.key)|\(members.key)",
-            memberIDs: members.ids)
+            scopeKey: statisticsArea?.rawValue ?? "",
+            memberIDs: statistics.areaMemberIDs(statisticsArea))
     }
 
     /// The Journeys list's one scope control: region and date in a single
@@ -1688,7 +1658,6 @@ struct RailWorkspaceView: View {
     }
 
     private func selectRegion(_ region: Region) {
-        guard yieldRun() else { return }
         if region != .jp { statisticsArea = nil }
         regionScope = region
         controller.cancelAutoFocus()
@@ -1742,7 +1711,6 @@ struct RailWorkspaceView: View {
     }
 
     private func selectStatisticsArea(_ area: StatisticsArea?) {
-        guard yieldRun() else { return }
         regionScope = .jp
         statisticsArea = area
         controller.cancelAutoFocus()
@@ -1753,26 +1721,68 @@ struct RailWorkspaceView: View {
         }
     }
 
-    /// §5.3.5's share, for the numbers rather than for the film.
+    /// §5.3.5's share, for the numbers.
     ///
-    /// The passport's own card offers a REPLAY and a JSON export; neither is a
-    /// picture, and a picture is what somebody actually posts at the end of a
-    /// year of travelling. It sits in the header rather than in that card for
-    /// the reason the two scope buttons do: it is a thing this destination can
-    /// do, and §9.5.6 gives every destination one row for exactly those.
+    /// A picture is what somebody actually posts at the end of a year of
+    /// travelling. It sits in the header for the reason the two scope buttons
+    /// do: it is a thing this destination can do, and §9.5.6 gives every
+    /// destination one row for exactly those.
     ///
     /// The composer owns rendering and its independent date scope; this button
     /// only opens it once the current figures are available to seed it.
-    /// The Journeys list's Share: the composer on the filtered list, from
-    /// where the reader can also pick a film or the statistics.
     private var journeysShareButton: some View {
-        Button {
-            openShare(ShareRequest(scope: .list))
+        Menu {
+            let trains = scopedTrains
+            let ahead = aheadIDs
+            let current = shareListTrains
+            Button {
+                shareJourneys(current, title: shareListTitle)
+            } label: {
+                Label(localization.text("ios.share.currentList"), systemImage: "list.bullet")
+            }
+            .disabled(current.isEmpty)
+            Section {
+                let upcoming = localization.text("ios.tab.upcoming")
+                let history = localization.text("ios.tab.history")
+                Button {
+                    shareJourneys(trains.filter { ahead.contains($0.id) }, title: upcoming)
+                } label: {
+                    Label(upcoming, systemImage: "calendar")
+                }
+                .disabled(!trains.contains { ahead.contains($0.id) })
+                .accessibilityIdentifier("shareUpcoming")
+                Button {
+                    shareJourneys(trains.filter { !ahead.contains($0.id) }, title: history)
+                } label: {
+                    Label(history, systemImage: "clock.arrow.circlepath")
+                }
+                .disabled(!trains.contains { !ahead.contains($0.id) })
+                .accessibilityIdentifier("shareHistory")
+            }
+            let groups = JourneyGroupCatalog.groups(in: trains)
+            Menu {
+                if groups.isEmpty {
+                    Text(localization.text("ios.journeyGroup.noGroups"))
+                }
+                ForEach(groups) { group in
+                    Button(group.name) {
+                        shareJourneys(trains.filter { $0.belongs(to: group.id) }, title: group.name)
+                    }
+                    .accessibilityIdentifier("shareGroup-\(group.id)")
+                }
+            } label: {
+                Label(localization.text("ios.journeyGroup.groups"), systemImage: "folder")
+            }
         } label: {
             SheetIconLabel(systemImage: "square.and.arrow.up")
         }
         .accessibilityLabel(Text(localization.text("ios.share.listButton", fallback: "Share journeys")))
         .accessibilityIdentifier("journeysShareButton")
+    }
+
+    private func shareJourneys(_ trains: [Train], title: String) {
+        guard !trains.isEmpty else { return }
+        openShare(ShareRequest(scope: .list, list: (trains, title)))
     }
 
     private var statisticsShareButton: some View {
@@ -1784,23 +1794,6 @@ struct RailWorkspaceView: View {
         .accessibilityLabel(Text(localization.text("ios.stats.shareImage")))
         .disabled(statistics.view == nil)
         .accessibilityIdentifier("statisticsShareButton")
-    }
-
-    private var playbackButton: some View {
-        SheetIconButton(
-            systemImage: playback.isActive ? "stop.fill" : "play.fill",
-            accessibilityLabel: Text(
-                playback.isActive
-                    ? localization.countryText("play.stop", fallback: "Stop playback")
-                    : localization.countryText("btn.play", fallback: "Play rides"))
-        ) {
-            if playback.isActive {
-                stopPlayback()
-            } else {
-                startPlayback(playbackScope)
-            }
-        }
-        .disabled(!playback.isActive && playbackScope.isEmpty)
     }
 
     // MARK: - §5.1 (new): what is coming
@@ -1815,20 +1808,14 @@ struct RailWorkspaceView: View {
     /// undated one is not — it has no position on a calendar to be ahead of,
     /// and putting it here would be claiming one.
     ///
-    /// **Today is the ride's, not the device's.** With five networks in one
+    /// **Today is the ride's, not the device's.** With four networks in one
     /// store there are five answers to "what day is it" at any instant, and
     /// the one that decides whether a journey is still ahead is the one where
     /// the journey is: a Tokyo ride dated 2026-08-27 stopped being upcoming
     /// when Japan reached the 28th, not when London did six hours later. One
-    /// `Date()` for all five, so that two rides in one region cannot land on
+    /// `Date()` for all four, so that two rides in one region cannot land on
     /// different days by being asked a millisecond apart.
-    private var upcomingTrains: [Train] { upcomingScope.trains }
-
-    /// The same answer, plus the ids the map filters on — one pass, for the
-    /// same reason ``statisticsScope`` is a pair: the Upcoming destination
-    /// draws exactly the journeys its list holds (§4.2), so the list and the
-    /// map must not be able to disagree about what is still ahead.
-    private var upcomingScope: (trains: [Train], ids: Set<String>) {
+    private var upcomingScope: WorkspaceDerived.Upcoming {
         let today = todayByRegion()
         let trains = scopedTrains
         let region = regionScope
@@ -1843,7 +1830,7 @@ struct RailWorkspaceView: View {
         }
     }
 
-    /// Today, on each of the five clocks.
+    /// Today, on each of the four clocks.
     ///
     /// One `Date()` for all of them, so that two rides in one region cannot
     /// land on different days by being asked a millisecond apart — and one
@@ -1910,51 +1897,37 @@ struct RailWorkspaceView: View {
         }
     }
 
-    private var upcomingCount: Int? {
-        guard itineraries.loaded != nil else { return nil }
-        return upcomingTrains.count
-    }
-
-    @ViewBuilder
-    private var upcomingPanel: some View {
-        let trains = upcomingTrains
-        if trains.isEmpty {
-            // §13.1: an empty upcoming list is not a failure and not an empty
-            // app — there is a whole log behind the next tab. Say which of the
-            // two this is rather than showing a bare "nothing here".
-            VStack(spacing: RailSpacing.s8) {
-                Image(systemName: "calendar")
-                    .font(.largeTitle)
-                    .foregroundStyle(.tertiary)
-                Text(localization.journeyText(
-                    "ios.journey.noUpcoming", fallback: "No upcoming journeys."))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button(localization.text("ios.tab.history", fallback: "History")) {
-                    selection = .all
+    private var upcomingEmpty: some View {
+        VStack(spacing: RailSpacing.s12) {
+            Image(systemName: "calendar")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(localization.journeyText(
+                "ios.journey.noUpcoming", fallback: "No upcoming journeys."))
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            HStack(spacing: RailSpacing.s12) {
+                Button {
+                    perform(JourneyPresentation.PrimaryAction.add, on: nil)
+                } label: {
+                    Label(localization.text("ios.addTrip.new", fallback: "New trip"), systemImage: "plus")
                 }
                 .buttonStyle(.railSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, RailSpacing.s24)
-            .padding(.top, RailSpacing.s24)
-            // Scrollable so it survives the compact stop and an accessibility
-            // text size, where an empty state can be taller than the panel.
-            .modifier(ScrollableIfNeeded())
-        } else {
-            // Once a minute, so an upcoming trip is marked overdue while the
-            // app is open. It is only marked: moving it is the reader's call.
-            TimelineView(.everyMinute) { context in
-                List {
-                    ForEach(trains, id: \.id) { train in
-                        journeyRow(train, showsDate: true, overdueAt: context.date)
-                    }
+                Button { selection = .all } label: {
+                    Text(localization.text("ios.tab.history", fallback: "History"))
+                        .frame(minWidth: RailSize.touch, minHeight: RailSize.touch)
+                        .contentShape(.rect)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .buttonStyle(RailPressStyle())
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, RailSpacing.s24)
+        .padding(.top, RailSpacing.s24)
+        // Scrollable so it survives the compact stop and an accessibility
+        // text size, where an empty state can be taller than the panel.
+        .modifier(ScrollableIfNeeded())
     }
 
     // MARK: - the wide-window workspace
@@ -2022,7 +1995,6 @@ struct RailWorkspaceView: View {
             .overlay(alignment: .topTrailing) {
                 MapLocationRefusal(controller: controller).padding(RailSpacing.mapChromeInset)
             }
-            .railAnimation(RailMotion.enter, value: controller.locationRefusal, reduceMotion: reduceMotion)
             .onChange(of: expandedDisplay) { _, expanded in
                 if !expanded { sidebarMenuHidden = false }
             }
@@ -2036,9 +2008,7 @@ struct RailWorkspaceView: View {
         let width = max(0, size.width)
         let height = max(0, size.height)
         let panelWidth = max(0, min(380, width - inset * 2))
-        let mapColumnWidth = max(0, width - panelWidth - inset * 2)
-        let transportHeight = showsPlaybackBar && mapColumnWidth < 240 ? playbackBarHeight + inset : 0
-        let room = max(0, height - inset * 2 - transportHeight)
+        let room = max(0, height - inset * 2)
         let header = WorkspaceMenuMetrics.headerContentHeight(
             titleRow: headerTitleRow, stacked: false, drawsSubtitle: true)
             + WorkspaceMenuMetrics.topInset + WorkspaceMenuMetrics.bottomInset
@@ -2048,21 +2018,11 @@ struct RailWorkspaceView: View {
             minimumStage: expandedDisplay ? .medium : .compact, compactFloor: header)
         let showsMenu = (!expandedDisplay || !sidebarMenuHidden) && !hidesWorkspaceMenu
         let cardHeight = metrics.height(of: metrics.available(stageSelection))
-        let playbackAboveCard = showsMenu && mapColumnWidth < 240
-        let playbackWidth = playbackAboveCard || !showsMenu ? width - inset * 2 : mapColumnWidth
-        let bottom = playbackAboveCard ? cardHeight + inset + safe.bottom : 0
+        let bottom: CGFloat = 0
         let obstruction = safe.trailing + inset
             + (showsMenu && bottom == 0 ? panelWidth + inset : WorkspaceMenuMetrics.touchSide)
 
         return ZStack(alignment: .bottomTrailing) {
-            WorkspaceMapChrome(
-                placement: .hingedPlayback(
-                    width: max(0, min(540, playbackWidth)),
-                    bottomPadding: playbackAboveCard ? cardHeight + inset : 0),
-                map: EmptyView(),
-                playback: playbackBar,
-                controls: EmptyView())
-
             DockedCard(
                     content:
                         hingedWorkspacePage(tab)
@@ -2076,21 +2036,18 @@ struct RailWorkspaceView: View {
                     headerDragHeight: header,
                     headerDragTop: max(0, height - inset * 2) - cardHeight,
                     onStageChange: { settleDock(at: $0, metrics: metrics) })
+                    .scaleEffect(showsMenu || reduceMotion ? 1 : RailMotion.arrivalScale, anchor: .bottomTrailing)
                     .opacity(showsMenu ? 1 : 0)
                     .allowsHitTesting(showsMenu)
                     .accessibilityHidden(!showsMenu)
-                    .railAnimation(RailMotion.spring, value: showsMenu, reduceMotion: reduceMotion)
-                    .railAnimation(RailMotion.spring, value: stageSelection, reduceMotion: reduceMotion)
+                    .railAnimation(RailMotion.card, value: showsMenu, reduceMotion: reduceMotion)
+                    .animation(reduceMotion ? nil : RailMotion.gesture, value: stageSelection)
             .environment(panelMorph)
         }
         .frame(width: max(0, width - inset * 2), height: max(0, height - inset * 2),
                alignment: .bottomTrailing)
         .coordinateSpace(name: DockedCardDragSpace.container)
         .padding(inset)
-        .onPreferenceChange(PlaybackBarHeightKey.self) { measured in
-            guard tab == selection else { return }
-            if abs(measured - playbackBarHeight) > 0.5 { playbackBarHeight = measured }
-        }
         .onChange(of: showsMenu) { _, visible in
             if !visible { searchFocused = false }
         }
@@ -2119,6 +2076,8 @@ struct RailWorkspaceView: View {
     @ViewBuilder private func hingedWorkspacePage(_ tab: PrimaryTab) -> some View {
         if let launch = journeyEditor, tab == selection {
             journeyEditorPage(launch)
+        } else if addTripMenuPresented, tab == selection {
+            ArrivingJourneyCard(reduceMotion: reduceMotion) { addTripPage }
         } else {
             workspacePage(tab)
         }
@@ -2127,7 +2086,24 @@ struct RailWorkspaceView: View {
     private func workspacePage(_ tab: PrimaryTab) -> WorkspacePage {
         switch tab {
         case .stats: page(tab) { statisticsPanel }
-        case .upcoming, .all, .search: page(tab) { journeysPanel(tab) }
+        case .upcoming, .all, .search: page(tab) {
+            if showsGroups {
+                JourneyGroupsPanel(itineraries: itineraries, page: $groupPage, didAdd: { group, trip in
+                    guard showsGroups, groupPage == .adding(group.id), sheet == nil,
+                          !trip.requiresRouteConfirmation, RouteScope(trip).home.isEnabled else { return }
+                    latestGroupAddition = trip.id
+                    controller.requestAutoFocus(.journey(trip.id), enabled: true)
+                }, openTrip: pick, openStatistics: { group in
+                    showGroupStatistics(group.id)
+                    selection = .stats
+                }, onDelete: { id in
+                    if statistics.selectedJourneyGroupID == id { statistics.selectJourneyGroup(nil) }
+                })
+                .transition(RailMotion.anchoredTransition(reduceMotion: reduceMotion, anchor: .topTrailing))
+            } else {
+                journeysPanel(tab).transition(.opacity)
+            }
+        }
         }
     }
 
@@ -2199,13 +2175,7 @@ struct RailWorkspaceView: View {
         _ days: [ItineraryStore.Loaded.Day], for list: WorkspaceTab
     ) -> [ItineraryStore.Loaded.Day] {
         guard list == .upcoming || list == .history else { return days }
-        let ahead = aheadIDs
-        let wantsAhead = list == .upcoming
-        return days.compactMap { day in
-            var day = day
-            day.trains = day.trains.filter { ahead.contains($0.id) == wantsAhead }
-            return day.trains.isEmpty ? nil : day
-        }
+        return derived.listDays(days, ahead: aheadIDs, wantsAhead: list == .upcoming)
     }
 
     /// Whether the other list has a match for a query this list has none
@@ -2274,6 +2244,10 @@ struct RailWorkspaceView: View {
     /// trips; the empty state and ⌘N are its shortcuts.
     private func presentAddTrip() {
         guard journeyEditor == nil else { return }
+        importFlow.destination = JourneyGroupDestination()
+        searchFocused = false
+        sidebarMenuHidden = false
+        if stageSelection == .compact { stageSelection = .medium }
         if sheet != nil {
             sheet = nil
             presentationHost.afterTeardown { addTripMenuPresented = true }
@@ -2282,26 +2256,26 @@ struct RailWorkspaceView: View {
         }
     }
 
-    @ViewBuilder
-    private var addTripActions: some View {
-        Button(localization.text("ios.addTrip.new", fallback: "New trip")) {
-            presentJourneyEditor(JourneyEditorLaunch(
-                train: newJourneyScaffold(in: defaultRegion), isNew: true, originalID: nil))
-        }
-        .accessibilityIdentifier("addTripNew")
-        Button(localization.text("ios.addTrip.file", fallback: "Import from file")) {
-            presentationHost.afterTeardown { addTripFileImporter = true }
-        }
-        .accessibilityIdentifier("addTripFile")
-        Button(localization.text("ios.addTrip.paste", fallback: "Paste journey data")) {
+    private var addTripPage: some View {
+        AddTripMenu(destination: $importFlow.destination, groups: itineraries.orderedJourneyGroups,
+                    cancel: { addTripMenuPresented = false }, choose: openTripChoice)
+    }
+
+    private func openTripChoice(_ choice: AddTripMenu.Choice) {
+        addTripMenuPresented = false
+        switch choice {
+        case .new:
+            var train = newJourneyScaffold(in: defaultRegion)
+            train.journeyGroup = importFlow.destination.group(in: itineraries.orderedJourneyGroups)
+            presentJourneyEditor(JourneyEditorLaunch(train: train, isNew: true, originalID: nil))
+        case .file:
+            addTripFileImporter = true
+        case .paste:
             importFlow.load("", origin: .pasted)
-            presentationHost.afterTeardown { sheet = .importData }
+            sheet = .importData
+        case .guide:
+            sheet = .transferGuide
         }
-        .accessibilityIdentifier("addTripPaste")
-        Button(localization.text("ios.guide.entry")) {
-            presentationHost.afterTeardown { sheet = .transferGuide }
-        }
-        .accessibilityIdentifier("addTripGuide")
     }
 
     private func syncDuoObstruction(trailing: CGFloat, bottom: CGFloat) {
@@ -2343,7 +2317,7 @@ struct RailWorkspaceView: View {
             .environment(panelMorph)
             // The adjacent toggle resizes the docked card with the app's
             // normal spring. Its title has no custom drag behavior.
-            .railAnimation(RailMotion.spring, value: stageSelection, reduceMotion: reduceMotion)
+            .animation(reduceMotion ? nil : RailMotion.gesture, value: stageSelection)
                 // Inside the safe area, not clipped to it: the phone sheet
                 // reaches the same clearance from the status bar and the home
                 // indicator by riding the safe area rather than padding past
@@ -2451,15 +2425,21 @@ struct RailWorkspaceView: View {
         PanelStageReader { stage in
             let next = dockToggleTarget(from: stage, metrics: metrics, docked: true)
             let label = dockToggleLabel(from: stage, metrics: metrics, docked: true)
-            SheetIconButton(
-                systemImage: dockToggleSymbol(from: stage, metrics: metrics, docked: true),
-                accessibilityLabel: Text(label)
-            ) {
+            let pointsDown = dockToggleSymbol(from: stage, metrics: metrics, docked: true) == "chevron.down"
+            Button {
                 settleDock(at: next, metrics: metrics)
+            } label: {
+                Image(systemName: pointsDown ? "chevron.down" : "chevron.up")
+                    .railGlyph(.control)
+                    .railSymbolChange()
+                    .foregroundStyle(.primary)
+                    .railAnimation(RailMotion.replace, value: pointsDown, reduceMotion: reduceMotion)
+                    .railMinimumTouchTarget()
             }
-            // The app's one text-size cap (AppTypographyPolicy).
+            .buttonStyle(.plain)
             .dynamicTypeSize(AppTypographyPolicy.supportedSizes)
             .railGlass(in: Circle(), interactive: true)
+            .accessibilityLabel(Text(label))
             .help(label)
             .accessibilityIdentifier("dockPanelToggle")
             .accessibilityValue(Text(String(describing: stage)))
@@ -2717,31 +2697,17 @@ struct RailWorkspaceView: View {
     /// ``sideBySideLayout(in:panelWidth:)`` so the docked card's own
     /// `ZStack` reads as "map, then card" rather than as one long body.
     private func wideMapSurface(in geometry: GeometryProxy, panelWidth: CGFloat) -> some View {
-        // The toggle beside the dock owns its own 44 pt column. Playback must
-        // clear both that column and the menu, even on a landscape phone.
-        let leading = panelWidth + Self.dockInset + RailSpacing.s8 + WorkspaceMenuMetrics.touchSide + RailSpacing.s12
-        let width = max(0, geometry.size.width - leading - RailSpacing.s12)
-        let transportHeight = showsPlaybackBar ? playbackBarHeight + RailSpacing.s12 : 0
-        let railPresent = geometry.size.height >= railHeight + transportHeight + RailSpacing.s24
+        let railPresent = geometry.size.height >= railHeight + RailSpacing.s24
         return WorkspaceMapChrome(
             placement: .sideBySide(
-                playbackWidth: min(540, width),
-                viewportHeight: geometry.size.height,
-                transportHeight: transportHeight,
-                railPresent: railPresent,
-                showsPlaybackBar: showsPlaybackBar),
+                railPresent: railPresent),
             map: map,
-            playback: playbackBar,
             controls: controlStack())
-        // Floating controls align to the actual viewport, not the union of
-        // the map and the transport's intrinsic bounds.
+        // Floating controls align to the actual viewport.
         .frame(width: geometry.size.width, height: geometry.size.height,
                alignment: .bottomTrailing)
         .onPreferenceChange(RailControlHeightKey.self) { height in
             if abs(height - railHeight) > 0.5 { railHeight = height }
-        }
-        .onPreferenceChange(PlaybackBarHeightKey.self) { height in
-            if abs(height - playbackBarHeight) > 0.5 { playbackBarHeight = height }
         }
     }
 
@@ -2749,7 +2715,7 @@ struct RailWorkspaceView: View {
     /// and it does not clear the date filter.
     private var selectedTrain: Train? {
         guard let id = itineraries.selectedTrainID else { return nil }
-        return itineraries.loaded?.trains.first { $0.id == id }
+        return itineraries.loadedTrain(id: id)
     }
 
     // MARK: - shared parts
@@ -2796,49 +2762,18 @@ struct RailWorkspaceView: View {
             route: JourneyBridge.routeState(
                 for: train.id, routes: riddenRoutes,
                 pendingConfirmationIDs: itineraries.pendingConfirmationIDs,
-                localization: localization),
-            phase: playbackPhase(for: train))
-    }
-
-    /// The only sub-phase this workspace can be in for a *single* journey.
-    ///
-    /// Editing and saving belong to `RideEditorView`, which owns its own draft
-    /// and its own atomic commit (§8.3); a failure to load is a workspace
-    /// phase, not this journey's. So playback is what is left — and the
-    /// resolver still refuses to report it while the route is not resolved.
-    /// `exactProgress`, and the choice is the whole of why a run stopped
-    /// rebuilding this view twenty times a second.
-    ///
-    /// `PlaybackController.progress` is `@Observable`, and its own note says
-    /// what reading it here costs: "`@Observable` invalidates every view whose
-    /// body READ a property", and this read is inside `RailWorkspaceView`'s.
-    /// So the playhead's 20 Hz ladder was recomputing the workspace — its list,
-    /// its derived summaries, its map inputs — twenty times a second for the
-    /// length of every run. That is the exact cost `PlaybackTransportBar` was
-    /// extracted to remove; this one line put it straight back.
-    ///
-    /// And it bought nothing: `JourneyPresentationResolver` matches
-    /// `if case .playing(_, let isPaused)` and reads the progress in no branch,
-    /// so the number was published, observed, passed down and discarded.
-    /// ``PlaybackController/exactProgress`` is the same playhead — more
-    /// precise, in fact — and is `@ObservationIgnored`, so it is free to read.
-    ///
-    /// **If a journey row ever draws a live bar from this**, it must not come
-    /// back through here: the value would then only refresh when this body
-    /// re-evaluates for some other reason. Give the row a small view of its own
-    /// that reads `progress`, the way the transport does.
-    private func playbackPhase(for train: Train) -> JourneyWorkspacePhase? {
-        guard playback.isActive, playback.currentTrainID == train.id else { return nil }
-        return .playing(progress: playback.exactProgress, isPaused: !playback.isPlaying)
+                localization: localization))
     }
 
     // MARK: - §5.1 the journey list
 
-    /// All Journeys is deliberately unfiltered by the Search destination's
-    /// query. A hidden query must never make this list silently incomplete.
-    /// History (pass 3): the filtered log minus what is still ahead.
-    private var historyList: some View {
-        journeyListState(searchQuery: "", region: regionScope, groupsByDate: false, partition: .history)
+    private func journeyDays(
+        _ loaded: ItineraryStore.Loaded, list: WorkspaceTab, query: String
+    ) -> [JourneyDay] {
+        // Upcoming includes overnight rides on their second day when filtered.
+        if list == .upcoming && query.isEmpty { return upcomingScope.days }
+        let days = filteredDays(loaded, region: query.isEmpty ? regionScope : nil, query: query)
+        return partitioned(days, for: list)
     }
 
     /// The Journeys destination: its own search field, the list mode and the list.
@@ -2864,16 +2799,8 @@ struct RailWorkspaceView: View {
         return VStack(spacing: 0) {
             JourneySearchField(query: $query, onSubmit: submitJourneySearch, isFocused: $searchFocused)
             if page == .search { journeySuggestionLines }
-            Group {
-                if page == .search, !needle.isEmpty {
-                    journeyListState(searchQuery: needle, region: nil, partition: list)
-                } else if list == .history {
-                    historyList
-                } else {
-                    upcomingPanel
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            journeyListState(searchQuery: page == .search ? needle : "", partition: list)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .background { keyboardShortcuts }
         .task(id: journeySearchRegionCode) {
@@ -2886,11 +2813,24 @@ struct RailWorkspaceView: View {
         .onChange(of: query) { _, _ in recordGate.queryChanged() }
     }
 
+    private func journeyList(_ days: [JourneyDay], grouped: Bool, overdueAt now: Date? = nil) -> some View {
+        List {
+            ForEach(days) { day in
+                if grouped {
+                    JourneyDayDivider(date: day.date, count: day.trains.count)
+                }
+                ForEach(day.trains, id: \.id) { train in
+                    journeyRow(train, overdueAt: now)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .listSectionSpacing(.custom(2))
+        .scrollContentBackground(.hidden)
+    }
+
     @ViewBuilder
-    private func journeyListState(
-        searchQuery: String, region: Region?, groupsByDate: Bool = true,
-        partition: WorkspaceTab? = nil
-    ) -> some View {
+    private func journeyListState(searchQuery: String, partition: WorkspaceTab) -> some View {
         switch itineraries.state {
         case .idle, .loading:
             workspaceStatus(JourneyPresentationResolver.workspace(phase: .loading))
@@ -2910,6 +2850,8 @@ struct RailWorkspaceView: View {
                     .accessibilityIdentifier("tripHideEmptyShowAll")
             }
             .frame(maxWidth: .infinity).padding(.top, RailSpacing.s24)
+        case .loaded where partition == .upcoming && searchQuery.isEmpty && upcomingScope.days.isEmpty:
+            upcomingEmpty
         case .loaded(let loaded) where loaded.days.isEmpty:
             workspaceUnavailable(
                 JourneyPresentationResolver.workspace(phase: .empty),
@@ -2918,27 +2860,17 @@ struct RailWorkspaceView: View {
                     "ios.journey.noRegionRecords",
                     fallback: "This region has a railway package, but no recorded journeys yet."))
         case .loaded(let loaded):
-            let filtered = filteredDays(loaded, region: region, query: searchQuery)
-            let days = partition.map { partitioned(filtered, for: $0) } ?? filtered
-            List {
-                if groupsByDate {
-                    ForEach(days) { day in
-                        Section(day.date) {
-                            ForEach(day.trains, id: \.id) { train in
-                                journeyRow(train)
-                            }
-                        }
+            let days = journeyDays(loaded, list: partition, query: searchQuery)
+            let grouped = selectedDate == Dates.allDates || !searchQuery.isEmpty
+            Group {
+                if partition == .upcoming {
+                    TimelineView(.everyMinute) { context in
+                        journeyList(days, grouped: grouped, overdueAt: context.date)
                     }
                 } else {
-                    ForEach(days.flatMap(\.trains), id: \.id) { train in
-                        journeyRow(train, showsDate: selectedDate == Dates.allDates)
-                    }
+                    journeyList(days, grouped: grouped)
                 }
             }
-            .listStyle(.plain)
-            .listSectionSpacing(.custom(2))
-            .scrollContentBackground(.hidden)
-            .background { keyboardShortcuts }
             .overlay {
                 // The spinner is for "nothing to show yet" only: `days` is
                 // empty AND the in-flight search (if any) hasn't produced a
@@ -2949,7 +2881,7 @@ struct RailWorkspaceView: View {
                     && journeySearch.completed != journeySearchRequest {
                     ProgressView()
                 } else if days.isEmpty, !searchQuery.isEmpty,
-                          let partition, partition != .stats,
+                          partition != .stats,
                           case let other = (partition == .upcoming ? WorkspaceTab.history : WorkspaceTab.upcoming),
                           otherListMatches(searchQuery, in: other) {
                     // Pass 3: each list searches itself. When the other list
@@ -2978,16 +2910,14 @@ struct RailWorkspaceView: View {
         }
     }
 
-    /// Space and Escape stay on hidden buttons (§10.3).
+    /// Escape stays on a hidden button (§10.3).
     ///
-    /// They belong to this list. Escape clears the journey selection the way a
-    /// tap on empty map does, and Space plays only while focus is outside a
-    /// text field — SwiftUI withholds a modifier-less shortcut from one on its
-    /// own. New Journey, Search, zoom, and the panel toggle are scene commands
+    /// Escape clears the journey selection the way a tap on empty map does.
+    /// New Journey, Search, zoom, and the panel toggle are scene commands
     /// on iPad and Mac. On iPhone those commands never become key commands, so
     /// `phoneKeyboardShortcuts` on the workspace layout carries them, and only
-    /// on iPhone — a copy here would run the action twice. These two stay
-    /// hidden from VoiceOver.
+    /// on iPhone — a copy here would run the action twice. It stays hidden
+    /// from VoiceOver.
     @ViewBuilder
     private var keyboardShortcuts: some View {
         // §10.3: Escape clears the journey selection and leaves the reader's
@@ -3002,22 +2932,6 @@ struct RailWorkspaceView: View {
         .opacity(0)
         .accessibilityHidden(true)
 
-        // Space plays and pauses when focus is not in a text field. SwiftUI
-        // withholds a modifier-less shortcut from a focused text field on its
-        // own, which is what makes this safe on a key that also types.
-        Button(localization.countryText("btn.play", fallback: "Play rides")) {
-            RailMotion.withoutAnimation {
-                if playback.isActive {
-                    stopPlayback()
-                } else if !playbackScope.isEmpty {
-                    startPlayback(playbackScope)
-                }
-            }
-        }
-        .keyboardShortcut(.space, modifiers: [])
-        .disabled(panelSheet != nil)
-        .opacity(0)
-        .accessibilityHidden(true)
     }
 
     /// ⌘N, ⌘F, ⌘+/⌘− and ⌥⌘S for an iPhone hardware keyboard.
@@ -3074,13 +2988,11 @@ struct RailWorkspaceView: View {
     /// `overdueAt` is the instant the Upcoming list checks overdue trips
     /// against; the other lists pass `nil` and mark nothing.
     private func journeyRow(
-        _ train: Train, showsDate: Bool? = nil, overdueAt now: Date? = nil
+        _ train: Train, overdueAt now: Date?
     ) -> some View {
-        let clock = Region.resolved(train).clock
-        return JourneyListRow(
+        JourneyListRow(
             train: train,
-            presentation: presentation(for: train),
-            showsDate: showsDate ?? (selectedDate == Dates.allDates),
+            showsDate: true,
             editing: editing,
             select: { pick(train) },
             showDetail: { sheet = .detail(train.id) },
@@ -3090,9 +3002,8 @@ struct RailWorkspaceView: View {
                     dialog = .delete(train)
                 }
             },
-            isUpcoming: TripListRules.isUpcoming(
-                train, today: todayByRegion()[Region.resolved(train)]),
-            isOverdue: now.map { TripListRules.isOverdue(train, clock: clock, now: $0) } ?? false,
+            isUpcoming: now != nil,
+            isOverdue: now.map { TripListRules.isOverdue(train, clock: Region.resolved(train).clock, now: $0) } ?? false,
             setUpcoming: { setListMembership(train, $0 ? .upcoming : .past) },
             edit: { perform(SecondaryAction.edit, on: train) })
     }
@@ -3156,13 +3067,10 @@ struct RailWorkspaceView: View {
             // one home for every way of adding trips.
             presentAddTrip()
         case .locate:
-            guard yieldRun() else { return }
             journeyMenuSelection = nil
             if let train { itineraries.selectedTrainID = train.id }
-            if let id = train?.id ?? itineraries.selectedTrainID,
-                let ride = mapRides.first(where: { $0.id == id }),
-                let region = MapProjection.region(covering: ride.strokes) {
-                controller.fit(region)
+            if let id = train?.id ?? itineraries.selectedTrainID {
+                controller.requestAutoFocus(.journey(id), enabled: true)
             } else {
                 controller.fitToSelection()
             }
@@ -3183,8 +3091,6 @@ struct RailWorkspaceView: View {
                 presentJourneyEditor(JourneyEditorLaunch(
                     train: train, isNew: false, originalID: train.id))
             }
-        case .pause, .resume:
-            playback.togglePause()
         case .retry:
             itineraries.load(from: library)
         case .clearSearch:
@@ -3194,11 +3100,6 @@ struct RailWorkspaceView: View {
 
     private func perform(_ action: SecondaryAction, on train: Train?) {
         switch action {
-        case .play:
-            guard let train else { return }
-            startPlayback([train])
-        case .stop:
-            stopPlayback()
         case .edit:
             if let train {
                 presentJourneyEditor(JourneyEditorLaunch(
@@ -3265,12 +3166,12 @@ struct RailWorkspaceView: View {
             // `completed != journeySearchRequest`) was the bug: the 150 ms
             // debounce plus an off-main filter pass emptied the list on every
             // character typed. The matching "nothing to show yet" spinner is
-            // the overlay in `journeyList(for:)`, keyed off this same array
+            // the overlay in `journeyListState(searchQuery:partition:)`, keyed off this same array
             // being empty rather than off `completed`.
             return journeySearch.days
         }
         // Empty-query date/region filtering is cheap and memoized for the
-        // header, list and playback scope. Nonempty queries read only the
+        // header and list. Nonempty queries read only the
         // completed background result above.
         return derived.days(
             of: loaded, selectedDate: selectedDate, region: region,
@@ -3442,6 +3343,43 @@ struct RailWorkspaceView: View {
         JourneyEditing(itineraries: itineraries, library: library)
     }
 
+    // Treat nested previews as part of the same session so opening a card
+    // or comparing routes preserves a manual change to the switch.
+    private var usesTemporaryNetworkSetting: Bool {
+        journeyEditor?.isNew == true || groupPreview != nil
+            || comparison != nil || controller.tripNotePickTrainID != nil
+    }
+
+    private var groupPreview: JourneyGroupPreview? {
+        guard showsGroups, selection.isJourneyList else { return nil }
+        switch groupPage {
+        case .library, .detail: return nil
+        case .naming: return JourneyGroupPreview(groupID: nil)
+        case .adding(let id):
+            // The workspace can restore a previously selected train after a
+            // card closes. Only the current card may reveal a non-member.
+            if case .detail(let cardID) = sheet {
+                return JourneyGroupPreview(groupID: id, cardID: cardID)
+            }
+            return JourneyGroupPreview(groupID: id)
+        }
+    }
+
+    private var mapSelectionID: String? {
+        if let groupPreview { return groupPreview.cardID }
+        if selection == .stats, let id = itineraries.selectedTrainID,
+           !statisticsScope.ids.contains(id) { return nil }
+        return itineraries.selectedTrainID
+    }
+
+    private func publishTripNoteMap() {
+        let trains = groupPreview == nil
+            ? (itineraries.loaded?.trains ?? []).filter(itineraries.groupVisibility.includes)
+            : scopedMapTrains
+        let next = TripNoteMapSnapshot(trains: trains, selectedTrainID: mapSelectionID)
+        if controller.tripNoteMap != next { controller.tripNoteMap = next }
+    }
+
     /// The one basemap all three destinations share (§9.5.6, and the reader's
     /// own "需要三个 tab 都共用一个底图").
     ///
@@ -3449,65 +3387,42 @@ struct RailWorkspaceView: View {
     /// destinations is not the map but the QUESTION being asked of it, so what
     /// varies here are its inputs: which rides are drawn, and whether the
     /// complete network is on.
-    /// Normalized date of the selected train. Undated and unselected both
-    /// pass nil so the ride-date era uses the Current predicate.
-    private var selectedTrainNetworkDate: String? {
-        if journeyEditor != nil, controller.acceptsDraftMap {
-            return controller.draftMap.networkRideDate
-        }
-        guard let train = selectedTrain else { return nil }
-        let day = Dates.normalizeTrainDate(train)
-        return day == Dates.undated ? nil : day
-    }
-
-    private func publishTripNoteMap() {
-        let next = TripNoteMapSnapshot(
-            trains: itineraries.loaded?.trains ?? [], selectedTrainID: itineraries.selectedTrainID)
-        if controller.tripNoteMap != next { controller.tripNoteMap = next }
-    }
-
     private var map: some View {
         RailMapView(
-            lines: lines,
-            stations: store.mapStations,
-            rides: linePreview.map { mapRides + [$0.ride] } ?? mapRides,
-            pickableRides: riddenRoutes.rides,
-            networkExtent: store.networkExtent,
-            selectedTrainID: linePreview?.ride.id ?? itineraries.selectedTrainID,
-            selectedDate: selectedDate,
-            networkRideDate: linePreview == nil ? selectedTrainNetworkDate : nil,
-
-            // One display switch, one source of truth. Statistics can change
-            // the reported region and frame the camera, but it must not force
-            // the complete network back on after the reader turns it off.
-            showsNetwork: controller.showsNetwork,
-            categoryIndexes: categoryIndexes.byCountry,
+            rides: [],
+            pickableRides: [],
+            tripTrains: comparison?.entries.map { $0.train } ?? metalTripTrains,
+            comparingRoutes: comparison != nil,
+            tripsAreLoading: tripsAreLoading,
+            workingSetTrainIDs: comparison == nil ? itineraries.trainIDs : nil,
+            selectedTrainID: comparison == nil
+                ? ((journeyEditor != nil ? controller.draftPreviewTrain?.id : nil) ?? mapSelectionID) : nil,
+            selectedDate: comparison == nil && groupPreview == nil ? selectedDate : Dates.allDates,
+            showsNetwork: controller.networkVisible(temporary: usesTemporaryNetworkSetting),
             controller: controller,
-            playback: playback,
-            onSelectRide: { selectFromMap($0) },
-            onSelectStation: { selectStation($0) },
-            onSelectLines: { selectLines($0) },
-            // Which countries the reader is actually looking at, from the rect
-            // the map rebuilt for. Only while the network is on: with it off
-            // there are no rails and no station dots to draw, so a pan across
-            // Japan costs nothing at all.
-            // The loader's historical `cameraZoom` parameter receives the
-            // viewport-adjusted visibility zoom, matching the renderer's gate.
-            onBuildRect: { rect, visibilityZoom in
-                guard controller.showsNetwork else { return }
-                store.ensure(regionsIntersecting: rect, cameraZoom: visibilityZoom)
-            }
-        ) { render = $0 }
+            onSelectRide: { selectFromMap($0) }
+        )
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(localization.text("ios.map", fallback: "Map")))
         .accessibilityIdentifier("railwayMap")
         // A memory-warning trim protects what is on screen, not only the last
         // built rect.
-        .onAppear { store.visibleRectProvider = { [weak controller] in controller?.mapView?.visibleMapRect } }
+        .onAppear { [weak controller] in
+            store.visibleRectProvider = { [weak controller] in controller?.mapView?.visibleMapRect }
+        }
         .accessibilityValue(Text(mapRouteLoadStatus))
         .ignoresSafeArea()
         // The trip cap, said once and quietly: tap to narrow the scope.
         .overlay(alignment: .top) { mapCapNotice }
+        .overlay(alignment: .topTrailing) {
+            ZStack(alignment: .topTrailing) {
+                if let comparison {
+                    EditorMapLegend(comparison: comparison, hits: comparisonHits, select: finishComparison)
+                        .transition(RailMotion.anchoredTransition(reduceMotion: reduceMotion, anchor: .topTrailing))
+                }
+            }
+            .railAnimation(RailMotion.card, value: comparison != nil, reduceMotion: reduceMotion)
+        }
         // The one place the setting crosses from SwiftUI into the controller.
         //
         // `RailMapController` is not a `View`, so it cannot read
@@ -3531,6 +3446,11 @@ struct RailWorkspaceView: View {
         .onChange(of: itineraries.loaded?.trains, initial: true) { _, _ in
             publishTripNoteMap()
         }
+        .onChange(of: groupPreview) { old, new in
+            publishTripNoteMap()
+            if old?.cardID != nil && new?.cardID == nil { controller.cancelAutoFocus() }
+        }
+        .onChange(of: itineraries.groupVisibility) { _, _ in publishTripNoteMap() }
         .onChange(of: itineraries.selectedTrainID) { _, _ in
             publishTripNoteMap()
         }
@@ -3550,28 +3470,19 @@ struct RailWorkspaceView: View {
     }
 
     private var mapRouteLoadStatus: String {
-        switch riddenRoutes.state {
-        case .idle:
-            return localization.text("ios.map.routesIdle", fallback: "Routes not loaded")
-        case .loading:
+        if riddenRoutes.isLoading {
             return localization.text("ios.map.routesLoading", fallback: "Loading routes")
-        case .loaded:
-            return localization.text("ios.map.routesLoaded", fallback: "Routes loaded")
-        case .failed:
-            return localization.text("ios.map.routesFailed", fallback: "Routes could not be loaded")
         }
+        if itineraries.loaded != nil {
+            return localization.text("ios.map.routesLoaded", fallback: "Routes loaded")
+        }
+        return localization.text("ios.map.routesIdle", fallback: "Routes not loaded")
     }
 #if DEBUG
     private var debugJourneyInventory: String {
-        let phase: String
-        switch riddenRoutes.state {
-        case .idle: phase = "idle"
-        case .loading: phase = "loading"
-        case .loaded: phase = "loaded"
-        case .failed: phase = "failed"
-        }
+        let phase = riddenRoutes.isLoading ? "loading" : (itineraries.loaded != nil ? "loaded" : "idle")
         let registered = itineraries.loaded?.trains.count ?? 0
-        let drawable = mapRides.count
+        let drawable = metalTripTrains.count
         return "registered:\(registered);phase:\(phase);drawable:\(drawable)"
     }
 #endif
@@ -3596,8 +3507,14 @@ struct RailWorkspaceView: View {
     /// rides run the same corridor, "nearest" is decided by a fraction of a
     /// point.
     private func selectFromMap(_ ids: [String]) {
+        if let comparison {
+            let hits = Set(ids).intersection(comparison.entries.map(\.id))
+            if hits.count == 1 { finishComparison(hits.first) }
+            else { comparisonHits = hits }
+            return
+        }
         let trains = ids.compactMap { id in
-            itineraries.loaded?.trains.first { $0.id == id }
+            itineraries.loadedTrain(id: id)
         }
         // A tap that hit rides (the line preview is drawn as one) is never an
         // empty tap, even when none of them is a loaded journey.
@@ -3635,28 +3552,9 @@ struct RailWorkspaceView: View {
             nestedSurfaceUp: panelNestedSurface)
     }
 
-    /// A tap on a station dot. Never clears or closes anything.
-    private func selectStation(_ card: StationCard) {
-        guard mapTapAnswer(.station) == .proceed else { return }
-        linePreview = nil
-        sheet = .station(card)
-    }
-
-    /// A tap on network lines that found nothing nearer. One line opens its
-    /// card, several a list first. A card or the editor already in front keeps
-    /// the map's taps, as it does for a station.
-    private func selectLines(_ lines: [RailNetworkStore.DrawnLine]) {
-        guard mapTapAnswer(.lines) == .proceed else { return }
-        let targets = lines.map(NetworkLineTarget.init)
-        guard !targets.isEmpty else { return }
-        linePreview = nil
-        sheet = targets.count == 1 ? .line(targets[0]) : .chooseLine(targets)
-    }
-
     /// Focus the tapped journey and open its separate menu. The source
     /// destination, filters and panel size are retained while it slides away.
     private func pick(_ train: Train) {
-        guard yieldRun() else { return }
         linePreview = nil
         if RecentSearchRecordGate.recordsOnPick(recordGateState) { commitRecentJourneySearch() }
         let previous: String?
@@ -3668,43 +3566,14 @@ struct RailWorkspaceView: View {
         itineraries.selectedTrainID = train.id
         journeyMenuSelection = JourneyCardLease(
             owner: train.id, previous: previous, revision: itineraries.selectionRevision)
-        controller.requestAutoFocus(
-            .journey(train.id), enabled: true, playbackIsActive: playback.isActive)
+        controller.requestAutoFocus(.journey(train.id), enabled: true)
         sheet = .detail(train.id)
-    }
-
-    /// A run gives way to the reader choosing a journey — or, while it is
-    /// being filmed, does not. ``PickDuringRunRule`` is the tested decision;
-    /// this is its hands. Returns whether the pick goes ahead.
-    ///
-    /// Before this, a pick during a run was taken and then taken away twice:
-    /// the next hand-off overwrote it, and stopping restored the pre-run
-    /// selection over it.
-    ///
-    /// Only the selection half of the web app's hook is ported. There, ANY
-    /// repaint of the train layers ends a run — a date change, an edit, a
-    /// deletion — because the queue the run froze is stale. Here those still
-    /// leave a run playing, as they did.
-    private func yieldRun() -> Bool {
-        switch PickDuringRunRule.resolve(
-            runOnScreen: playback.phase != .idle, filming: videoExport.isRecording)
-        {
-        case .proceed:
-            return true
-        case .stopRunThenProceed:
-            playback.stop()
-            playback.restoreSelectedTrainID = nil
-            return true
-        case .decline:
-            return false
-        }
     }
 
     private func selectDate(_ date: String) {
         selectedDate = date
         controller.requestAutoFocus(
-            .date(date), enabled: autoFocusZoom && date != Dates.allDates,
-            playbackIsActive: playback.isActive)
+            .date(date), enabled: autoFocusZoom && date != Dates.allDates)
     }
 
     /// Every visible ride, INCLUDING the ones outside the selected date.
@@ -3731,23 +3600,12 @@ struct RailWorkspaceView: View {
     ///     destination's question is what is coming, and a map carrying the
     ///     whole log underneath that list answers a different one.
     ///   - **Passport** — the records the numbers counted, and only those
-    ///     (§5.3.2). A map showing five networks under a Japanese percentage
+    ///     (§5.3.2). A map showing four networks under a Japanese percentage
     ///     invites the reader to read the percentage as covering all of them.
     ///   - **All journeys**, and Search — everything on record, which is what
     ///     those two destinations list.
-    /// What the map draws: the scoped rides, through the one trip cap.
-    ///
-    /// THE single point where trips feed the map (``MapTripCap``). Data-perf
-    /// note: map update batching sits downstream of this; the cap is applied
-    /// here and nowhere per layer.
-    private var mapRides: [RiddenRouteStore.DrawnRide] {
-        derived.cappedRides(
-            scopedMapRides, selectedID: itineraries.selectedTrainID,
-            trains: itineraries.loaded?.trains ?? [])
-    }
-
     /// How many trips the scope would draw without the cap.
-    private var mapTripTotal: Int { scopedMapRides.count }
+    private var mapTripTotal: Int { scopedMapTrains.count }
 
     @ViewBuilder
     private var mapCapNotice: some View {
@@ -3764,9 +3622,9 @@ struct RailWorkspaceView: View {
                     .font(.footnote.weight(.medium)) // ui-token-ok: floating notice capsule
                     .padding(.horizontal, RailSpacing.s12)
                     .padding(.vertical, RailSpacing.s8)
-                    .background(.regularMaterial, in: Capsule())
+                    .railGlass(in: Capsule(), interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RailPressStyle(dims: false))
             .railMinimumTouchTarget()
             .padding(.top, 54) // ui-token-ok: below status bar and map controls
             .padding(.horizontal, RailSpacing.screenInset)
@@ -3774,29 +3632,28 @@ struct RailWorkspaceView: View {
         }
     }
 
-    private var scopedMapRides: [RiddenRouteStore.DrawnRide] {
-        // Pre-filtered by the store so ordinary sheet-height updates keep the
-        // same Array buffer all the way into `RailMapView.updateUIView`; the
-        // narrowed answers below are held by `WorkspaceDerived` for the same
-        // reason, because the destination the app OPENS on is a narrowed one.
-        let visible = riddenRoutes.visibleRides
+    /// Scoped trains for Metal trip display: destination, trip-hide, region,
+    /// and date scoping memoised in `WorkspaceDerived` so sheet drags keep
+    /// identical array storage and hit `ArrayGeneration.same` O(1).
+    private var scopedMapTrains: [Train] {
+        if let groupPreview {
+            // Use the live membership snapshot, without waiting for the
+            // asynchronous date regroup or changing any saved map switches.
+            return derived.previewTrains(itineraries.store?.trains ?? [], scope: groupPreview)
+        }
+        // A folder can span past and upcoming journeys across several regions.
+        if showsGroups && selection.isJourneyList { return scopedTrains }
         switch selection {
         case .upcoming:
-            return derived.rides(visible, scopedTo: upcomingScope.ids)
+            return upcomingScope.trains
         case .stats:
-            return derived.rides(visible, scopedTo: statisticsScope.ids)
+            return statisticsScope.trains
         case .all, .search:
             break
         }
         let trains = scopedTrains
         var ids: Set<String>?
-        // Hidden regions and months leave the map like they leave the list.
         if tripHide.isActive { ids = derived.ids(of: trains) }
-        // All Journeys carries the same globe button the other two do, so the
-        // map under it draws that region and not the other four. Search does
-        // not scope by region — see ``filteredDays(_:region:query:)`` — and a
-        // map that narrowed while its list did not would be the second half of
-        // the same lie.
         if selection == .all, let region = regionScope {
             let inRegion = derived.trainIDs(inRegion: region, in: trains)
             ids = ids.map { $0.intersection(inRegion) } ?? inRegion
@@ -3805,160 +3662,70 @@ struct RailWorkspaceView: View {
             let dated = derived.trainIDs(spanning: selectedDate, in: trains)
             ids = ids.map { $0.intersection(dated) } ?? dated
         }
-        guard let ids else { return visible }
-        return derived.rides(visible, scopedTo: ids)
+        guard let ids else { return trains }
+        return derived.trains(trains, scopedTo: ids)
     }
 
-    /// `resolveQueue` — what "play" means right now.
-    ///
-    ///   a chosen journey → just that one, **even if it is hidden**: the
-    ///                      reader asked for it by name
-    ///   otherwise        → the list as it stands, minus the hidden journeys
-    ///                      and minus anything with fewer than two calls
-    ///
-    /// The hidden ones used to play anyway. A journey switched off is one the
-    /// reader has taken off the map, and a queue that plays it puts it back on
-    /// screen — with the camera following it — for as long as it runs.
-    private var playbackScope: [Train] {
-        guard let loaded = itineraries.loaded else { return [] }
-        if let selected = itineraries.selectedTrainID,
-           let train = loaded.trains.first(where: { $0.id == selected }) {
-            return [train]
+    /// What the Metal host compiles trips from: `scopedMapTrains` through
+    /// the ride-side gates and the one trip cap, in the ride path's order
+    /// — per-trip visibility (`visibleRides`), pending confirmation
+    /// (`DrawnRide.packInput` was nil for those), the solver's
+    /// enabled-scope gate (rides were only ever built for enabled scope
+    /// homes), then `MapTripCap` exactly as `mapRides` applies it.
+    /// Reuse the scoped array while the sheet moves.
+    private var metalTripTrains: [Train] {
+        let base = scopedMapTrains
+        let visibility = itineraries.groupVisibility
+        let activePreview = journeyEditor != nil ? controller.draftPreviewTrain : nil
+        let selectedID = activePreview?.id ?? mapSelectionID
+        let preview = groupPreview
+        let capPriorityID = selectedID ?? (preview == nil ? nil : latestGroupAddition)
+        if activePreview == nil, metalTripMemo.visibility == visibility,
+           metalTripMemo.preview == preview, metalTripMemo.capPriorityID == capPriorityID,
+           let source = metalTripMemo.source, metalTripMemo.selectedID == selectedID,
+           ArrayGeneration.same(source, base) || source == base {
+            return metalTripMemo.value
         }
-        // The same cap as the map, memoised: a run never draws more routes
-        // than the map can, and the body's `isEmpty` checks never re-sort.
-        return derived.cappedQueue(
-            shareListTrains.filter { $0.visible != false && $0.stops.count > 1 })
-    }
-
-    /// Start a run, remembering what was selected before it.
-    ///
-    /// `restoreSelected` in the web app: the transport moves the selection
-    /// from journey to journey as it plays (`onChange(of:playback.currentTrainID)`
-    /// above), so stopping has to put back whatever the reader was looking at
-    /// when they pressed play. Every entry point goes through here so that
-    /// none of them can forget to.
-    @discardableResult
-    private func startPlayback(_ trains: [Train]) -> Bool {
-        if videoExport.isRecording { videoExport.abandonRecording() }
-        let started = playback.start(
-            trains: trains, rides: riddenRoutes.rides, reducedMotion: reduceMotion,
-            restoringSelection: itineraries.selectedTrainID)
-        if started {
-            journeyMenuSelection = nil
-            stageSelection = .compact
+        var eligible = base.filter {
+            (preview != nil || visibility.includes($0)) && !$0.requiresRouteConfirmation
+                && RouteScope($0).home.isEnabled
         }
-        return started
-    }
-
-    private var rideIDs: Set<String> { derived.rideSummary(riddenRoutes.rides).ids }
-
-    /// The regions the drawn rides belong to — the only ones whose network
-    /// the category filter could ever need to classify against.
-    ///
-    /// Taken off the same memoised pass as ``rideIDs``: both were separate
-    /// walks over every drawn ride, made on every body evaluation, for answers
-    /// that change only when a route finishes solving.
-    private var riddenCountries: [String] {
-        derived.rideSummary(riddenRoutes.rides).countries
-    }
-
-    /// Re-run the index build when a category is first switched off, or when a
-    /// region gains its first ride. Not on the filter's exact value: turning
-    /// 私鐵 off after 地下鐵 needs no index that turning 地下鐵 off did not.
-    private var categoryIndexKey: String {
-        "\(controller.layers.categories.anyHidden)|\(riddenCountries.joined(separator: ","))"
-    }
-
-    /// Whether the transport is on screen.
-    ///
-    /// Named, because it is what the two layouts animate on. `.transition` is
-    /// inert unless the insertion happens inside an animated transaction, and
-    /// the state that drives it lives in `PlaybackController` — where a
-    /// `withAnimation` would make a store own a presentation decision. The
-    /// same split `MapControlBar` already uses for `locationRefusal`: the
-    /// store names the state, the view decides how it arrives.
-    private var showsPlaybackBar: Bool {
-        playback.isActive || playback.phase == .ended || videoExport.exporter.hasPendingResult
-    }
-
-    @ViewBuilder
-    private var playbackBar: some View {
-        if showsPlaybackBar {
-            // The transport is its own view, and that is a performance
-            // contract rather than tidiness — see `PlaybackTransportBar`. The
-            // eleven properties that used to live here read the playhead
-            // inside THIS body, so a run rebuilt the whole workspace on every
-            // published tick.
-            PlaybackTransportBar(
-                playback: playback,
-                videoExporter: videoExport.exporter,
-                onStop: { stopPlayback() },
-                onRequestVideoOptions: {
-                    // The same composer as every other Share, on Video. A run
-                    // started from one journey films that journey; otherwise
-                    // the list.
-                    let journey = playback.restoreSelectedTrainID.flatMap { id in
-                        itineraries.loaded?.trains.first { $0.id == id }
-                    }
-                    openShare(ShareRequest(
-                        scope: journey == nil ? .list : .journey, format: .video, journey: journey))
-                }
-            )
-            .background {
-                GeometryReader { bar in
-                    Color.clear.preference(key: PlaybackBarHeightKey.self, value: bar.size.height)
-                }
+        if let activePreview {
+            if let editingID = journeyEditor?.train.id {
+                eligible.removeAll { $0.id == editingID }
             }
-            .transition(RailMotion.panelTransition(reduceMotion: reduceMotion))
+            eligible.removeAll { $0.id == activePreview.id }
+            eligible.append(activePreview)
+        } else if preview == nil, let selectedID,
+           !eligible.contains(where: { $0.id == selectedID }),
+           let selectedTrain = itineraries.loadedTrain(id: selectedID),
+           visibility.includes(selectedTrain), !selectedTrain.requiresRouteConfirmation,
+           RouteScope(selectedTrain).home.isEnabled {
+            eligible.append(selectedTrain)
         }
-    }
-
-
-    private func startVideoExport(_ trains: [Train]) {
-        guard let mapView = controller.mapView else { return }
-        videoExport.start(
-            playback: playback, mapView: mapView, filming: playbackFilmedRect,
-            trains: trains, rides: riddenRoutes.rides,
-            reducedMotion: reduceMotion)
-    }
-
-    /// The part of the map a film is cropped from.
-    ///
-    /// The playback camera centres its train in the map LESS the room the
-    /// resident sheet takes (`RailMapController.playbackFramingInsets`) — the
-    /// web app's `uncoveredRect`. The crop is taken from the same rectangle,
-    /// because the two have to agree about where the middle is or the train
-    /// sits off-centre in the file. The whole view is the fallback for a map
-    /// that has not been laid out yet.
-    private var playbackFilmedRect: CGRect {
-        guard let mapView = controller.mapView else { return .zero }
-        let inset = mapView.bounds.inset(by: controller.playbackFramingInsets)
-        return inset.width > 1 && inset.height > 1 ? inset : mapView.bounds
-    }
-
-    private func stopPlayback() {
-        if playback.phase == .idle {
-            videoExport.exporter.dismissResult()
-            return
+        let value = eligible.count > MapTripCap.limit
+            ? MapTripCap.capped(
+                eligible, id: \.id, selectedID: capPriorityID,
+                dates: MapTripCap.dates(itineraries.loaded?.trains ?? []))
+            : eligible
+        if activePreview == nil {
+            metalTripMemo.preview = preview
+            metalTripMemo.capPriorityID = capPriorityID
+            metalTripMemo.visibility = visibility
+            metalTripMemo.source = base
+            metalTripMemo.selectedID = selectedID
+            metalTripMemo.value = value
         }
-        if videoExport.isRecording { videoExport.abandonRecording() }
-        playback.stop()
-        // `restoreSelected`. Deliberately on STOP and not when a run reaches
-        // its end: an ended run leaves its last journey selected, which is
-        // what the reader was just watching and what the closing overview is
-        // framing. Stopping is the reader saying they are done with the run,
-        // and that is when the interrupted selection comes back.
-        itineraries.selectedTrainID = playback.restoreSelectedTrainID
-        playback.restoreSelectedTrainID = nil
+        return value
     }
 
-    /// Every region's lines, in one list.
-    ///
-    /// The store no longer holds them inside its `.loaded` case, because they
-    /// arrive one region at a time and the map draws each as it lands rather
-    /// than waiting for Japan.
-    private var lines: [RailNetworkStore.DrawnLine] { store.mapLines }
+    /// The train store's loading gate for Metal trip inputs: true only
+    /// while itineraries are (re)loading, when `scopedMapTrains` is empty
+    /// and the host must keep its held mesh instead of clearing it.
+    private var tripsAreLoading: Bool {
+        if case .loading = itineraries.state { return true }
+        return false
+    }
 }
 
 /// Which layout the scene's Toggle Panel command should resize, and with
@@ -3988,7 +3755,6 @@ private struct RailCommandRefreshKey: Equatable {
         library: RideLibrary(),
         riddenRoutes: RiddenRouteStore(),
         controller: RailMapController(),
-        playback: PlaybackController(),
         statistics: MileageStatisticsStore(),
         regionScope: $region,
         statisticsArea: .constant(nil),
@@ -3997,6 +3763,8 @@ private struct RailCommandRefreshKey: Equatable {
     )
     .environment(AppLocalization())
     .environment(PresentationHost())
+    .environment(DisplaySettings())
+    .environment(TripHideFilter())
 }
 
 #if DEBUG
@@ -4007,7 +3775,7 @@ extension RailWorkspaceView {
         AppControlWorkspaceHandle(
             selectTrip: { pick($0) },
             focusTrip: { id in
-                controller.requestAutoFocus(.journey(id), enabled: true, playbackIsActive: playback.isActive)
+                controller.requestAutoFocus(.journey(id), enabled: true)
             },
             presentEditor: { presentJourneyEditor($0) },
             newTripScaffold: { newJourneyScaffold(in: $0) },
@@ -4023,9 +3791,13 @@ extension RailWorkspaceView {
                 guard let presented = sheet else { return nil }
                 return surfaceHost(of: presented) == .panel ? "panel" : "systemSheet"
             },
-            renderStats: { render },
-            drawableRideCount: { mapRides.count },
-            scopedRideCount: { scopedMapRides.count },
+            drawableRideCount: { metalTripTrains.count },
+            scopedRideCount: { scopedMapTrains.count },
+            scopeReady: {
+                guard selection == .stats else { return true }
+                if case .loaded = statistics.state { return true }
+                return false
+            },
             stage: { "\(stageSelection)" },
             tab: { selection.rawValue })
     }

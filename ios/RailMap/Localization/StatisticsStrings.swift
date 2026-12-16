@@ -11,6 +11,63 @@ enum StatisticsStrings {
         "ios.stats.allTime": [
             .en: "All Time", .ja: "全期間", .zhHans: "全部时间", .zhHant: "全部時間",
         ],
+        "ios.stats.overview": [
+            .en: "Overview", .ja: "概要", .zhHans: "概览", .zhHant: "概覽",
+        ],
+        "ios.stats.rankings": [
+            .en: "Rankings", .ja: "ランキング", .zhHans: "排行", .zhHant: "排行",
+        ],
+        "ios.stats.network": [
+            .en: "Network", .ja: "路線網", .zhHans: "路网", .zhHant: "路網",
+        ],
+        "ios.stats.stations": [
+            .en: "Stations", .ja: "駅", .zhHans: "车站", .zhHant: "車站",
+        ],
+        "ios.stats.operators": [
+            .en: "Operators", .ja: "事業者", .zhHans: "运营商", .zhHant: "營運商",
+        ],
+        "ios.stats.routes": [
+            .en: "Routes", .ja: "区間", .zhHans: "区间", .zhHant: "區間",
+        ],
+        "ios.stats.records": [
+            .en: "Journey records", .ja: "乗車記録", .zhHans: "行程纪录", .zhHant: "行程紀錄",
+        ],
+        "ios.stats.perspective": [
+            .en: "Distance and time equivalents", .ja: "距離と時間の換算", .zhHans: "里程和时间换算", .zhHant: "里程和時間換算",
+        ],
+        "ios.stats.mileage": [
+            .en: "Mileage breakdown", .ja: "乗車距離の内訳", .zhHans: "里程明细", .zhHant: "里程明細",
+        ],
+        "ios.stats.lines": [
+            .en: "Line coverage", .ja: "路線別の乗車率", .zhHans: "线路覆盖率", .zhHant: "路線覆蓋率",
+        ],
+        "ios.stats.singleJourney": [
+            .en: "Journey", .ja: "乗車数", .zhHans: "趟", .zhHant: "趟",
+        ],
+        "ios.stats.peak": [
+            .en: "Busiest", .ja: "最多", .zhHans: "最多", .zhHant: "最多",
+        ],
+        "ios.stats.activity": [
+            .en: "Activity", .ja: "乗車の推移", .zhHans: "乘车趋势", .zhHant: "乘車趨勢",
+        ],
+        "ios.stats.coverageBasis": [
+            .en: "Each section counts once, even if you travelled it several times.",
+            .ja: "同じ区間を何度乗っても、乗車距離には一度だけ含めます。",
+            .zhHans: "重复乘坐的区段只计一次。", .zhHant: "重複搭乘的區段只計一次。",
+        ],
+        "ios.stats.serviceDistance": [
+            .en: "Distance by service", .ja: "列車種別ごとの距離",
+            .zhHans: "按列车类型统计里程", .zhHant: "按列車類型統計里程",
+        ],
+        "ios.stats.serviceBasis": [
+            .en: "Includes repeat journeys.", .ja: "同じ区間を複数回乗った分も含みます。",
+            .zhHans: "包含重复乘坐的里程。", .zhHant: "包含重複搭乘的里程。",
+        ],
+        "ios.stats.overCoverage": [
+            .en: "Recorded distance exceeds the network length.",
+            .ja: "記録した距離が路線の総延長を超えています。",
+            .zhHans: "记录里程超过路网总长。", .zhHant: "記錄里程超過路網總長。",
+        ],
         // MARK: 券面 — the ticket face's own words
         "ios.ticket.kind.history": [
             .en: "History", .ja: "乗車記録", .zhHans: "乗車記録", .zhHant: "乗車記録",
@@ -83,8 +140,7 @@ enum StatisticsStrings {
         "ios.stats.scope": [
             .en: "Date scope", .ja: "対象日", .zhHans: "日期范围", .zhHant: "日期範圍",
         ],
-        // §5.3.5's other half: a picture of the numbers, beside the film of
-        // the route. See `StatisticsShareImage.swift`.
+        // §5.3.5: a picture of the numbers. See `StatisticsShareImage.swift`.
         "ios.stats.shareImage": [
             .en: "Share image", .ja: "画像を共有",
             .zhHans: "分享图片", .zhHant: "分享圖片",
@@ -503,6 +559,9 @@ enum StatisticsStrings {
         ],
         "ios.stats.metric.distance": [
             .en: "Distance", .ja: "距離", .zhHans: "里程", .zhHant: "里程",
+        ],
+        "ios.stats.showLess": [
+            .en: "Show less", .ja: "折りたたむ", .zhHans: "收起", .zhHant: "收起",
         ],
         "ios.stats.showMore": [
             .en: "Show more ({n})", .ja: "さらに表示（{n}）",

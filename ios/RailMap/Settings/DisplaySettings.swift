@@ -75,6 +75,9 @@ final class DisplaySettings {
     var nameReadingsCustomized: Bool = Defaults.nameReadingsCustomized
     /// Applies to journey cards independently of the interface language.
     var showJourneyTranslations: Bool = Defaults.showJourneyTranslations
+    /// Whether stop captions in Stops & Pass-throughs include the country code
+    /// (e.g. `(JP, 東海道線)` / `(JP)`). Off by default for cleaner stop lists.
+    var showStationCountryCode: Bool = Defaults.showStationCountryCode
 
     // MARK: - defaults
 
@@ -106,6 +109,7 @@ final class DisplaySettings {
         static let nameReadingZh = false
         static let nameReadingsCustomized = false
         static let showJourneyTranslations = false
+        static let showStationCountryCode = false
     }
 
     // MARK: - persistence
@@ -145,6 +149,7 @@ final class DisplaySettings {
         nameReadingZh = Defaults.nameReadingZh
         nameReadingsCustomized = Defaults.nameReadingsCustomized
         showJourneyTranslations = Defaults.showJourneyTranslations
+        showStationCountryCode = Defaults.showStationCountryCode
         persist()
     }
 
@@ -170,6 +175,7 @@ final class DisplaySettings {
                 "nameReadingZh": nameReadingZh,
                 "nameReadingsCustomized": nameReadingsCustomized,
                 "showJourneyTranslations": showJourneyTranslations,
+                "showStationCountryCode": showStationCountryCode,
             ] as [String: Any],
             forKey: Self.storageKey
         )
@@ -203,6 +209,7 @@ final class DisplaySettings {
         nameReadingZh = flag("nameReadingZh", Defaults.nameReadingZh)
         nameReadingsCustomized = flag("nameReadingsCustomized", Defaults.nameReadingsCustomized)
         showJourneyTranslations = flag("showJourneyTranslations", Defaults.showJourneyTranslations)
+        showStationCountryCode = flag("showStationCountryCode", Defaults.showStationCountryCode)
         let savedMarkerStyleVersion = (saved["markerStyleVersion"] as? NSNumber)?.intValue ?? 1
         if savedMarkerStyleVersion < Self.markerStyleVersion {
             // Preserve a reader's deliberate tuning. Only values equal to the

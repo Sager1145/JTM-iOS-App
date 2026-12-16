@@ -9,6 +9,33 @@ import RailPresentation
 /// the "typing" row measures — one filter per prefix of a real query — rather
 /// than a single filter of the finished word, which is the number a benchmark
 /// gets wrong in the app's favour.
+
+/// Bench-local copies of the production search field list and filter loop.
+/// `JourneySearchMatcher.fields/filter` were deleted as test-only API; the
+/// production pattern is `trains.filter { JourneySearchMatcher.matches(...) }`.
+private func benchSearchFields(of train: Train) -> [String] {
+    var fields: [String] = [train.number]
+    if let numberEn = train.numberEn, !numberEn.isEmpty {
+        fields.append(numberEn)
+    }
+    fields.append(contentsOf: [train.origin, train.destination])
+    fields.append(contentsOf: train.stops.map(\.name))
+    fields.append(contentsOf: [
+        train.date,
+        train.direction,
+        train.trainType,
+        train.company,
+    ].compactMap { $0 })
+    fields.append(train.id)
+    return fields.filter { !$0.isEmpty }
+}
+
+private func benchFiltered(
+    _ trains: [Train], query: String, alsoNamed: (Train) -> [String] = { _ in [] }
+) -> [Train] {
+    trains.filter { JourneySearchMatcher.matches($0, query: query, alsoNamed: alsoNamed) }
+}
+
 func benchmarkSearch(root: URL) {
     let url = root.appending(path: "app/data/sample-data/sample-full.json")
     guard let data = try? Data(contentsOf: url),
@@ -32,7 +59,7 @@ func benchmarkSearch(root: URL) {
     measure("filter, whole typed query (\(queries.count) queries)") {
         var total = 0
         for query in queries {
-            total += JourneySearchMatcher.filter(trains, query: query).count
+            total += benchFiltered(trains, query: query).count
         }
         return total
     }
@@ -40,7 +67,7 @@ func benchmarkSearch(root: URL) {
     measure("filter, one pass per keystroke (\(prefixes.count) presses)") {
         var total = 0
         for prefix in prefixes {
-            total += JourneySearchMatcher.filter(trains, query: prefix).count
+            total += benchFiltered(trains, query: prefix).count
         }
         return total
     }
@@ -48,7 +75,7 @@ func benchmarkSearch(root: URL) {
     // Where the time actually goes. If the flat scan over the same strings
     // costs what the matcher costs, then the matcher's shape is irrelevant and
     // only the number of ICU searches matters.
-    let flat = trains.flatMap { JourneySearchMatcher.fields(of: $0) }
+    let flat = trains.flatMap { benchSearchFields(of: $0) }
     print("  \(flat.count) searchable strings")
     measure("ICU scan alone, same strings, same keystrokes") {
         var total = 0
@@ -62,7 +89,7 @@ func benchmarkSearch(root: URL) {
 
     measure("fields(of:) for every journey") {
         var total = 0
-        for train in trains { total += JourneySearchMatcher.fields(of: train).count }
+        for train in trains { total += benchSearchFields(of: train).count }
         return total
     }
 }
@@ -254,27 +281,27 @@ func benchmarkLocalizedSearch(root: URL) {
     for (storeName, trains) in stores {
         print("\nlocalized names — \(storeName): \(trains.count) journeys, "
             + "\(trains.reduce(0) { $0 + $1.stops.count }) stops, "
-            + "\(trains.flatMap { JourneySearchMatcher.fields(of: $0) }.count) searchable strings")
+            + "\(trains.flatMap { benchSearchFields(of: $0) }.count) searchable strings")
 
         for language in [Localization.Language.zhHant, .en] {
             let alsoNamed = benchLocalizedNames(naming(language))
             let added = trains.reduce(0) { $0 + alsoNamed($1).count }
-            let hits = JourneySearchMatcher.filter(
+            let hits = benchFiltered(
                 trains, query: query, alsoNamed: alsoNamed).count
-            let before = JourneySearchMatcher.filter(trains, query: query).count
+            let before = benchFiltered(trains, query: query).count
             print("  \(language.rawValue): +\(added) strings, "
                 + "\"\(query)\" finds \(before) → \(hits) journeys")
             measure("  \(language.rawValue) — before, \(prefixes.count) keystrokes") {
                 var total = 0
                 for prefix in prefixes {
-                    total += JourneySearchMatcher.filter(trains, query: prefix).count
+                    total += benchFiltered(trains, query: prefix).count
                 }
                 return total
             }
             measure("  \(language.rawValue) — after, \(prefixes.count) keystrokes") {
                 var total = 0
                 for prefix in prefixes {
-                    total += JourneySearchMatcher.filter(
+                    total += benchFiltered(
                         trains, query: prefix, alsoNamed: alsoNamed).count
                 }
                 return total
@@ -299,7 +326,7 @@ func benchmarkLocalizedSearch(root: URL) {
         measure("  all six spellings, \(prefixes.count) keystrokes") {
             var total = 0
             for prefix in prefixes {
-                total += JourneySearchMatcher.filter(
+                total += benchFiltered(
                     trains, query: prefix, alsoNamed: everySpelling).count
             }
             return total

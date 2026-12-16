@@ -5,7 +5,7 @@ import Testing
 struct RegionConnectivityTests {
     @Test("no two supported regions are connected")
     func supportedRegionsAreMutuallyUnconnected() {
-        let regions = ["jp", "kr", "tw", "hk", "mo"]
+        let regions = ["jp", "tw", "hk", "mo"]
         for a in regions {
             #expect(RegionConnectivity.isSupported(a))
             #expect(RegionConnectivity.areConnected(a, a))
@@ -15,22 +15,26 @@ struct RegionConnectivityTests {
         }
     }
 
-    @Test("mainland China is unsupported and its links are disabled")
-    func chinaDisabled() {
-        #expect(!RegionConnectivity.isSupported("cn"))
-        #expect(!RegionConnectivity.supportedRegions.contains("cn"))
+    @Test("kr and cn are unsupported and unconnected")
+    func unsupportedRegions() {
+        for region in ["kr", "cn"] {
+            #expect(!RegionConnectivity.isSupported(region))
+            #expect(!RegionConnectivity.supportedRegions.contains(region))
+            #expect(RegionConnectivity.region(ofCode: region == "kr" ? "kr-official-busan" : "CN-12306-XJA") == nil)
+        }
         #expect(!RegionConnectivity.areConnected("hk", "cn"))
         #expect(!RegionConnectivity.areConnected("cn", "cn"))
         #expect(RegionConnectivity.connectedRegions(of: "hk") == ["hk"])
     }
 
-    @Test("the hk-cn link exists in the data and is disabled")
-    func hkCnLinkPresentButDisabled() throws {
+    @Test("the shipped connectivity data lists only supported regions and no links")
+    func shippedDataListsOnlySupportedRegions() throws {
         let url = try #require(Bundle.module.url(forResource: "region-connectivity", withExtension: "json"))
         let doc = try JSONDecoder().decode(
             RegionConnectivity.Document.self, from: Data(contentsOf: url))
-        let link = try #require(doc.links.first { Set($0.regions) == ["hk", "cn"] })
-        #expect(!link.enabled)
+        #expect(Set(doc.regions.map(\.code)) == ["jp", "tw", "hk", "mo"])
+        #expect(doc.regions.allSatisfy { $0.supported })
+        #expect(doc.links.isEmpty)
     }
 
     @Test("firstUnconnectedPair finds a jp plus tw trip and ignores single-region trips")
@@ -40,7 +44,7 @@ struct RegionConnectivityTests {
         #expect(pair?.0 == "jp")
         #expect(pair?.1 == "tw")
         #expect(RegionConnectivity.firstUnconnectedPair(stationIDs: ["st:hk:a", "st:hk:b"]) == nil)
-        #expect(RegionConnectivity.region(ofStationID: "st:kr:x") == "kr")
+        #expect(RegionConnectivity.region(ofStationID: "st:kr:x") == nil)
     }
 
     // MARK: solver and resolution
@@ -74,8 +78,8 @@ struct RegionConnectivityTests {
         }
         #expect(solve(section(from: "st:jp:o", to: "st:tw:t")) == nil)
         #expect(solve(section(from: "st:jp:o", to: "st:jp:t")) != nil)
-        #expect(RouteSolver.solveSection(section(from: "st:cn:o", to: "st:cn:t"), segmentIndex: 0,
-            train: .init(), country: "cn", graph: graph, stations: index) == nil)
+        #expect(RouteSolver.solveSection(section(from: "st:kr:o", to: "st:kr:t"), segmentIndex: 0,
+            train: .init(), country: "kr", graph: graph, stations: index) == nil)
     }
 
     @Test("resolution turns a cross-region section into a flagged gap with no drawn track")
@@ -95,12 +99,13 @@ struct RegionConnectivityTests {
 
     // MARK: store and data
 
-    @Test("a cn trip survives encode and decode")
-    func cnTripRoundTrips() throws {
-        var train = StoreOperations.createBlankTrain(country: "cn")
+    @Test("a tw trip survives encode and decode")
+    func twTripRoundTrips() throws {
+        var train = StoreOperations.createBlankTrain(country: "tw")
+        train.region = "tw"
         train.number = "G1"
         let decoded = try JSONDecoder().decode(Train.self, from: JSONEncoder().encode(train))
-        #expect(decoded.region == "cn")
+        #expect(decoded.region == "tw")
         #expect(decoded.number == "G1")
     }
 
@@ -119,16 +124,12 @@ struct RegionConnectivityTests {
         #expect(TrainValidation.crossRegionPair(StoreOperations.json(named)) == nil)
     }
 
-    @Test("an hk trip with a CN-OSM source code is never one merged region set")
+    @Test("an unsupported source code names no region and never merges")
     func sourceCodesDoNotMerge() {
-        #expect(RegionConnectivity.region(ofCode: "CN-OSM-N1") == "cn")
+        #expect(RegionConnectivity.region(ofCode: "CN-OSM-N1") == nil)
         #expect(RegionConnectivity.region(ofCode: "123456") == "jp")
         #expect(!RegionConnectivity.allConnected(["hk", "cn"]))
         #expect(RegionConnectivity.allConnected(["hk"]))
-        RegionConnectivity.$supportedOverride.withValue(["hk", "cn"]) {
-            #expect(!RegionConnectivity.allConnected(["hk", "cn"]))  // link still disabled
-            #expect(RegionConnectivity.isSupported("CN"))
-        }
     }
 
     @Test("Hong Kong data carries no XRL or West Kowloon")
@@ -148,17 +149,3 @@ struct RegionConnectivityTests {
     }
 }
 
-/// Runs a test with mainland China treated as supported, so retained cn
-/// behaviour stays covered while the region is disabled in the shipped data.
-struct MainlandChinaEnabled: TestTrait, TestScoping {
-    func provideScope(
-        for test: Test, testCase: Test.Case?,
-        performing function: @Sendable () async throws -> Void
-    ) async throws {
-        try await RegionConnectivity.$supportedOverride.withValue(
-            ["jp", "tw", "hk", "mo", "kr", "cn"], operation: { try await function() })
-    }
-}
-extension Trait where Self == MainlandChinaEnabled {
-    static var mainlandChinaEnabled: Self { Self() }
-}

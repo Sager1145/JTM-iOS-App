@@ -5,7 +5,7 @@ import Testing
 /// in the quick-fill section instead of silently offering nothing.
 struct TimetableJapanOnlyNoteTests {
     @Test func noteShowsOutsideJapan() {
-        for region in [Region.tw, .kr, .hk, .mo] {
+        for region in [Region.tw, .hk, .mo] {
             #expect(EditorQuickFillSection.showsJapanOnlyTimetableNote(region: region))
         }
     }

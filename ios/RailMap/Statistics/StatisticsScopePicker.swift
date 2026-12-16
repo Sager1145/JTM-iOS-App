@@ -7,6 +7,7 @@ import SwiftUI
 struct StatisticsScopePicker: View {
     @Environment(AppLocalization.self) private var localization
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var statistics: MileageStatisticsStore
     let availableDates: [String]
     let groups: [JourneyGroup]
@@ -18,6 +19,7 @@ struct StatisticsScopePicker: View {
     @State private var displayedMonth = Date()
     /// Which way the last month change went, so the grid slides the matching way.
     @State private var monthStep = 1
+    @State private var monthTurnTask: Task<Void, Never>?
 
     private var calendar: Calendar {
         var result = Calendar(identifier: .gregorian)
@@ -42,7 +44,7 @@ struct StatisticsScopePicker: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("statisticsClassification")
                     if statistics.classification == .date {
-                        dateCalendar
+                        dateCalendar.transition(RailMotion.disclosure(reduceMotion: reduceMotion))
                     } else {
                         VStack(spacing: 0) {
                             groupChoice(nil, name: localization.text("ios.journeyGroup.all"))
@@ -52,17 +54,18 @@ struct StatisticsScopePicker: View {
                             }
                         }
                         .padding(.horizontal, RailSpacing.s16)
-                        .background(Color(.secondarySystemGroupedBackground),
+                        .background(RailPalette.panel,
                                     in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("statisticsJourneyGroupFilter")
+                        .transition(RailMotion.disclosure(reduceMotion: reduceMotion))
                     }
                 }
                 .padding(RailSpacing.screenInset)
+                .railAnimation(RailMotion.enter, value: statistics.classification, reduceMotion: reduceMotion)
             }
-            .background(Color(.systemGroupedBackground))
             .navigationTitle(localization.text("ios.stats.scope"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .railSheetClose(
                 Text(localization.text("ios.close", fallback: "Close")),
                 identifier: "statisticsScopeClose"
@@ -103,7 +106,7 @@ struct StatisticsScopePicker: View {
             .padding(.vertical, RailSpacing.s12)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
         .accessibilityAddTraits(statistics.selectedJourneyGroupID == id ? .isSelected : [])
         .accessibilityIdentifier("statisticsGroup-\(id ?? "all")")
     }
@@ -118,25 +121,22 @@ struct StatisticsScopePicker: View {
             VStack(spacing: RailSpacing.s8) {
                 HStack {
                     Button { moveMonth(-1) } label: {
-                        Image(systemName: "chevron.left").font(.body.weight(.semibold))
-                            .frame(width: RailSize.touch, height: RailSize.touch)
-                            .contentShape(Rectangle())
+                        SheetIconLabel(systemImage: "chevron.backward")
                     }
+                    .buttonStyle(RailPressStyle())
                     .accessibilityLabel(localization.statisticsScopeText("previousMonth"))
                     .accessibilityIdentifier("statisticsCalendarPrevious")
                     Spacer(minLength: 0)
                     monthMenu
                     Spacer(minLength: 0)
                     Button { moveMonth(1) } label: {
-                        Image(systemName: "chevron.right").font(.body.weight(.semibold))
-                            .frame(width: RailSize.touch, height: RailSize.touch)
-                            .contentShape(Rectangle())
+                        SheetIconLabel(systemImage: "chevron.forward")
                     }
+                    .buttonStyle(RailPressStyle())
                     .accessibilityLabel(localization.statisticsScopeText("nextMonth"))
                     .accessibilityIdentifier("statisticsCalendarNext")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(RailPalette.accent)
 
                 VStack(spacing: RailSpacing.s4) {
                     HStack(spacing: 0) {
@@ -152,7 +152,8 @@ struct StatisticsScopePicker: View {
                     ZStack {
                         weeks(month, noJourneys: localization.statisticsScopeText("noJourneys"))
                             .id(month.id)
-                            .transition(.push(from: monthStep > 0 ? .trailing : .leading))
+                            .transition(
+                                RailMotion.page(forward: monthStep > 0, reduceMotion: reduceMotion))
                     }
                     .clipped()
                 }
@@ -160,7 +161,7 @@ struct StatisticsScopePicker: View {
                 .accessibilityIdentifier("statisticsCalendar")
             }
             .padding(RailSpacing.s12)
-            .background(Color(.secondarySystemGroupedBackground),
+            .background(RailPalette.panel,
                         in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
             .sensoryFeedback(.selection, trigger: statistics.dateSelection)
 
@@ -252,16 +253,24 @@ struct StatisticsScopePicker: View {
 
     private func changeMonth(to target: Date?) {
         guard let target, target != displayedMonth else { return }
+        monthTurnTask?.cancel()
+        monthTurnTask = nil
+        let anim = RailMotion.animation(RailMotion.navigation, reduceMotion: reduceMotion)
+        if reduceMotion {
+            withAnimation(anim) { displayedMonth = target }
+            return
+        }
         let step = target > displayedMonth ? 1 : -1
         guard step != monthStep else {
-            withAnimation(.snappy(duration: 0.28)) { displayedMonth = target }
+            withAnimation(anim) { displayedMonth = target }
             return
         }
         // The outgoing grid leaves with the transition it was last rendered with,
         // so a reversal must re-render it with the new direction before it slides.
         monthStep = step
-        Task { @MainActor in
-            withAnimation(.snappy(duration: 0.28)) { displayedMonth = target }
+        monthTurnTask = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            withAnimation(anim) { displayedMonth = target }
         }
     }
 
@@ -340,7 +349,7 @@ private struct CalendarMonth {
 
 /// A day as a value view: a tap re-renders only the cells whose state changed.
 private struct CalendarDayCell: View, Equatable {
-    static let height: CGFloat = 44
+    static let height: CGFloat = RailSize.touch
     private static let mark: CGFloat = 40
 
     let day: CalendarMonth.Day
@@ -360,7 +369,7 @@ private struct CalendarDayCell: View, Equatable {
                         day.isEndpoint || day.isToday ? .semibold : .regular))
                     .foregroundStyle(numberStyle)
                 Circle()
-                    .fill(day.isEndpoint ? AnyShapeStyle(.white) : AnyShapeStyle(Color.accentColor))
+                    .fill(day.isEndpoint ? AnyShapeStyle(.white) : AnyShapeStyle(RailPalette.accent))
                     .frame(width: 4, height: 4)
                     .opacity(day.isOccupied ? 1 : 0)
             }
@@ -368,7 +377,7 @@ private struct CalendarDayCell: View, Equatable {
             .background { band }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RailPressStyle())
         .disabled(!day.isEnabled)
         .accessibilityLabel(Text(day.label))
         .accessibilityValue(day.isOccupied ? "" : noJourneys)
@@ -378,7 +387,7 @@ private struct CalendarDayCell: View, Equatable {
 
     private var numberStyle: AnyShapeStyle {
         if day.isEndpoint { return AnyShapeStyle(.white) }
-        if day.isToday { return AnyShapeStyle(Color.accentColor) }
+        if day.isToday { return AnyShapeStyle(RailPalette.accent) }
         if day.isOccupied { return AnyShapeStyle(.primary) }
         return day.isEnabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary)
     }
@@ -390,21 +399,21 @@ private struct CalendarDayCell: View, Equatable {
                 // Composited before fading, so the halves and the disc never stack darker.
                 ZStack {
                     HStack(spacing: 0) {
-                        Rectangle().fill(day.joinsLeading ? Color.accentColor : .clear)
-                        Rectangle().fill(day.joinsTrailing ? Color.accentColor : .clear)
+                        Rectangle().fill(day.joinsLeading ? RailPalette.accent : .clear)
+                        Rectangle().fill(day.joinsTrailing ? RailPalette.accent : .clear)
                     }
                     .frame(height: Self.mark)
                     Circle().frame(width: Self.mark, height: Self.mark)
                 }
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(RailPalette.accent)
                 .compositingGroup()
                 .opacity(0.18)
                 if day.isEndpoint {
-                    Circle().fill(Color.accentColor).frame(width: Self.mark, height: Self.mark)
+                    Circle().fill(RailPalette.accent).frame(width: Self.mark, height: Self.mark)
                 }
             }
         } else if day.isToday {
-            Circle().strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1)
+            Circle().strokeBorder(RailPalette.accent.opacity(0.5), lineWidth: 1)
                 .frame(width: Self.mark, height: Self.mark)
         }
     }

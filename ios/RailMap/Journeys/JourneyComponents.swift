@@ -166,6 +166,7 @@ struct RouteTimingView: View {
     var destinationCode: String? = nil
     var region: Region? = nil
     var usesSmallTimes = false
+    var isListRow = false
 
     @Environment(AppLocalization.self) private var localization
     /// The two fonts an endpoint prints in, and the only definition of them.
@@ -175,38 +176,45 @@ struct RouteTimingView: View {
     /// centre is the time line's centre at every Dynamic Type size, without
     /// any measured constant that could drift from what `endpoint` renders.
     private var nameFont: Font { .headline }
-    private var timeFont: Font { (usesSmallTimes ? Font.caption : Font.title3).weight(.semibold) }
+    private var timeFont: Font {
+        if isListRow { return .subheadline.weight(.medium) }
+        return (usesSmallTimes ? Font.caption : Font.title3).weight(.semibold)
+    }
 
     var body: some View {
+        // Both size proposals and VoiceOver use the same station lookups.
+        let start = localization.stationName(origin, code: originCode, region: region)
+        let end = localization.stationName(destination, code: destinationCode, region: region)
+        let duration = elapsed
         ViewThatFits(in: .horizontal) {
-            sideBySide
-            stacked
+            sideBySide(start, end, duration)
+            stacked(start, end, duration)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(spokenSummary))
+        .accessibilityLabel(Text(spokenSummary(start, end, duration)))
         .accessibilityIdentifier("rideCardTiming")
     }
 
-    private var sideBySide: some View {
+    private func sideBySide(_ start: String, _ end: String, _ duration: String?) -> some View {
         HStack(alignment: .top, spacing: RailSpacing.s12) {
             endpoint(
-                origin, code: originCode, time: departure, platform: originPlatform,
-                alignment: .center)
-            connector(.rightwards)
+                start, time: departure, platform: originPlatform,
+                alignment: isListRow ? .leading : .center)
+            connector(.rightwards, elapsed: duration)
             endpoint(
-                destination, code: destinationCode, time: arrival,
-                platform: destinationPlatform, alignment: .center)
+                end, time: arrival,
+                platform: destinationPlatform, alignment: isListRow ? .trailing : .center)
         }
     }
 
-    private var stacked: some View {
+    private func stacked(_ start: String, _ end: String, _ duration: String?) -> some View {
         VStack(alignment: .leading, spacing: RailSpacing.s4) {
             endpoint(
-                origin, code: originCode, time: departure, platform: originPlatform,
+                start, time: departure, platform: originPlatform,
                 alignment: .leading)
-            connector(.downwards)
+            connector(.downwards, elapsed: duration)
             endpoint(
-                destination, code: destinationCode, time: arrival,
+                end, time: arrival,
                 platform: destinationPlatform, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -230,7 +238,7 @@ struct RouteTimingView: View {
     /// that would fill the same space (the operator, the line, the distance)
     /// is L3 material and belongs to the detail below, not to the Hero.
     @ViewBuilder
-    private func connector(_ direction: ConnectorDirection) -> some View {
+    private func connector(_ direction: ConnectorDirection, elapsed: String?) -> some View {
         switch direction {
         case .rightwards:
             // Under the arrow rather than beside it, which keeps the middle
@@ -245,7 +253,7 @@ struct RouteTimingView: View {
             // two lines the endpoints either side of it are.
             VStack(spacing: 2) {
                 band(font: nameFont) { arrow(direction) }
-                elapsedLabel(font: timeFont)
+                elapsedLabel(elapsed, font: timeFont)
             }
         case .downwards:
             // Beside the arrow here, for the mirror-image reason: the stacked
@@ -254,7 +262,7 @@ struct RouteTimingView: View {
             // columns left to line up with.
             HStack(spacing: RailSpacing.s4) {
                 arrow(direction)
-                elapsedLabel(font: nil)
+                elapsedLabel(elapsed, font: nil)
             }
         }
     }
@@ -262,7 +270,7 @@ struct RouteTimingView: View {
     private func arrow(_ direction: ConnectorDirection) -> some View {
         Image(systemName: direction == .rightwards ? "arrow.right" : "arrow.down")
             .font(.footnote.weight(.semibold)) // ui-token-ok: connector glyph sized to the action label
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(RailPalette.detail)
             .accessibilityHidden(true)
     }
 
@@ -286,12 +294,12 @@ struct RouteTimingView: View {
     /// reserve a line for a number that is not there, and the row would open a
     /// gap under the arrow on exactly the records that have the least to say.
     @ViewBuilder
-    private func elapsedLabel(font: Font?) -> some View {
+    private func elapsedLabel(_ elapsed: String?, font: Font?) -> some View {
         if let elapsed {
             let label = Text(elapsed)
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(RailPalette.detail)
                 .lineLimit(1)
                 // States its true width, so the candidate this sits in reports
                 // honestly whether it fits — the same reason every label in
@@ -333,27 +341,27 @@ struct RouteTimingView: View {
     }
 
     private func endpoint(
-        _ name: String, code: String?, time: StopTimingStatus.TimeDisplay?, platform: Int?,
+        _ name: String, time: StopTimingStatus.TimeDisplay?, platform: Int?,
         alignment: HorizontalAlignment
     ) -> some View {
         VStack(alignment: alignment, spacing: 2) {
-            Text(localization.stationName(name, code: code, region: region))
+            Text(name)
                 .font(nameFont)
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(
                     alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
             if let time {
                 HStack(spacing: RailSpacing.s4) {
-                    Text(time.shown)
+                    Text(JourneyTimeText.compact(time.shown))
                         .font(timeFont)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isListRow ? .primary : .secondary)
                     if let scheduled = time.scheduled {
-                        Text(scheduled)
+                        Text(JourneyTimeText.compact(scheduled))
                             .font(.caption)
                             .monospacedDigit()
                             .strikethrough()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(RailPalette.detail)
                     }
                 }
                 DelayMarker(display: time)
@@ -372,19 +380,20 @@ struct RouteTimingView: View {
     private func spokenTime(
         role key: String, _ fallback: String, _ display: StopTimingStatus.TimeDisplay
     ) -> String {
-        guard display.offsetMinutes != nil else { return display.shown }
+        guard display.offsetMinutes != nil else {
+            return StopTimingStatus.spokenClock(display.shown, localization: localization)
+        }
         return StopTimingStatus.spoken(
             role: localization.countryText(key, fallback: fallback), display,
             localization: localization)
     }
 
     /// §10.2: one journey reads as one sentence, not as four labels.
-    private var spokenSummary: String {
-        var parts = [localization.stationName(origin, code: originCode, region: region)]
+    private func spokenSummary(_ start: String, _ end: String, _ elapsed: String?) -> String {
+        var parts = [start]
         if let departure { parts.append(spokenTime(role: "popup.departure", "Departure", departure)) }
         if let originPlatform, originPlatform >= 0 { parts.append(localization.platformText(originPlatform)) }
-        parts.append(
-            localization.stationName(destination, code: destinationCode, region: region))
+        parts.append(end)
         if let arrival { parts.append(spokenTime(role: "popup.arrival", "Arrival", arrival)) }
         if let destinationPlatform, destinationPlatform >= 0 {
             parts.append(localization.platformText(destinationPlatform))
@@ -434,155 +443,125 @@ struct PlatformBadge: View {
     var body: some View {
         Text(localization.platformText(number))
             .font((compact ? Font.caption2 : .caption).weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(RailPalette.detail)
             .padding(.horizontal, compact ? RailSpacing.s4 : RailSpacing.s8)
             .padding(.vertical, 2)
-            .background(Color(.tertiarySystemFill), in: Capsule(style: .continuous))
+            .background(RailPalette.control, in: Capsule(style: .continuous))
             .fixedSize(horizontal: true, vertical: false)
     }
 }
 
 // MARK: - §7.1 JourneySummary
 
-/// A ticket summary: service and date beside the logo, followed by the two
-/// stations with their times below and elapsed time below the arrow.
-/// Detailed railway sections and operational state belong to the opened card.
+/// Each list row is a single service. Statistics supplies its own surrounding block.
 struct JourneySummaryRow: View {
-    /// Whether the row draws the card it sits on, or is already inside one.
-    ///
-    /// In a list it is the card — that is what makes two hundred of them read
-    /// as a list. Lifted OUT of a list and into a card that has already been
-    /// drawn — Passport's 最長 / 最短 rows, which quote one journey inside a
-    /// statistics card — the row must not draw a second surface at the same
-    /// `radius-card`: §6.4 gives a block INSIDE a card `radius-control`, and
-    /// the two surfaces are what express the depth between them. So the host
-    /// supplies the block (`passportBlock()`) and the row supplies the
-    /// journey.
-    enum Surface {
-        case card
-        case inherited
-    }
-
-    var train: Train
-    var presentation: JourneyPresentation
-    var isSelected: Bool
-    var showsDate: Bool
-    var surface: Surface = .card
-    /// An upcoming trip whose time has gone by. Drawn with the caution role's
-    /// orange border, which neither the accent selection border nor a
-    /// region's colour uses; the selection keeps its tinted surface beneath.
+    enum Surface { case list, inherited }
+    @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
+    let train: Train
+    let isSelected: Bool
+    let showsDate: Bool
+    var surface: Surface = .list
     var isOverdue = false
+    var previewsGroup = false
 
     @Environment(AppLocalization.self) private var localization
     @Environment(DisplaySettings.self) private var display: DisplaySettings?
 
     var body: some View {
-        rowLayout
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(surface == .card ? RailSpacing.cardPadding : 0)
-        .modifier(JourneyRowCardSurface(isCard: surface == .card, isSelected: isSelected))
-        .overlay {
-            if surface == .card {
-                RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: isOverdue ? 2 : 1.5)
+        let translated = display?.showJourneyTranslations == true
+        Group {
+            if surface == .list {
+                HStack(alignment: .center, spacing: RailSpacing.s12) {
+                    RouteLogoSquare(train: train, side: RailSize.listLogo)
+                    VStack(alignment: .leading, spacing: RailSpacing.s4) {
+                        listMetadata(translated ? JourneyTitle.cardName(train, showsTranslation: true) : nil)
+                        timing
+                    }
+                }
+                .padding(.vertical, RailSpacing.s12)
+                .background {
+                    if isSelected || isOverdue {
+                        let tint = isOverdue ? Color.orange : RailPalette.accent
+                        let shape = RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous)
+                        shape.fill(tint.opacity(0.12))
+                            .overlay { shape.strokeBorder(tint.opacity(isOverdue ? 1 : 0.55), lineWidth: isOverdue ? 2 : 1) }
+                            .padding(.horizontal, -RailSpacing.s8)
+                            .transition(.opacity)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: RailSpacing.s8) {
+                    HStack(spacing: RailSpacing.s12) {
+                        RouteLogoSquare(train: train)
+                        service(JourneyTitle.cardName(train, showsTranslation: translated))
+                    }
+                    timing
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+        .animation(RailMotion.crossfade, value: isSelected)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .accessibilityValue(isOverdue
             ? Text(localization.text("ios.journey.overdue", fallback: "Overdue")) : Text(""))
     }
 
-    private var borderColor: Color {
-        if isOverdue { return .orange }
-        return isSelected ? Color.accentColor.opacity(0.55) : .clear
+    private var timing: some View {
+        RouteTimingView(
+            origin: train.origin, destination: train.destination,
+            departure: RideCardTimeText.departureDisplay(train.stops),
+            arrival: RideCardTimeText.arrivalDisplay(train.stops),
+            originCode: train.originStationCode, destinationCode: train.destinationStationCode,
+            region: Region.resolved(train), usesSmallTimes: true, isListRow: surface == .list)
     }
 
-    /// Ticket identity above the endpoint pair, shared with the opened card.
-    private var rowLayout: some View {
-        VStack(alignment: .leading, spacing: RailSpacing.s8) {
-            HStack(alignment: .center, spacing: RailSpacing.s12) {
-                RouteLogoSquare(train: train)
-                headerLine
+    private func listMetadata(_ name: JourneyTitle.CardName?) -> some View {
+        let fields = JourneyTitle.listService(train)
+        let date = train.date.flatMap { $0.isEmpty ? nil : $0 }
+            ?? TripDateLabel.label(nil, .compact, language: localization.language)
+        return VStack(alignment: .leading, spacing: RailSpacing.s2) {
+            HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
+                if !previewsGroup && (train.visible == false || itineraries?.groupVisibility.includes(train) == false) {
+                    Image(systemName: "eye.slash")
+                }
+                if !fields.type.isEmpty {
+                    Text(verbatim: fields.type).fontWeight(.medium)
+                }
+                if !fields.number.isEmpty {
+                    Text(verbatim: fields.number).fontWeight(.semibold).monospacedDigit()
+                        .foregroundStyle(.primary)
+                }
+                if !fields.name.isEmpty { Text(verbatim: fields.name) }
+                Spacer(minLength: 0)
+                if showsDate {
+                    Text(verbatim: date).monospacedDigit().fixedSize()
+                        .layoutPriority(1)
+                }
             }
-
-            RouteTimingView(
-                origin: train.origin,
-                destination: train.destination,
-                departure: departureTime,
-                arrival: arrivalTime,
-                originCode: train.originStationCode,
-                destinationCode: train.destinationStationCode,
-                region: Region.resolved(train),
-                usesSmallTimes: true
-            )
+            if let name, name.original != nil {
+                Text(verbatim: name.primary).railText(.tertiary)
+            }
         }
+        .font(.footnote)
+        .foregroundStyle(RailPalette.detail)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The service on one line and the date on the next, both at the same
-    /// quiet weight. Stacked rather than baseline-paired, so a long service
-    /// name — 「根室本線 普通 (Nemuro Main Line Local) (5625D)・普通」 — wraps
-    /// on its own terms instead of being crushed by a fixed-width date.
-    ///
-    /// The Latin name — 「Nemuro Main Line Local」 — goes under the native
-    /// one at caption size rather than inside its parentheses, read straight
-    /// from `Train.numberEn` (jsonspec §3.1's `number_en`, split out of the
-    /// caption once on import — see `ServiceCaption`). It is the longest
-    /// part of the caption and the one read last, and inline it was what
-    /// pushed the running number to a second line. The number and the type
-    /// keep their place and their size: 「根室本線 普通 (5625D) · 普通」 is
-    /// still one line, read the same way it was.
-    private var headerLine: some View {
-        VStack(alignment: .leading, spacing: RailSpacing.s4) {
-            // No line limit on either: the caption is the record's identity
-            // and wraps rather than truncates, as it did in every narrow host
-            // before the layouts were unified.
-            Text(serviceText)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let original = serviceName.original {
-                Text("(\(original))")
-                    .railText(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if showsDate {
-                Text(dateText)
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private func service(_ name: JourneyTitle.CardName) -> some View {
+        let date = train.date.flatMap { $0.isEmpty ? nil : $0 } ?? Dates.undated
+        return VStack(alignment: .leading, spacing: RailSpacing.s2) {
+            let day = Text(verbatim: date).monospacedDigit()
+            Text(verbatim: name.primary)
+            if let original = name.original { Text(verbatim: "(\(original))").railText(.tertiary) }
+            if showsDate && surface == .inherited { day }
         }
+        .font(surface == .list ? .footnote.weight(.medium) : .subheadline.weight(.semibold))
+        .foregroundStyle(RailPalette.detail)
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    private var serviceName: JourneyTitle.CardName {
-        JourneyTitle.cardName(train, showsTranslation: display?.showJourneyTranslations == true)
-    }
-
-    private var serviceText: String {
-        [serviceName.primary, nonEmpty(train.trainType)]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-    }
-
-    private var dateText: String {
-        guard let date = train.date, !date.isEmpty else { return Dates.undated }
-        return date
-    }
-
-    private func nonEmpty(_ value: String?) -> String? {
-        guard let value, !value.isEmpty else { return nil }
-        return value
-    }
-
-    private var departureTime: StopTimingStatus.TimeDisplay? { RideCardTimeText.departureDisplay(train.stops) }
-
-    private var arrivalTime: StopTimingStatus.TimeDisplay? { RideCardTimeText.arrivalDisplay(train.stops) }
 }
 
 // MARK: - §7.6 QuietActionGroup
@@ -596,8 +575,8 @@ struct JourneySummaryRow: View {
 /// to `nil` and the row correctly draws no filled button at all.
 struct QuietActionGroup: View {
     var presentation: JourneyPresentation
-    /// The selected-journey card keeps its four controls on one scan line:
-    /// primary, playback, edit, then More. Other surfaces retain the stacked
+    /// The selected-journey card keeps its controls on one scan line:
+    /// primary, edit, then More. Other surfaces retain the stacked
     /// layout because their action sets are not constrained to those roles.
     var arrangesJourneyControlsInOneRow = false
     /// "Add note" for the selected trip. Present, it is the fifth control on
@@ -693,7 +672,7 @@ struct QuietActionGroup: View {
         }
     }
 
-    /// The four journey controls on one line: primary, playback, edit, More.
+    /// The journey controls on one line: primary, edit, More.
     ///
     /// `labelsQuietActions` is the single knob between the two one-line
     /// candidates — with it the quiet verbs carry their words, without it they
@@ -723,7 +702,9 @@ struct QuietActionGroup: View {
                 }
             }
             if addNote != nil { journeyRowAddNoteButton(compact: compact) }
-            if !more.isEmpty { journeyRowMoreMenu(more, compact: compact) }
+            if !more.isEmpty {
+                moreMenu(more) { journeyRowIcon("ellipsis", compact: compact) }
+            }
         }
         // All circular commands occupy their actual 40-point visual bounds.
         .frame(maxWidth: .infinity, alignment: .center)
@@ -756,7 +737,7 @@ struct QuietActionGroup: View {
                 : .railPrimary(visualHeight: actionButtonHeight)
         )
         .accessibilityLabel(Text(appearance.label))
-        // Which action this IS varies by state — 経路 / 播放 / 聚焦 — and its
+        // Which action this IS varies by state — 経路 / 聚焦 — and its
         // label is the reader's language on top of that, so a harness has no
         // string to look it up by. `ConsoleSweepTests` tried three English ones
         // and silently walked past the journey card on every non-English
@@ -771,14 +752,14 @@ struct QuietActionGroup: View {
             VStack(alignment: .leading, spacing: RailSpacing.s8) {
                 ForEach(quiet, id: \.self) { quietButton($0, multiline: true) }
                 addNoteButton(multiline: true)
-                if !more.isEmpty { moreMenu(more) }
+                if !more.isEmpty { moreMenu(more) { SheetIconLabel(systemImage: "ellipsis") } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(spacing: RailSpacing.s8) {
                 ForEach(quiet, id: \.self) { quietButton($0) }
                 addNoteButton(multiline: false)
-                if !more.isEmpty { moreMenu(more) }
+                if !more.isEmpty { moreMenu(more) { SheetIconLabel(systemImage: "ellipsis") } }
             }
         }
     }
@@ -815,7 +796,7 @@ struct QuietActionGroup: View {
                 .frame(
                     width: SheetIconButton<Image>.visualSide,
                     height: SheetIconButton<Image>.visualSide)
-                .background(.tint, in: Circle())
+                .background(RailPalette.accent, in: Circle())
                 .modifier(CompactHitArea(compact: true))
                 .accessibilityHidden(true)
         }
@@ -872,27 +853,8 @@ struct QuietActionGroup: View {
         }
     }
 
-    private func journeyRowMoreMenu(
-        _ actions: [SecondaryAction], compact: Bool = false
-    ) -> some View {
-        Menu {
-            menuItems(actions)
-        } label: {
-            journeyRowIcon("ellipsis", compact: compact)
-        }
-        // The same feedback as `journeyRowIconButton` beside it. These two are
-        // the same circle at the same size in the same row, and `.plain` gave
-        // one of them a press and the other nothing — things that look alike
-        // have to behave alike, or the row teaches the reader that its own
-        // controls are inconsistent.
-        .buttonStyle(RailPressStyle())
-        .accessibilityLabel(
-            Text(localization.countryText("ios.journey.moreActions", fallback: "More")))
-        .accessibilityIdentifier("journeyMoreActions")
-    }
-
     /// Icon-only menu controls share the header's compact visual size. Accent-coloured glyphs match the quiet
-    /// playback button while the neutral fill keeps the primary action unique.
+    /// buttons while the neutral fill keeps the primary action unique.
     private func journeyRowIcon(_ systemImage: String, compact: Bool = false) -> some View {
         Image(systemName: systemImage)
             // A fixed point size, not `.subheadline`. A text style scales with
@@ -910,11 +872,18 @@ struct QuietActionGroup: View {
             .modifier(CompactHitArea(compact: compact))
     }
 
-    private func moreMenu(_ actions: [SecondaryAction]) -> some View {
+    /// The one "More" menu, in both its circle (the one-row layout) and its
+    /// sheet-icon (the stacked layout) dress. The press style is the same as
+    /// `journeyRowIconButton` beside the circle — things that look alike have
+    /// to behave alike, or the row teaches the reader that its own controls
+    /// are inconsistent.
+    private func moreMenu<LabelView: View>(
+        _ actions: [SecondaryAction], @ViewBuilder label: () -> LabelView
+    ) -> some View {
         Menu {
             menuItems(actions)
         } label: {
-            SheetIconLabel(systemImage: "ellipsis")
+            label()
         }
         .buttonStyle(RailPressStyle())
         .accessibilityLabel(
@@ -976,7 +945,7 @@ extension JourneyPresentation {
     /// `primaryAction` empty exactly for the states where there is nothing for
     /// the reader to do yet (§13.2 — offering "Rebuild" against a solve already
     /// running is a second answer to one question). So a neutral state with no
-    /// action is the transient one, and everything else — hidden, playing,
+    /// action is the transient one, and everything else — hidden,
     /// needs review, unavailable — still says so in the row.
     var summaryStatus: StatusPresentation? {
         guard let hero = heroStatus else { return nil }
@@ -984,26 +953,6 @@ extension JourneyPresentation {
         return hero
     }
 }
-
-/// A journey row's card: Liquid Glass, with the selection tint laid over it.
-private struct JourneyRowCardSurface: ViewModifier {
-    var isCard: Bool
-    var isSelected: Bool
-
-    func body(content: Content) -> some View {
-        if isCard {
-            let shape = RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous)
-            content
-                .background {
-                    if isSelected { shape.fill(Color.accentColor.opacity(0.14)) }
-                }
-                .railGlass(in: shape)
-        } else {
-            content
-        }
-    }
-}
-
 
 /// The landing area of a 40-pt circle in the journey control row. Normally the
 /// layout frame is 44 pt. In the compact candidate the layout frame is the

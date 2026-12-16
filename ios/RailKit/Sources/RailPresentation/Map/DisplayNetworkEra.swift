@@ -179,7 +179,7 @@ public struct DisplayNetworkDash: Equatable, Sendable {
         self.off = off
     }
 
-    /// `RailStyle.dashRatio` — the cross-day / withheld dash, in line widths.
+    /// The cross-day / withheld dash, in line widths.
     public static let crossDay = DisplayNetworkDash(on: 1.6, off: 1.4)
     /// Shorter on, longer off. Not the cross-day pair.
     public static let history = DisplayNetworkDash(on: 0.45, off: 1.35)

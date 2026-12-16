@@ -1,13 +1,6 @@
 import RailPresentation
 import SwiftUI
 
-struct PlaybackBarHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 /// Shared compact panel headers, with smaller visuals inside 44 pt targets.
 enum WorkspaceMenuMetrics {
     static let titleSize: CGFloat = 20
@@ -18,7 +11,6 @@ enum WorkspaceMenuMetrics {
     static let horizontalInset: CGFloat = RailSpacing.screenInset
     static let contentTopInset: CGFloat = 8
     static let contentSpacing: CGFloat = RailSpacing.s12
-    static let listRowVerticalInset: CGFloat = RailSpacing.rowVertical
     static let fieldHorizontalInset: CGFloat = RailSpacing.s12
     static let compactButtonVerticalInset: CGFloat = 4
     static let topInset: CGFloat = 12

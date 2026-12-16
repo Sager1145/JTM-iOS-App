@@ -17,6 +17,11 @@ import os
 /// launched with `RAILMAP_APP_CONTROL=1`. Every result is written to
 /// `results/result-<id>.json`, first as `running`, then final.
 ///
+/// A third transport needs no launch env at all: a localhost HTTP server
+/// (`AppControlHTTPServer`, 127.0.0.1 only, token-authenticated, port and
+/// token in `ready.json`) that any tool on this Mac can POST commands to.
+/// It feeds the same queue and dispatcher — see `runHTTPRequest`.
+///
 /// Commands run one at a time on the main actor, through the stores and the
 /// handles the workspace and the editor register — never a parallel path.
 @MainActor @Observable
@@ -44,6 +49,12 @@ final class AppControlHost: AppControlDriver {
     @ObservationIgnored private var tail: Task<Void, Never>?
     @ObservationIgnored private var queued: Set<String> = []
     @ObservationIgnored private var poller: Task<Void, Never>?
+    /// The localhost HTTP control server (auto-started in DEBUG; see
+    /// `AppControlHTTPServer`), its bound port and per-launch token. The
+    /// token and port go into `ready.json` for local tools to discover.
+    @ObservationIgnored private var httpServer: AppControlHTTPServer?
+    @ObservationIgnored private(set) var httpPort: Int?
+    @ObservationIgnored private var httpToken: String?
     /// The `perf` command's own sampler; the developer panel keeps its own.
     @ObservationIgnored private let perfSampler = DevPerfSampler()
     @ObservationIgnored private let log = Logger(subsystem: RailSignpost.subsystem, category: "app-control")
@@ -89,15 +100,78 @@ final class AppControlHost: AppControlDriver {
         }
     }
 
-    /// `ready.json`: lets the CLI see the app is up, which store it is on and where its root is.
+    /// Starts the localhost HTTP control server. Unlike the file poller it
+    /// needs no launch env: every DEBUG launch serves it unless
+    /// `RAILMAP_NO_HTTP_CONTROL=1` opts out. Binding to the preferred port
+    /// (28765, or `RAILMAP_HTTP_CONTROL_PORT`) with an ephemeral fallback is
+    /// the server's job; the bound port and a fresh per-launch token land in
+    /// `ready.json` for local tools. The isolated-store launch the CLI
+    /// performs is honoured exactly as on the file transport: commands run
+    /// through `AppControlDispatcher`, shared-store guard included.
+    func startHTTPControlIfEnabled() {
+        guard httpServer == nil,
+              ProcessInfo.processInfo.environment[AppControl.httpNoControlEnvironmentKey] != "1" else { return }
+        let token = UUID().uuidString
+        httpToken = token
+        let preferred = ProcessInfo.processInfo.environment[AppControl.httpPortEnvironmentKey]
+            .flatMap { Int($0) }.map { min(max($0, 0), 65535) } ?? AppControl.httpDefaultPort
+        let server = AppControlHTTPServer(
+            token: token,
+            command: { [weak self] request in
+                guard let self else {
+                    return AppControlResult(
+                        id: request.id, command: request.command, status: .failed,
+                        error: "app-control host gone", startedAt: Date().formatted(.iso8601),
+                        finishedAt: Date().formatted(.iso8601), elapsedMs: 0,
+                        storageID: nil, processID: ProcessInfo.processInfo.processIdentifier, data: nil)
+                }
+                return await self.runHTTPRequest(request)
+            },
+            screenshot: { [weak self] in
+                guard let self else { throw AppControlError.unavailable("app-control host gone") }
+                return try await self.captureWindowPNG().data
+            },
+            onReady: { [weak self] port in
+                Task { @MainActor [weak self] in
+                    self?.httpPort = port
+                    self?.writeReadyMarker()
+                }
+            })
+        httpServer = server
+        writeReadyMarker()
+        server.start(preferredPort: preferred)
+    }
+
+    /// One HTTP request through the same queue, dispatcher and result file
+    /// as a file/URL request, awaited instead of polled. A client-supplied
+    /// id that the queue would silently refuse (invalid, already queued or
+    /// already finished) is uniquified first, so the continuation always
+    /// resolves exactly once.
+    func runHTTPRequest(_ request: AppControlRequest) async -> AppControlResult {
+        var request = request
+        let alreadyFinished = (try? Data(contentsOf: resultURL(request.id)))
+            .flatMap { try? JSONDecoder().decode(AppControlResult.self, from: $0) }.map { $0.status != .running } ?? false
+        if !AppControl.isValidRequestID(request.id) || queued.contains(request.id) || alreadyFinished {
+            request.id = "http-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))"
+        }
+        return await withCheckedContinuation { continuation in
+            enqueue(request) { continuation.resume(returning: $0) }
+        }
+    }
+
+    /// `ready.json`: lets the CLI see the app is up, which store it is on and
+    /// where its root is; once the HTTP server is listening it also carries
+    /// `port` and `token` for direct localhost control.
     private func writeReadyMarker() {
-        let marker: AppControlJSON = [
+        var marker: [String: AppControlJSON] = [
             "processID": .number(Double(ProcessInfo.processInfo.processIdentifier)),
             "storageID": isolatedStorageID.map { .string($0) } ?? .null,
             "root": .string(Self.root.path),
             "at": .string(Date().formatted(.iso8601)),
         ]
-        if let data = try? JSONEncoder().encode(marker) {
+        if let httpPort { marker["port"] = .number(Double(httpPort)) }
+        if let httpToken { marker["token"] = .string(httpToken) }
+        if let data = try? JSONEncoder().encode(AppControlJSON.object(marker)) {
             try? data.write(to: Self.folder("").appending(path: "ready.json"), options: .atomic)
         }
     }
@@ -325,10 +399,14 @@ final class AppControlHost: AppControlDriver {
             return ["layer": .string(name), "on": .bool(on), "layers": Self.layers(controller)]
         case .tapMap(let target, let doubleTap):
             return try await tapMap(target, doubleTap: doubleTap, stores)
+        case .hitTest(let target, let tolerancePt, let limit):
+            return try hitTest(target, tolerancePt: tolerancePt, limit: limit)
+        case .visibleFeatures(let limit):
+            return try visibleFeatures(limit: limit)
+        case .markers(let limit):
+            return try markers(limit: limit)
         case .camera(let action):
-            return try await AppControlCameraRun(
-                controller: stores.controller, renderStats: { [weak self] in self?.workspace?.renderStats() }
-            ).run(action)
+            return try await AppControlCameraRun(controller: stores.controller).run(action)
         case .perf(let action):
             return perf(action)
         case .wait(let condition, let timeoutMs):
@@ -368,11 +446,11 @@ final class AppControlHost: AppControlDriver {
         try await until("routes requested", timeoutMs: 30_000) { !routes.requestedIsEmpty || stores.itineraries.loaded?.trains.isEmpty == true }
         guard !routes.requestedIsEmpty else { throw AppControlError.unavailable("no trips to reload") }
         let started = ContinuousClock.now
-        await routes.reloadAll(mode: force ? .rebuild : .repair)
+        await routes.reloadAll(mode: force ? .rebuild : .repair, trains: stores.itineraries.loaded?.trains ?? [])
         if wait {
             try await until("reloadAll", timeoutMs: timeoutMs) { !routes.isLoading }
         }
-        return ["ms": .number(Self.ms(since: started)), "rides": .number(Double(routes.rides.count)),
+        return ["ms": .number(Self.ms(since: started)), "rides": .number(Double(UserTripTileStore.shared.snapshot().values.filter { $0.kind == .trip }.count)),
                 "settled": .bool(!routes.isLoading)]
     }
 
@@ -407,9 +485,13 @@ final class AppControlHost: AppControlDriver {
         let vias = try spec.via?.map { try resolve($0, "via") }
         if let day = spec.date { editor.setDay(day) }
         if from != nil || to != nil || vias != nil { editor.setRoute(from, to, vias) }
+        if spec.save || !spec.sectionChoices.isEmpty { editor.requestPlan() }
+        // A new draft can be ready for stop entry before a search is requested.
         // Let SwiftUI publish the new identity before waiting for the plan.
         try await Task.sleep(for: .milliseconds(50))
-        try await until("editorPlanned", timeoutMs: spec.timeoutMs) { [weak self] in self?.editorPlanned() == true }
+        if !editor.snapshot().notices.contains("awaitingRouteRequest") {
+            try await until("editorPlanned", timeoutMs: spec.timeoutMs) { [weak self] in self?.editorPlanned() == true }
+        }
         let planMs = Self.ms(since: started)
         var choiceErrors: [AppControlJSON] = []
         for (index, id) in spec.sectionChoices.sorted(by: { $0.key < $1.key }) {
@@ -446,10 +528,10 @@ final class AppControlHost: AppControlDriver {
 
     private func editorPlanned() -> Bool {
         guard let snapshot = editor?.snapshot() else { return false }
-        // A planner error ends the search without a plan; report it rather than wait.
-        let failed = snapshot.notices.contains { $0.hasPrefix("routeProofFailure") || $0 == "loadFailed" }
-        return snapshot.ready && !snapshot.searching && (snapshot.planned || failed || !snapshot.routeEdited
-            || snapshot.origin == nil || snapshot.destination == nil)
+        guard snapshot.ready, !snapshot.searching else { return false }
+        if snapshot.planned || !snapshot.routeEdited || snapshot.notices.contains("timetableApplied") { return true }
+        guard case .some = snapshot.origin, case .some = snapshot.destination else { return true }
+        return snapshot.notices.contains { $0.hasPrefix("routeProofFailure") || $0 == "loadFailed" }
     }
 
     /// Every outcome that is not a save throws, so the CLI exits non-zero.
@@ -517,21 +599,28 @@ final class AppControlHost: AppControlDriver {
     }
 
     private func screenshot(name: String) throws -> AppControlJSON {
-        guard let window = Self.keyWindow() else { throw AppControlError.unavailable("no key window") }
         let started = ContinuousClock.now
-        let format = UIGraphicsImageRendererFormat(for: window.traitCollection)
-        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
-            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
-        guard let data = image.pngData() else { throw AppControlError.failed("PNG encoding failed") }
+        let (data, window, scale) = try captureWindowPNG()
         let file = Self.folder(AppControl.screenshotsFolder).appending(path: "\(name).png")
         try data.write(to: file, options: .atomic)
         return [
             "file": .string(file.path),
             "containerPath": .string("Library/Application Support/\(AppControl.rootFolderName)/\(AppControl.screenshotsFolder)/\(name).png"),
             "points": ["width": .number(window.bounds.width), "height": .number(window.bounds.height)],
-            "scale": .number(format.scale), "bytes": .number(Double(data.count)), "ms": .number(Self.ms(since: started)),
+            "scale": .number(scale), "bytes": .number(Double(data.count)), "ms": .number(Self.ms(since: started)),
         ]
+    }
+
+    /// The key window as PNG bytes: the `screenshot` command's capture,
+    /// shared with the HTTP `GET /screenshot` endpoint.
+    func captureWindowPNG() throws -> (data: Data, window: UIWindow, scale: Double) {
+        guard let window = Self.keyWindow() else { throw AppControlError.unavailable("no key window") }
+        let format = UIGraphicsImageRendererFormat(for: window.traitCollection)
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        guard let data = image.pngData() else { throw AppControlError.failed("PNG encoding failed") }
+        return (data, window, format.scale)
     }
 
     // MARK: state
@@ -564,13 +653,9 @@ final class AppControlHost: AppControlDriver {
     /// Cache sizes walk directories; only the diagnostics export asks for them (off the main actor).
     func state(_ stores: Stores, includeTrips: Bool, includeCaches: Bool = false) -> AppControlJSON {
         let routes = stores.riddenRoutes
-        let phase: String = switch routes.state {
-        case .idle: "idle"
-        case .loading: "loading"
-        case .loaded: "loaded"
-        case .failed: "failed"
-        }
         let trains = stores.itineraries.loaded?.trains
+        let phase = trains == nil ? "idle" : (holds("routesLoaded", stores) ? "loaded" : "loading")
+        let records = UserTripTileStore.shared.snapshot()
         var result: [String: AppControlJSON] = [
             "storageID": optional(isolatedStorageID),
             "root": .string(Self.root.path),
@@ -579,23 +664,23 @@ final class AppControlHost: AppControlDriver {
                 "storeLoaded": .bool(trains != nil),
                 "registered": .number(Double(trains?.count ?? 0)),
                 "phase": .string(phase),
-                "rides": .number(Double(routes.rides.count)),
+                "rides": .number(Double(records.values.filter { $0.kind == .trip }.count)),
                 "drawable": workspace.map { .number(Double($0.drawableRideCount())) } ?? .null,
                 "ridesInTabScope": workspace.map { .number(Double($0.scopedRideCount())) } ?? .null,
-                "routeCacheHits": .number(Double(RiddenRouteStore.loadCounters.cacheHits)),
-                "routeSolveAttemptsThisLaunch": .number(Double(RiddenRouteStore.loadCounters.solved)),
-                "storedFailures": .number(Double(RiddenRouteStore.loadCounters.storedFailures)),
+                "routeCacheHits": .number(Double(routes.loadCounters.cacheHits)),
+                "routeSolveAttemptsThisLaunch": .number(Double(routes.loadCounters.solved)),
+                "storedFailures": .number(Double(records.values.filter { $0.kind == .diagnostic }.count)),
                 "reloadProgress": routes.reloadProgress.map { ["done": .number(Double($0.done)), "total": .number(Double($0.total))] } ?? .null,
             ],
             "map": [
                 "ready": .bool(stores.controller.isMapReady),
                 "markerPassOwed": .bool(MapRenderProbe.markerPassOwed),
                 "renderStatus": optional(Self.renderStatusText()),
-                "render": workspace?.renderStats().map { stats in
+                "render": (stores.controller.mapView?.superview as? MetalRailHostView)?.debugRenderStats.map { stats in
                     [
                         "zoom": .number((stats.zoom * 100).rounded() / 100), "visibleLines": .number(Double(stats.visibleLines)),
                         "overlays": .number(Double(stats.overlays)), "vertices": .number(Double(stats.vertices)),
-                        "buildMs": .number(Double(stats.buildMilliseconds)), "culledOffScreen": .number(Double(stats.culledOffScreen)),
+                        "buildMs": .number(Double(stats.buildMilliseconds)), "culledOffScreen": .null,
                     ]
                 } ?? .null,
                 "totalOverlays": .number(Double(MapRenderProbe.totalOverlays)),
@@ -675,8 +760,9 @@ final class AppControlHost: AppControlDriver {
         case "routesLoaded":
             guard let trains = stores.itineraries.loaded?.trains else { return false }
             if trains.isEmpty { return true }
-            if case .loaded = stores.riddenRoutes.state { return !stores.riddenRoutes.isLoading }
-            return false
+            guard workspace?.scopeReady() == true, stores.riddenRoutes.routesSettled,
+                  let host = stores.controller.mapView?.superview as? MetalRailHostView else { return false }
+            return host.hasInventory(stores.itineraries.trainIDs)
         case "editorReady": return editor?.isReady() == true
         case "editorPlanned": return editorPlanned()
         case "editorClosed": return workspace?.editorState().open != true
@@ -740,9 +826,10 @@ final class AppControlHost: AppControlDriver {
     func clearRouteCaches() async -> AppControlJSON {
         let routes = RiddenRouteStore.routeCacheFolder
         let bytes = await Task.detached(priority: .utility) { AppControlHost.directorySize(routes) }.value
-        // The store's own discard (disk cache, solved-journey memo, solver memos), as Reload all uses.
+        stores?.riddenRoutes.invalidateHostCaches(recompile: false)
         await RiddenRouteStore.discardSolvedRoutes()
-        await EdgeIndexCache.shared.releaseForMemoryPressure()
+        RailPackStore.shared.purgeMemory()
+        stores?.riddenRoutes.invalidateHostCaches(recompile: true)
         return ["removedDiskBytes": .number(Double(bytes)), "memory": Self.memory()]
     }
 
@@ -828,7 +915,7 @@ final class AppControlHost: AppControlDriver {
     }
 
     private func trip(_ id: String, _ stores: Stores) throws -> Train {
-        guard let train = stores.itineraries.loaded?.trains.first(where: { $0.id == id }) else {
+        guard let train = stores.itineraries.loadedTrain(id: id) else {
             throw AppControlError.notFound("trip \(id)")
         }
         return train
@@ -994,8 +1081,9 @@ final class AppControlHost: AppControlDriver {
 }
 
 /// The single registration point in `AppShell`: hands the stores over,
-/// receives `railmap-test://` URLs, starts the opt-in inbox poller, and
-/// exposes the last result for the UI smoke test.
+/// receives `railmap-test://` URLs, starts the opt-in inbox poller and the
+/// auto-start localhost HTTP control server, and exposes the last result
+/// for the UI smoke test.
 struct AppControlRegistration: ViewModifier {
     let stores: AppControlHost.Stores
     @State private var host = AppControlHost.shared
@@ -1005,6 +1093,7 @@ struct AppControlRegistration: ViewModifier {
             .onAppear {
                 host.stores = stores
                 host.startPollerIfRequested()
+                host.startHTTPControlIfEnabled()
                 DevToolsController.shared.installIfEnabled()
                 host.runPendingCommand()
             }

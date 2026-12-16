@@ -36,7 +36,8 @@ struct RailChoiceRow<Label: View>: View {
             .frame(minHeight: RailSize.touch)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
+        .animation(RailMotion.crossfade, value: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

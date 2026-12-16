@@ -71,6 +71,38 @@ public enum JourneyTitle {
         return CardName(primary: translation, original: original)
     }
 
+    /// The list has separate type and number columns. Some old "number"
+    /// fields are actually a class and a parenthesized clock/direction note.
+    public static func listService(_ train: Train) -> (type: String, number: String, name: String) {
+        let type = (train.trainType ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var name = withoutAsides(train.number).trimmingCharacters(in: .whitespacesAndNewlines)
+        var number = ""
+        // Legacy captions put the running number last. A numeric class
+        // such as 自強(3000) is part of the name, not a running code.
+        if let last = name.last, let start = name.lastIndex(where: { closing[$0] == last }) {
+            let suffix = name[name.index(after: start)...].dropLast()
+            if isCode(suffix), suffix.contains(where: \.isLetter) {
+                number = String(suffix)
+                name = String(name[..<start]).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        if !type.isEmpty {
+            if name == type || name.hasPrefix(type + " ") {
+                name = String(name.dropFirst(type.count)).trimmingCharacters(in: .whitespaces)
+            } else if name.hasSuffix(" " + type) {
+                name = String(name.dropLast(type.count + 1))
+            }
+            if ["普通", "快速", "各駅停車", "特急", "新幹線", "Local", "Rapid", "列車"].contains(name) {
+                name = ""
+            }
+        }
+        if number.isEmpty && isCode(name[...]) {
+            number = name
+            name = ""
+        }
+        return (type, number, name)
+    }
+
     /// The journey's name, cut to what identifies it.
     ///
     /// The 種別 leads unless the name already carries it, which most of them

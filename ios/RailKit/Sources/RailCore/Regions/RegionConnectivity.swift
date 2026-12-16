@@ -6,8 +6,8 @@ import Foundation
 /// A route section, trip or editor selection that spans two regions is only
 /// valid when `areConnected` holds. Two regions are connected only through an
 /// explicit enabled link whose both ends are supported; no link means the
-/// networks are separate (jp, kr, tw, hk, mo are mutually unconnected).
-/// A missing resource falls back to "everything disconnected, cn unsupported".
+/// networks are separate (jp, tw, hk, mo are mutually unconnected).
+/// A missing resource falls back to "everything disconnected".
 public enum RegionConnectivity {
     struct Document: Decodable, Sendable {
         struct Region: Decodable, Sendable { let code: String; let supported: Bool }
@@ -21,7 +21,7 @@ public enum RegionConnectivity {
         let supported: [String]
         let enabledLinks: Set<Set<String>>
 
-        static let fallback = Table(known: ["jp", "tw", "hk", "mo", "kr", "cn"], supported: ["jp", "tw", "hk", "mo", "kr"], enabledLinks: [])
+        static let fallback = Table(known: ["jp", "tw", "hk", "mo"], supported: ["jp", "tw", "hk", "mo"], enabledLinks: [])
     }
 
     static let table: Table = {
@@ -36,19 +36,10 @@ public enum RegionConnectivity {
             enabledLinks: Set(doc.links.filter(\.enabled).map { Set($0.regions) }))
     }()
 
-    /// Test-only: replaces the supported set for the current task tree, so a
-    /// disabled region's retained behaviour can still be exercised.
-    @TaskLocal public static var supportedOverride: Set<String>?
-
-    public static var supportedRegions: [String] {
-        guard let override = supportedOverride else { return table.supported }
-        return table.known.filter(override.contains)
-    }
+    public static var supportedRegions: [String] { table.supported }
 
     public static func isSupported(_ region: String) -> Bool {
-        let region = region.lowercased()
-        if let override = supportedOverride { return override.contains(region) }
-        return table.supported.contains(region)
+        table.supported.contains(region.lowercased())
     }
 
     public static func areConnected(_ a: String, _ b: String) -> Bool {
@@ -59,11 +50,13 @@ public enum RegionConnectivity {
     }
 
     public static func region(ofStationID id: String?) -> String? {
-        SolverRegistryInput.regionCode(id)
+        guard let region = SolverRegistryInput.regionCode(id),
+              table.known.contains(region.lowercased()) else { return nil }
+        return region
     }
 
     /// The region any station identity names: a `st:`/`op:` id, a six-digit
-    /// Japanese code, or a source code such as `CN-OSM-...` / `kr-official-...`.
+    /// Japanese code, or a source code such as `tw-official-...`.
     public static func region(ofCode code: String?) -> String? {
         guard let code, !code.isEmpty else { return nil }
         if let region = region(ofStationID: code)?.lowercased(), table.known.contains(region) {

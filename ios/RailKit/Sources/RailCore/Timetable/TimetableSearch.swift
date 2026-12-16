@@ -3,8 +3,6 @@ import Foundation
 /// Free-text discovery is separate from the exact, timed editor match.
 /// Whitespace combines terms; an arrow constrains the order of passenger calls.
 public struct TimetableSearch: Sendable {
-    private static let serviceNamesByID = Dictionary(uniqueKeysWithValues:
-        TrainServiceBranding.services.map { ($0.id, $0.names) })
     private let terms: [String]
     private let route: [String]
     private let prepared: SearchFold.PreparedQuery
@@ -68,6 +66,7 @@ public struct TimetableSearch: Sendable {
     }
 
     public func matches(_ trip: TrainTimetableDatabase.Trip) -> Bool {
+        if terms.isEmpty && route.isEmpty { return true }
         if let wanted = operatorQuery, let identity = RegistryIdentityCache.identity(forRegion: region) {
             return trip.operatorSegments.contains { segment in
                 guard let identifier = identity.operatorID(forCatalogOrTimetableToken: segment.displayName)
@@ -90,13 +89,14 @@ public struct TimetableSearch: Sendable {
         if let wanted = operatorQuery, let identity = RegistryIdentityCache.identity(forRegion: region) {
             return !Set(identity.operatorIDs(forCatalogName: pattern.company)).isDisjoint(with: wanted)
         }
-        let serviceNames = [pattern.name] + (Self.serviceNamesByID[pattern.serviceId] ?? [])
-        let fields = [pattern.name, pattern.label, pattern.origin, pattern.destination] + pattern.lines + serviceNames
-        if matches(fields: fields, stops: pattern.stops) { return true }
+        if !route.isEmpty { return matches(fields: [], stops: pattern.stops) }
+        if terms.isEmpty { return true }
+        let fields = TrainServicePatterns.fields(for: pattern).all
+        if prepared.matches(foldedFields: fields) { return true }
         // Patterns carry no train number, so retry without it, keeping any other terms
         // ("東京 のぞみ 23" matches a Tokyo stop and the のぞみ name).
         guard let numberless = numberlessQuery else { return false }
-        return numberless.matches(fields: fields + pattern.stops)
+        return numberless.matches(foldedFields: fields)
     }
 
 }

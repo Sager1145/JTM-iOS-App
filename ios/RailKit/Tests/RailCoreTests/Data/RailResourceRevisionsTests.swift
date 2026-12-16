@@ -37,7 +37,7 @@ struct RailResourceRevisionsTests {
     }
 
     @Test func everyCountryAndCombinedScopeUseContentRevisions() {
-        let codes = ["jp", "tw", "hk", "mo", "kr"]
+        let codes = ["jp", "tw", "hk", "mo"]
         let snapshot = RailResourceRevisions(regions: Dictionary(uniqueKeysWithValues:
             codes.map { ($0, "revision-\($0)") }), timetableRevision: "timetable")
         for code in codes { #expect(snapshot.revision(for: code) == "\(code):revision-\(code)") }
@@ -53,7 +53,7 @@ struct RailResourceRevisionsTests {
     }
 
     @Test func staleOrUnattestedPrecomputesCannotSeedFreshCache() {
-        for country in ["jp", "tw", "hk", "mo", "kr"] {
+        for country in ["jp", "tw", "hk", "mo"] {
             let suffix = country == "jp" ? "" : "-\(country)"
             let names = ["\(country)-2025.json", "rail-sections\(suffix).json", "stations\(suffix).json",
                          "matched-routes.json", "matched-stops.json", "rail-history\(suffix).json"]

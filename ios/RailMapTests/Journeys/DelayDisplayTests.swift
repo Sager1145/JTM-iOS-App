@@ -110,13 +110,13 @@ struct DelayDisplayTests {
         var last = Stop(name: "B", stopType: "destination", rideSegment: true)
         last.arrival = "12:55"
         var train = Train(id: "t", date: "2026-01-01", number: "T", origin: "A", destination: "B", stops: [first, last])
-        let base = MileageStatisticsStore.entryDigest(train: train, ride: nil)
-        #expect(MileageStatisticsStore.entryDigest(train: train, ride: nil) == base)
+        let base = MileageStatisticsStore.entryDigest(train: train)
+        #expect(MileageStatisticsStore.entryDigest(train: train) == base)
         train.stops[0].actualDeparture = "10:35"
-        let withDeparture = MileageStatisticsStore.entryDigest(train: train, ride: nil)
+        let withDeparture = MileageStatisticsStore.entryDigest(train: train)
         #expect(withDeparture != base)
         train.stops[1].actualArrival = "12:58"
-        #expect(MileageStatisticsStore.entryDigest(train: train, ride: nil) != withDeparture)
+        #expect(MileageStatisticsStore.entryDigest(train: train) != withDeparture)
     }
 
     @Test func offsetWrapsAcrossMidnight() {

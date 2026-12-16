@@ -113,8 +113,8 @@ struct RegionBakeTests {
         }
         let directory = try Self.makeBuilderDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        #expect(throws: DisplayInput.Failure.regionNotInManifest("kr")) {
-            try DisplayInput.load(region: "kr", from: directory)
+        #expect(throws: DisplayInput.Failure.regionNotInManifest("xx")) {
+            try DisplayInput.load(region: "xx", from: directory)
         }
     }
 

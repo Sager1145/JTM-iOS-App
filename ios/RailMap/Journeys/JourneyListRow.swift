@@ -27,7 +27,6 @@ import SwiftUI
 /// record: starting a run, opening a sheet, and raising a confirmation.
 struct JourneyListRow: View {
     let train: Train
-    let presentation: JourneyPresentation
     let showsDate: Bool
 
     /// The record store and the persistence edge for commands made here.
@@ -85,7 +84,6 @@ struct JourneyListRow: View {
             } label: {
                 JourneySummaryRow(
                     train: train,
-                    presentation: presentation,
                     isSelected: editing.itineraries.selectedTrainID == train.id,
                     showsDate: showsDate,
                     isOverdue: isOverdue)
@@ -100,18 +98,19 @@ struct JourneyListRow: View {
 
             if isOverdue { overduePrompt }
         }
-        .listRowSeparator(.hidden)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in RailSize.listLogo + RailSpacing.s12 }
+        .listRowSeparator(.visible, edges: .bottom)
         .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: WorkspaceMenuMetrics.listRowVerticalInset,
+        .listRowInsets(EdgeInsets(top: 0,
                                  leading: WorkspaceMenuMetrics.horizontalInset,
-                                 bottom: WorkspaceMenuMetrics.listRowVerticalInset,
+                                 bottom: 0,
                                  trailing: WorkspaceMenuMetrics.horizontalInset))
         // §5.1: the row does not expose every verb. Swipe and context menu do.
         .contextMenu { contextMenuItems }
         .sheet(isPresented: systemGroupAssignment) {
             JourneyGroupAssignmentView(
                 train: train,
-                groups: JourneyGroupCatalog.groups(in: editing.itineraries.store?.trains ?? []),
+                groups: editing.itineraries.orderedJourneyGroups,
                 editing: editing)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -120,15 +119,11 @@ struct JourneyListRow: View {
                     localization.countryText("btn.delete", fallback: "Delete"),
                     systemImage: "trash")
             }
-            Button {
-                _ = editing.itineraries.toggleVisibility(train.id)
-            } label: {
-                Label(visibilityTitle, systemImage: visibilitySymbol)
-            }
+            visibilityButton
             // §6.2's allowed roles do not include indigo, and this action is
             // not a state colour anyway: showing or hiding a journey on the map
             // is the tint role — 可点击、选中 — so it takes the app's accent.
-            .tint(.accentColor)
+            .tint(RailPalette.accent)
         }
         // §5.3: the passport counts what the reader says they rode, so the
         // saying has to be somewhere they already are. The leading edge,
@@ -136,35 +131,19 @@ struct JourneyListRow: View {
         // the opposite of that — and because this is the swipe a reader makes
         // repeatedly after a trip, down a list of the journeys they just took.
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            let ridden = RideLedger.hasBeenRidden(train)
-            Button {
-                setRidden(!ridden)
-            } label: {
-                Label(
-                    localization.text(
-                        ridden ? "ios.detail.markNotRidden" : "ios.detail.confirmRidden"),
-                    systemImage: ridden ? "circle.dashed" : "checkmark.circle")
-            }
+            riddenButton
             // Green for the confirm, which §6.2 allows as the success role;
             // the accent for taking it back, because that is not a failure —
             // it is the same tint role the visibility swipe takes.
-            .tint(ridden ? .accentColor : .green)
+            .tint(RideLedger.hasBeenRidden(train) ? RailPalette.accent : .green)
         }
     }
 
     @ViewBuilder
     private var contextMenuItems: some View {
         // The leading swipe, on the pointer menu as well: a trackpad has no
-        // swipe edge, and the label, icon, and closure stay the swipe's own.
-        let ridden = RideLedger.hasBeenRidden(train)
-        Button {
-            setRidden(!ridden)
-        } label: {
-            Label(
-                localization.text(
-                    ridden ? "ios.detail.markNotRidden" : "ios.detail.confirmRidden"),
-                systemImage: ridden ? "circle.dashed" : "checkmark.circle")
-        }
+        // swipe edge. Both surfaces build the one `riddenButton` below.
+        riddenButton
         listMembershipButton
         if isOverdue {
             Button {
@@ -198,11 +177,7 @@ struct JourneyListRow: View {
                 localization.countryText("btn.duplicate", fallback: "Duplicate"),
                 systemImage: "plus.square.on.square")
         }
-        Button {
-            _ = editing.itineraries.toggleVisibility(train.id)
-        } label: {
-            Label(visibilityTitle, systemImage: visibilitySymbol)
-        }
+        visibilityButton
         Button {
             _ = editing.itineraries.move(train.id, by: -1)
         } label: {
@@ -279,6 +254,29 @@ struct JourneyListRow: View {
             Label(
                 localization.countryText("btn.delete", fallback: "Delete"),
                 systemImage: "trash")
+        }
+    }
+
+    /// The leading swipe's ridden toggle, shared verbatim with the context
+    /// menu: one label, one icon, one closure.
+    private var riddenButton: some View {
+        let ridden = RideLedger.hasBeenRidden(train)
+        return Button {
+            setRidden(!ridden)
+        } label: {
+            Label(
+                localization.text(
+                    ridden ? "ios.detail.markNotRidden" : "ios.detail.confirmRidden"),
+                systemImage: ridden ? "circle.dashed" : "checkmark.circle")
+        }
+    }
+
+    /// Show/hide on the map, shared by the trailing swipe and the context menu.
+    private var visibilityButton: some View {
+        Button {
+            _ = editing.itineraries.toggleVisibility(train.id)
+        } label: {
+            Label(visibilityTitle, systemImage: visibilitySymbol)
         }
     }
 

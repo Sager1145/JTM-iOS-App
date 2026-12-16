@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The one page for sample trips, opened from a single row in the Data Library.
 ///
-/// Samples used to be seven rows in up to five sections of the Data Library,
+/// Samples used to be six rows in up to four sections of the Data Library,
 /// added by one tap with no question, replaced by a hidden long-press and
 /// impossible to take out again (audit B5). Here:
 ///
@@ -83,7 +83,7 @@ struct SampleTripsView: View {
         }
         .disabled(itineraries.isImporting)
         .navigationTitle(localization.text("data.sampleTrips"))
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
         .task { sampleIDs = await library.allSampleTripIDs() }
         .confirmationDialog(
             addCandidate.map { localization.text($0.titleKey, fallback: $0.title) } ?? "",

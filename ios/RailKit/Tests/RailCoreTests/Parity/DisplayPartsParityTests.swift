@@ -168,9 +168,9 @@ struct DisplayPartsParityTests {
     /// relative epsilon loose enough to absorb a libm difference would also
     /// absorb a wrong constant or a reassociated term; this ceiling cannot.
     ///
-    /// Measured across all seven packages: 15 of 39,671 computed vertices
-    /// differ, and the worst is **1 ULP**, at
-    /// `us:amtrak-empire-builder` part 0 vertex 3438. Those high northern
+    /// Measured across all shipped packages: 15 of 39,671 computed vertices
+    /// differ, and the worst is **1 ULP**, at one high-latitude part 0
+    /// vertex. Those high northern
     /// latitudes enter the cosine port's π/2-reduction branch; current V8 and
     /// fdlibm differ in the last bit for a small subset. The ceiling stays at
     /// four so a platform/compiler change can move a few final rounding steps,
@@ -748,11 +748,9 @@ struct DisplayPartsParityTests {
                 #expect(actual.extraSegments[index].to == expected.extraSegments[index].to)
                 // Most shipped rows are a documented data gap carrying no
                 // geometry, so `extraSegmentParts` draws nothing for them —
-                // but SFMTA's N/PH/PM/F carry a real direction-1 divergence
-                // (attach_direction_extra_segments in
-                // build-north-america-rail-package.py), so this compares
-                // against whatever the generator actually found rather than
-                // hard-coding "no package ever ships geometry here".
+                // but some carry a real direction-1 divergence, so this
+                // compares against whatever the generator actually found
+                // rather than hard-coding "no package ever ships geometry here".
                 #expect(
                     actual.extraSegments[index].geometry == expected.extraSegments[index].geometry,
                     "\(label)",

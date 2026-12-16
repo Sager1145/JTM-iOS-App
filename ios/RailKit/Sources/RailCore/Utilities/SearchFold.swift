@@ -119,7 +119,12 @@ public enum SearchFold {
         public func matches(fields: [String], plainFields: [String] = [], rawQuery: String = "") -> Bool {
             if isEmpty { return true }
             guard !whole.isEmpty else { return false }
-            let values = fields.map(SearchFold.fold)
+            return matches(foldedFields: fields.map(SearchFold.fold), plainFields: plainFields, rawQuery: rawQuery)
+        }
+
+        func matches(foldedFields values: [String], plainFields: [String] = [], rawQuery: String = "") -> Bool {
+            if isEmpty { return true }
+            guard !whole.isEmpty else { return false }
             func hit(_ alternatives: [String]) -> Bool {
                 alternatives.contains { candidate in values.contains { $0.contains(candidate) } }
             }

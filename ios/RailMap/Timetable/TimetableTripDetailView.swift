@@ -1,4 +1,5 @@
 import RailCore
+import RailPresentation
 import SwiftUI
 
 /// Source clocks remain visible even when route evidence is incomplete.
@@ -152,7 +153,7 @@ struct TimetableTripDetailView: View {
         }
         .accessibilityIdentifier("timetableDetailList")
         .navigationTitle("\(trip.displayName) \(trip.publicNumber ?? trip.trainNumber)")
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
         .task {
             guard case .success(let database) = Self.openedDatabase else {
                 sourceQueryFailed = true
@@ -175,8 +176,8 @@ struct TimetableTripDetailView: View {
         guard let source else { return detailText("notListed") }
         guard let seconds, seconds >= 86400,
               let civilDate = Dates.addDays(trip.serviceDate, seconds / 86400)
-        else { return source }
-        return "\(source)（\(civilDate)）"
+        else { return JourneyTimeText.compact(source) }
+        return "\(JourneyTimeText(source).clock)（\(civilDate)）"
     }
 
     private func status(_ coverage: TrainTimetableDatabase.Coverage?) -> String {

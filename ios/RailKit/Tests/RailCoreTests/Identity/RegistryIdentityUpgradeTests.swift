@@ -4,8 +4,8 @@ import Testing
 
 @Suite("RegistryIdentityUpgradeTests")
 struct RegistryIdentityUpgradeTests {
-    private let stationPattern = "^st:(jp|tw|hk|mo|kr|cn):[1-9][0-9]*$"
-    private let operatorPattern = "^op:(jp|tw|hk|mo|kr|cn):[1-9][0-9]*$"
+    private let stationPattern = "^st:(jp|tw|hk|mo):[1-9][0-9]*$"
+    private let operatorPattern = "^op:(jp|tw|hk|mo):[1-9][0-9]*$"
 
     private func bundle(
         region: String = "jp",

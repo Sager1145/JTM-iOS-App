@@ -49,7 +49,7 @@ struct RegionClockTests {
 
     /// Each supported railway region supplies one timetable clock.
     private static let singleZoneRegions: [RegionClock] = [
-        .japan, .taiwan, .hongKong, .macao, .korea, .china,
+        .japan, .taiwan, .hongKong, .macao,
     ]
 
     @Test("each region names its zone")
@@ -58,9 +58,7 @@ struct RegionClockTests {
         #expect(RegionClock.taiwan.timeZone.identifier == "Asia/Taipei")
         #expect(RegionClock.hongKong.timeZone.identifier == "Asia/Hong_Kong")
         #expect(RegionClock.macao.timeZone.identifier == "Asia/Macau")
-        #expect(RegionClock.korea.timeZone.identifier == "Asia/Seoul")
-        #expect(RegionClock.china.timeZone.identifier == "Asia/Shanghai")
-        #expect(RegionClock.all.count == 6)
+        #expect(RegionClock.all.count == 4)
         // Every region the catalog knows has a clock, and no two share a code.
         #expect(Set(RegionClock.all.map(\.regionCode)).count == RegionClock.all.count)
     }
@@ -77,11 +75,9 @@ struct RegionClockTests {
                 "\(clock.regionCode) offset")
         }
         #expect(RegionClock.japan.utcOffsetText(at: now) == "UTC+9")
-        #expect(RegionClock.korea.utcOffsetText(at: now) == "UTC+9")
         #expect(RegionClock.taiwan.utcOffsetText(at: now) == "UTC+8")
         #expect(RegionClock.hongKong.utcOffsetText(at: now) == "UTC+8")
         #expect(RegionClock.macao.utcOffsetText(at: now) == "UTC+8")
-        #expect(RegionClock.china.utcOffsetText(at: now) == "UTC+8")
     }
 
     /// No supported regional timetable clock currently observes summer time.
@@ -99,13 +95,13 @@ struct RegionClockTests {
         #expect(RegionClock.forRegionCode("tw") == .taiwan)
         #expect(RegionClock.forRegionCode("HK") == .hongKong)
         #expect(RegionClock.forRegionCode("mo") == .macao)
-        #expect(RegionClock.forRegionCode("kr") == .korea)
+        #expect(RegionClock.forRegionCode("kr") == .japan)
         #expect(RegionClock.forRegionCode("jp") == .japan)
         // The same fallback `Region.resolved` and `createBlankTrain` make: a
         // ride drawn against Japan's package is dated on Japan's clock.
         #expect(RegionClock.forRegionCode(nil) == .japan)
         #expect(RegionClock.forRegionCode("") == .japan)
-        #expect(RegionClock.forRegionCode("CN") == .china)
+        #expect(RegionClock.forRegionCode("CN") == .japan)
         #expect(RegionClock.forRegionCode("zz") == .japan)
     }
 
@@ -119,11 +115,9 @@ struct RegionClockTests {
         for zone in ["UTC", "Asia/Tokyo", "America/Los_Angeles", "Pacific/Auckland"] {
             underDeviceZone(zone) {
                 #expect(RegionClock.japan.civilDate(at: Self.evening) == "2026-08-28")
-                #expect(RegionClock.korea.civilDate(at: Self.evening) == "2026-08-28")
                 #expect(RegionClock.taiwan.civilDate(at: Self.evening) == "2026-08-27")
                 #expect(RegionClock.hongKong.civilDate(at: Self.evening) == "2026-08-27")
                 #expect(RegionClock.macao.civilDate(at: Self.evening) == "2026-08-27")
-                #expect(RegionClock.china.civilDate(at: Self.evening) == "2026-08-27")
             }
         }
     }
@@ -216,8 +210,8 @@ struct RegionClockTests {
 
     // MARK: - a journey that stays on one clock
 
-    /// Every journey in the five Asian packages, and most in the two North
-    /// American ones. It must keep costing nothing: a single-zone journey that
+    /// Every journey in the shipped Asian packages. It must keep costing
+    /// nothing: a single-zone journey that
     /// started answering through a per-stop table would pay for a lookup at
     /// every stop to be told what its region already said.
     @Test("every stop of a journey is on one clock")

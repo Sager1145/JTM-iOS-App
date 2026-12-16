@@ -9,13 +9,12 @@ feature areas; it does not assert complete runtime acceptance or performance.
 | Journey editing, station selection and route repair | `ios/RailMap/JourneyEditor/` |
 | Map rendering, geometry, station labels and ridden coverage | `ios/RailMap/Map/` |
 | Mileage and journey statistics | `ios/RailMap/Statistics/` and RailCore |
-| Playback and video export | `ios/RailMap/Playback/` |
 | Sharing cards and snapshots | `ios/RailMap/Sharing/` |
 | JSON import/export, samples, backups and OCR entry | `ios/RailMap/Import/` |
 | Timetable matching and service selection | `ios/RailMap/Timetable/` and RailCore |
 | Localization and display settings | `ios/RailMap/Localization/`, `Settings/` |
 
-Supported bundled regions are Japan, Taiwan, Hong Kong, Macao and Korea.
+Supported bundled regions are Japan, Taiwan, Hong Kong and Macao.
 North America remains an offline archive. Through-service presentation does not
 prove a physical connection; unresolved physical routes stay pending. iPhone is
 portrait only, while iPad supports four orientations. See [native product rules](../AGENTS.md).

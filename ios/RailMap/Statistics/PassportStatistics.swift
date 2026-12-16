@@ -255,7 +255,7 @@ struct PassportStatistics: Sendable {
             // one record is two calls at the same platform.
             //
             // Keyed on the resolved region first, because station names are
-            // not unique across the five networks this passport can hold at
+            // not unique across the four networks this passport can hold at
             // once (Japan and Taiwan both have a 富貴). The display name is
             // untouched — only the accumulator's internal key carries the
             // region, so what the row is named after is exactly what it was

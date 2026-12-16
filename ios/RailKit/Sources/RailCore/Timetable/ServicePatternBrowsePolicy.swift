@@ -166,18 +166,12 @@ public enum ServicePatternBrowsePolicy {
     public static func makeSearchSnapshot(_ input: SearchInput) -> SearchSnapshot {
         let search = TimetableSearch(input.query, region: input.region)
         let sources = input.sources
-        let patternMatches = sources.patterns.filter { pattern in
+        let filtered = sources.patterns.filter { pattern in
             matchesFilters(companies: [pattern.company], lines: pattern.lines, input: input)
                 && (input.classFilter.map { ServiceClass.classes(of: pattern, region: input.region).contains($0) } ?? true)
                 && search.matches(pattern)
-        }.sorted {
-            if let day = input.rideDate, $0.isValid(on: day) != $1.isValid(on: day) {
-                return $0.isValid(on: day)
-            }
-            if $0.isCurrent != $1.isCurrent { return $0.isCurrent && !$1.isCurrent }
-            if $0.name != $1.name { return $0.name < $1.name }
-            return $0.label < $1.label
         }
+        let patternMatches = TrainServicePatterns.sortedSearchMatches(filtered, rideDate: input.rideDate)
         var completeMatches: [TrainTimetableDatabase.Trip] = []
         var incompleteMatches: [TrainTimetableDatabase.Trip] = []
         var hasIncompleteOccurrences = false

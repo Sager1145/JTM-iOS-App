@@ -11,6 +11,8 @@
 		000000000000000000000113 /* RailPresentation in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000114 /* RailPresentation */; };
 		000000000000000000000115 /* RailApplication in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000116 /* RailApplication */; };
 		000000000000000000000211 /* RailPresentation in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000212 /* RailPresentation */; };
+		000000000000000000000117 /* TransitCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000118 /* TransitCore */; };
+		000000000000000000000119 /* RailMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000120 /* RailMetal */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -62,6 +64,8 @@
 				000000000000000000000100 /* RailCore in Frameworks */,
 				000000000000000000000113 /* RailPresentation in Frameworks */,
 				000000000000000000000115 /* RailApplication in Frameworks */,
+				000000000000000000000117 /* TransitCore in Frameworks */,
+				000000000000000000000119 /* RailMetal in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -127,6 +131,8 @@
 				000000000000000000000112 /* RailCore */,
 				000000000000000000000114 /* RailPresentation */,
 				000000000000000000000116 /* RailApplication */,
+				000000000000000000000118 /* TransitCore */,
+				000000000000000000000120 /* RailMetal */,
 			);
 			productName = RailMap;
 			productReference = 000000000000000000000101 /* RailMap.app */;
@@ -264,6 +270,15 @@
 			);
 			name = "Copy rail packages";
 			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/japan.railpack",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/japan.trippack",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/taiwan.railpack",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/taiwan.trippack",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/hk.railpack",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/hk.trippack",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/mo.railpack",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/mo.trippack",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/style.pack",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -371,6 +386,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIStatusBarStyle = "";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -398,12 +414,14 @@
 				DEVELOPMENT_TEAM = 9JN2TD2UES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "RailMap-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scans paper tickets so trip details can be filled in. Photos stay on this device.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Shows where you are on the railway map.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIStatusBarStyle = "";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -567,6 +585,14 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 000000000000000000000111 /* XCLocalSwiftPackageReference "RailKit" */;
 			productName = RailPresentation;
+		};
+		000000000000000000000118 /* TransitCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = TransitCore;
+		};
+		000000000000000000000120 /* RailMetal */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RailMetal;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

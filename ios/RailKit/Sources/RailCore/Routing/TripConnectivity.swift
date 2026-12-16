@@ -40,6 +40,8 @@ public enum TripConnectivity {
 
         private let byStation: [String: [Join]]
 
+        var stationCodes: Dictionary<String, [Join]>.Keys { byStation.keys }
+
         public static let empty = Junctions([])
 
         public init(_ joins: [Join]) {
@@ -126,6 +128,10 @@ public enum TripConnectivity {
             }
             bundledByRegion[region] = value
             return value
+        }
+
+        func hasPair(_ first: String, _ second: String, at code: String) -> Bool {
+            byStation[code]?.contains { $0.lineIDs == [first, second] } ?? false
         }
 
         /// The join between two rows at `stationCode` valid on `date`, if any.

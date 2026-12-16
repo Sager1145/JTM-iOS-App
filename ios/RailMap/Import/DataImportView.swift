@@ -25,7 +25,7 @@ struct DataImportView: View {
             }
             .accessibilityIdentifier("importForm")
             .navigationTitle(localization.text("sec.import", fallback: "Import"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .toolbar {
                 RailEditingToolbar(
                     cancelTitle: Text(localization.text("ios.cancel", fallback: "Cancel")),
@@ -36,7 +36,7 @@ struct DataImportView: View {
                         dismiss()
                     })
             }
-            .safeAreaInset(edge: .bottom) { actionBar }
+            .railPinnedBar(edge: .bottom) { actionBar }
             // §10.2: an import finishes on a screen the reader may not be
             // looking at, and a result that only appears is a result a screen
             // reader never mentions. Announced once per outcome — polite for
@@ -52,8 +52,10 @@ struct DataImportView: View {
                 default: break
                 }
             }
-            .task {
+            // Finder can open a document before the library finishes loading.
+            .task(id: itineraries.canReplace) {
                 flow.prepareForPresentation()
+                guard itineraries.canReplace else { return }
                 // A file the reader has just chosen needs no typing, so the
                 // check starts by itself. Pasted text does not: checking on
                 // every keystroke would report errors about a half-typed
@@ -145,6 +147,10 @@ struct DataImportView: View {
                         "data.regionDetected", params: ["region": .string(regionName)])
                 )
                 .railText(.secondary)
+            }
+
+            if flow.phaseKind != .finished {
+                JourneyGroupDestinationFields(destination: $flow.destination, groups: itineraries.orderedJourneyGroups)
             }
 
             Picker(localization.text("data.importMode"), selection: $flow.mode) {
@@ -381,7 +387,7 @@ struct DataImportView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.railPrimary(fillsWidth: true))
-                    .disabled(!itineraries.canReplace)
+                    .disabled(!itineraries.canReplace || !flow.destination.isValid(in: itineraries.orderedJourneyGroups))
                     .accessibilityIdentifier("importCommit")
                 } else {
                     // §3.3: an import that failed its preflight gets no

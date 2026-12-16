@@ -120,15 +120,15 @@ struct StationLabelTests {
     func statusDisplayAndRoundTrip() {
         let reserved = StationNameRecord(
             base: "洞噶", bracket: "预留", kind: .status, status: .reserved, position: .suffix)
-        let qualifier = StationLabel.caption(countryCode: "CN", detail: "某线")
+        let qualifier = StationLabel.caption(countryCode: "TW", detail: "某線")
         let face = StationLabel.presented(
             officialName: "洞噶（预留）", qualifier: qualifier, parts: reserved, statusWord: "预留")
         #expect(face.label == "洞噶")
-        #expect(face.secondary == "预留 · (CN, 某线)")
-        #expect(face.copy == "洞噶（预留） (CN, 某线)")
+        #expect(face.secondary == "预留 · (TW, 某線)")
+        #expect(face.copy == "洞噶（预留） (TW, 某線)")
         let english = StationLabel.presented(
             officialName: "洞噶（预留）", qualifier: qualifier, parts: reserved, statusWord: "Reserved")
-        #expect(english.secondary == "Reserved · 预留 · (CN, 某线)")
+        #expect(english.secondary == "Reserved · 预留 · (TW, 某線)")
         #expect(english.copy == face.copy)
 
         let closed = StationNameRecord(
@@ -158,8 +158,8 @@ struct StationLabelTests {
             bracketedNames: ["洞噶（预留）": reserved], baseNameCounts: ["洞噶": 1])
         let parsed = StationReference.parse(face.copy, names: directory)
         #expect(parsed?.name == "洞噶（预留）")
-        #expect(parsed?.country == "CN")
-        #expect(parsed?.line == "某线")
+        #expect(parsed?.country == "TW")
+        #expect(parsed?.line == "某線")
     }
 
     private func source(

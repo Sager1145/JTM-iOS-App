@@ -59,7 +59,7 @@ public enum Stations {
     /// Region attribution and journey search share one immutable identity index
     /// per selected station file. A failed read never becomes a cached empty table.
     public static func bundledIdentityIndex(country: String, bundle: Bundle = .main) throws -> IdentityIndex {
-        guard ["jp", "tw", "hk", "mo", "kr", "cn"].contains(country) else {
+        guard ["jp", "tw", "hk", "mo"].contains(country) else {
             throw ResourceError.unsupportedCountry(country)
         }
         let name = country == "jp" ? "stations" : "stations-\(country)"
@@ -654,8 +654,6 @@ public enum Stations {
 
     public static func stationCodeFieldLabel(_ code: String?) -> String {
         switch stationCodeSystem(code) {
-        case "CN-12306": "12306"
-        case "CN-OSM": "OSM"
         case "TDX": "TDX StationUID"
         default: "N02_005c"
         }
@@ -884,23 +882,6 @@ public enum Stations {
         /// the wrong city.
         public func candidateIndices(for query: Query?) -> [Int] {
             candidateIndices(for: query, warned: nil)
-        }
-
-        /// Candidate memberships whose source name is exactly the supplied
-        /// written name after JavaScript-style trimming.
-        ///
-        /// `candidateIndices(for:)` deliberately understands normalized
-        /// aliases. Route endpoint history checks need the narrower question:
-        /// did this line/operator itself publish this exact old name? Filtering
-        /// the ordinary lookup result preserves its order and deduplication
-        /// while excluding normalized spellings that merely share an index key.
-        public func exactNameCandidateIndices(for name: String) -> [Int] {
-            let cleanName = jsTrim(name)
-            guard !cleanName.utf16.isEmpty else { return [] }
-            return candidateIndices(for: .name(cleanName)).filter {
-                guard let featureName = stationName(features[$0]) else { return false }
-                return sameCodeUnits(featureName, cleanName)
-            }
         }
 
         /// Whether a dated, old-name station membership is a reviewed alias

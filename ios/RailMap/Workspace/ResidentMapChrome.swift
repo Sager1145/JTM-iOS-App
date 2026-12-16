@@ -10,19 +10,17 @@ final class ResidentSheetMeasurements {
 /// The small layout boundary that follows the system sheet's live edge.
 /// Map and menu inputs are built by the workspace, outside this height reader,
 /// so dragging does not recompute their data or presentation bindings.
-struct ResidentMapChrome<MapContent: View, PlaybackContent: View, Controls: View, Menu: View>: View {
+struct ResidentMapChrome<MapContent: View, Controls: View, Menu: View>: View {
     let metrics: BottomChromeMetrics
     let viewportHeight: CGFloat
     let bottomInset: CGFloat
     let selectedStage: SheetStage
     let hidesMenu: Bool
-    let showsPlaybackBar: Bool
     let measurements: ResidentSheetMeasurements
     let morph: PanelMorph
     let controller: RailMapController
     @Binding var detent: PresentationDetent
     let mapContent: MapContent
-    let playbackContent: PlaybackContent
     let controls: Controls
     let menu: Menu
 
@@ -38,10 +36,8 @@ struct ResidentMapChrome<MapContent: View, PlaybackContent: View, Controls: View
             bottomInset: bottomInset,
             selectedStage: selectedStage,
             hidesMenu: hidesMenu,
-            showsPlaybackBar: showsPlaybackBar,
             measurements: measurements,
             mapContent: mapContent,
-            playbackContent: playbackContent,
             controls: controls)
         .ignoresSafeArea()
         .onAppear {
@@ -80,22 +76,19 @@ struct ResidentMapChrome<MapContent: View, PlaybackContent: View, Controls: View
     }
 }
 
-/// The map, playback bar and control rail, positioned against the sheet's
-/// live edge. The one view that observes the live height while dragging.
-private struct ResidentOverlayLayout<MapContent: View, PlaybackContent: View, Controls: View>: View {
+/// The map and control rail, positioned against the sheet's live edge.
+/// The one view that observes the live height while dragging.
+private struct ResidentOverlayLayout<MapContent: View, Controls: View>: View {
     let metrics: BottomChromeMetrics
     let viewportHeight: CGFloat
     let bottomInset: CGFloat
     let selectedStage: SheetStage
     let hidesMenu: Bool
-    let showsPlaybackBar: Bool
     let measurements: ResidentSheetMeasurements
     let mapContent: MapContent
-    let playbackContent: PlaybackContent
     let controls: Controls
 
     @State private var railHeight: CGFloat = 0
-    @State private var playbackBarHeight: CGFloat = 0
 
     var body: some View {
         // Detent heights exclude the home indicator; window obstructions and
@@ -105,11 +98,8 @@ private struct ResidentOverlayLayout<MapContent: View, PlaybackContent: View, Co
         // home-indicator band just as we do for the measured sheet.
         let panelHeight = height > 0 ? height : metrics.height(of: metrics.available(selectedStage))
         let sheetFrame = hidesMenu ? 0 : panelHeight + bottomInset
-        let stage = hidesMenu ? .compact : metrics.stage(nearest: panelHeight)
         let lift = sheetFrame + 12
-        let transportLift = showsPlaybackBar ? playbackBarHeight + 12 : 0
-        let railLift = lift + transportLift
-        let transportRoom = max(0, viewportHeight + bottomInset - lift - 12)
+        let railLift = lift
         let railCeiling = viewportHeight + bottomInset
         let mediumFrame = metrics.medium + bottomInset
         // The room left above the rail's top edge, now and at the half stop.
@@ -120,7 +110,7 @@ private struct ResidentOverlayLayout<MapContent: View, PlaybackContent: View, Co
         // half/full midpoint, so it vanished and reappeared at full opacity —
         // which read as the buttons jumping.
         let roomAbove = railCeiling - (railLift + railHeight + 12)
-        let roomAtMedium = railCeiling - (mediumFrame + 12 + transportLift + railHeight + 12)
+        let roomAtMedium = railCeiling - (mediumFrame + 12 + railHeight + 12)
         let fadeSpan = min(60, max(1, roomAtMedium))
         // One point of slack: a resting half stop arrives rounded, and on a
         // short screen a fraction of a point must not leave the rail dimmed.
@@ -129,21 +119,14 @@ private struct ResidentOverlayLayout<MapContent: View, PlaybackContent: View, Co
 
         WorkspaceMapChrome(
             placement: .compactOverlay(
-                transportRoom: transportRoom,
-                stageExpanded: stage == .expanded,
-                showsPlaybackBar: showsPlaybackBar,
                 lift: lift,
                 railPresent: railPresent,
                 railFade: railFade,
                 railLift: railLift),
             map: mapContent,
-            playback: playbackContent,
             controls: controls)
         .onPreferenceChange(RailControlHeightKey.self) { height in
             if abs(height - railHeight) > 0.5 { railHeight = height }
-        }
-        .onPreferenceChange(PlaybackBarHeightKey.self) { height in
-            if abs(height - playbackBarHeight) > 0.5 { playbackBarHeight = height }
         }
     }
 }

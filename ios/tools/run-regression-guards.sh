@@ -22,7 +22,7 @@ FIXTURES=(continuous-stroke playback stats station-display display-parts i18n
 
 # One swift test run: the guards plus the Swift/JS parity suites.
 # Excluded as slow: RailHistoryPackageTests (~15 min), JunctionApproachTests (~11 min).
-SWIFT_FILTER='RegressionGuard|AnnotationDiff|GeometryZoomLevelsTests|OverlaySwapSequencerTests|OverlayInsertionPlanTests|MapLoadAhead|RideArrivalPlan|AddOnlyBatchLedger|GeometryFrameResidency|SpatialGrid|MarkerPassDebt|MarkerSettleTurn|BoundedLookupCache|StrokeStabilityLedger|MapBuildArea|MapRebuildPolicyTests|TrainPatternVariants|PlaybackParityTests|RouteGraphParityTests|SamplePrecomputeProvenanceTests|LocalizationParityTests|ContinuousStrokeParityTests|TravelDirectionTests|DirectionalAlignmentSelectionTests|StrokeBakeEquality|NetworkStrokeBake|StrokeProjectionParity|StrokeBakeMapKitReference|RailStrokeTokens|GCJ02Tests|RailPack|RailTopology|RideRecordFile|RideKey|TopologyShadowComparison|ScreenPolylineThinning|RegressionGuardBinaryHeap|RegressionGuardCivilDate|RegressionGuardFocusFrame|SelectedTripStationTiers|RegressionGuardDisplayClosure|RegressionGuardSurveyOncePerStroke|RegressionGuardFadeTickThrottle'
+SWIFT_FILTER='RegressionGuard|AnnotationDiff|GeometryZoomLevelsTests|OverlaySwapSequencerTests|OverlayInsertionPlanTests|MapLoadAhead|RideArrivalPlan|AddOnlyBatchLedger|GeometryFrameResidency|SpatialGrid|MarkerPassDebt|MarkerSettleTurn|BoundedLookupCache|StrokeStabilityLedger|MapBuildArea|MapRebuildPolicyTests|TrainPatternVariants|PlaybackParityTests|RouteGraphParityTests|SamplePrecomputeProvenanceTests|LocalizationParityTests|ContinuousStrokeParityTests|TravelDirectionTests|DirectionalAlignmentSelectionTests|StrokeBakeEquality|NetworkStrokeBake|StrokeProjectionParity|StrokeBakeMapKitReference|RailStrokeTokens|GCJ02Tests|RailTopology|RideRecordFile|RideKey|ScreenPolylineThinning|RegressionGuardBinaryHeap|RegressionGuardCivilDate|RegressionGuardFocusFrame|SelectedTripStationTiers|RegressionGuardDisplayClosure|RegressionGuardSurveyOncePerStroke|RegressionGuardFadeTickThrottle'
 
 names=(); times=(); results=(); failed=0
 
@@ -51,16 +51,6 @@ step "shinkansen patterns tests" python3 -I "$ROOT/ios/tools/tests/test_build_sh
 # confirmed corrections are reproducible from the tracked baseline (re-running changes nothing).
 step "timetable stops only" python3 -I "$ROOT/ios/tools/check-timetable-stops-only.py"
 step "train database corrections tests" python3 -I "$ROOT/ios/tools/tests/test_apply_train_database_corrections.py"
-# Rail pack cache key and freshness check (docs/maintenance/2026-11-12-prebuilt-rail-map-pack.md, section 6).
-step "rail pack inputs tests" python3 -I "$ROOT/ios/tools/tests/test_rail_pack_inputs.py"
-# Rail pack size guards: the bundle checker (30,000,000 bytes) and the committed budgets. The real bake
-# guards (per-pack bytes, per-level vertices, phone and pad windows) run in bake-rail-packs.sh; the fixture
-# ones run in the railbake package tests below.
-step "rail pack budget tests" python3 -I "$ROOT/ios/tools/tests/test_check_rail_pack_budget.py"
-# The bake script stages packs and swaps them in only after the checks pass (stale packs removed, over budget changes nothing).
-step "rail pack bake swap tests" python3 -I "$ROOT/ios/tools/tests/test_bake_rail_packs.py"
-# The freshness guard itself: stale, foreign and missing packs fail, and so does a run that checked no pack.
-step "rail pack freshness guard tests" python3 -I "$ROOT/ios/tools/tests/test_check_rail_packs_fresh.py"
 # Corridors split across operators share one visibility tier (display-network visibility groups).
 # The built manifest is the data the app ships, so the guard can check it:
 #   JTM_DISPLAY_NETWORK_DIR=<built rail-display-network dir>  checks that build;
@@ -78,10 +68,6 @@ if [ -z "$corridor_net" ] && [ "${JTM_GUARD_BUILD_NETWORK:-0}" = 1 ]; then
 fi
 step "corridor visibility tiers" env JTM_DISPLAY_NETWORK_DIR="$corridor_net" python3 -I "$ROOT/app/scripts/railway/tests/test_corridor_visibility.py"
 [ -z "${corridor_tmp:-}" ] || rm -rf "$corridor_tmp"
-# Mainland China data: no drawn-line breaks, every junction row sits on its lines, lines that share a
-# vertex are joined, and the open terminus sites (need a reviewed lead-in) do not grow.
-step "cn gap audit" python3 -I "$ROOT/app/scripts/railway/tests/test_cn_gap_audit.py"
-
 for f in "${FIXTURES[@]}"; do
   step "fixture $f" node "$ROOT/app/scripts/build/build-port-fixtures.mjs" --check "--only=$f.json"
 done
@@ -94,7 +80,7 @@ else
   step "swift guards + parity" "${swift_cmd[@]}"
 fi
 
-# The pack baker (piece cutter, assembler, RailBake): its own package, host only.
+# The railbake host package (DisplayInput / RegionBake): its own package, host only.
 bake_cmd=(swift test --package-path "$ROOT/ios/tools/railbake" --scratch-path "${JTM_RAILBAKE_SCRATCH:-/private/tmp/jtm-railbake}")
 if [ -f /private/tmp/jtm-heavy-job-run.sh ]; then
   step "railbake package tests" bash /private/tmp/jtm-heavy-job-run.sh "${bake_cmd[@]}"

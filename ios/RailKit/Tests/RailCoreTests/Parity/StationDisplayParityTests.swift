@@ -152,6 +152,13 @@ struct StationDisplayParityTests {
         }
     }()
 
+    /// The shipped packages this build supports, in fixture order. Fixture
+    /// rows for retired regions are not exercised: their packages no longer
+    /// ship, and their expected logos no longer exist.
+    static var supportedPackages: [Fixture.Package] {
+        fixture.packages.filter { PortFixtures.countries.contains($0.country) }
+    }
+
     // MARK: - helpers
 
     /// `a === b` — NOT `==`. See the type's documentation comment.
@@ -197,7 +204,7 @@ struct StationDisplayParityTests {
     /// with every other suite that reads it.
     static let networks: [String: StationDisplay.Network] = {
         var built: [String: StationDisplay.Network] = [:]
-        for entry in fixture.packages {
+        for entry in supportedPackages {
             do {
                 let package = try PortFixtures.package(country: entry.country)
                 built[entry.country] = StationDisplay.Network(
@@ -288,12 +295,12 @@ struct StationDisplayParityTests {
     @Test("the line table is rebuilt from the package identically")
     func lineTable() throws {
         let fixture = Self.fixture
-        #expect(Set(fixture.packages.map(\.country)) == Set(PortFixtures.countries))
+        #expect(Set(Self.supportedPackages.map(\.country)) == Set(PortFixtures.countries))
         let shippedLineCount = try PortFixtures.countries.reduce(into: 0) { count, country in
             count += try PortFixtures.package(country: country).lines.count
         }
         var lineCount = 0
-        for entry in fixture.packages {
+        for entry in Self.supportedPackages {
             let network = try Self.network(entry)
             #expect(
                 network.lines.count == entry.lines.count,
@@ -331,7 +338,7 @@ struct StationDisplayParityTests {
             }
         }
         var total = 0
-        for entry in fixture.packages {
+        for entry in Self.supportedPackages {
             let network = try Self.network(entry)
             let logicalStationCount = try PortFixtures.package(country: entry.country)
                 .lines.reduce(0) { $0 + $1.stations.count }
@@ -409,20 +416,21 @@ struct StationDisplayParityTests {
         #expect(tokyo.lines.contains { $0.lineID == surfaceID })
     }
 
-    @Test("North American reviewed render groups still elect one passenger popup row")
-    func northAmericanPopupRenderGroup() throws {
+    @Test("Reviewed render groups still elect one passenger popup row")
+    func reviewedRenderGroupPopup() throws {
         let raw = """
-        {"format":"compact-v1","version":"test","country":"US","lines":[
-          {"id":"us-main","name":"Main","operator":"Reviewed Rail","rank":0,"stations":[["a","A",-73,40],["b","B",-73.01,40]],"segments":[[1,0,[[-73,40],[-73.01,40]]]]},
-          {"id":"us-branch","name":"Branch","operator":"Reviewed Rail","rank":0,"stations":[["a","A",-73,40],["b","B",-73,40.01]],"segments":[[1,0,[[-73,40],[-73,40.01]]]]}
+        {"format":"compact-v1","version":"test","country":"tw","lines":[
+          {"id":"tw-main","name":"Main","operator":"Reviewed Rail","rank":0,"stations":[["a","A",121,25],["b","B",121.01,25]],"segments":[[1,0,[[121,25],[121.01,25]]]]},
+          {"id":"tw-branch","name":"Branch","operator":"Reviewed Rail","rank":0,"stations":[["a","A",121,25],["b","B",121,25.01]],"segments":[[1,0,[[121,25],[121,25.01]]]]}
         ]}
         """
         let package = try JSONDecoder().decode(CompactPackage.self, from: Data(raw.utf8))
         let network = StationDisplay.Network(package: package,
-            renderGroupByLineID: ["us-main": "reviewed", "us-branch": "reviewed"])
-        let popup = StationDisplay.buildPopupModel(network: network, stationID: "us-main:a")
-        #expect(popup.lines.map(\.lineID) == ["us-main"])
-        #expect(network.groupMembers(ofStationID: "us-main:a").count == 2)
+            renderGroupByLineID: ["tw-main": "reviewed", "tw-branch": "reviewed"])
+        let popup = StationDisplay.buildPopupModel(network: network, stationID: "tw-main:a")
+        #expect(popup.lines.map(\.lineID) == ["tw-main"],
+            "got \(popup.lines.map(\.lineID))")
+        #expect(network.groupMembers(ofStationID: "tw-main:a").count == 2)
     }
 
     @Test("Tokyo circle aliases remain available to station groups and popups")
@@ -441,7 +449,7 @@ struct StationDisplayParityTests {
         // JavaScript count already includes that restored circle.
         #expect(network.stations.count - network.circleAliasStationIDs.count
             == japan.stationCount)
-        for entry in fixture.packages where entry.country != "jp" {
+        for entry in Self.supportedPackages where entry.country != "jp" {
             #expect(try Self.network(entry).stations.count == entry.stationCount)
         }
 
@@ -521,8 +529,7 @@ struct StationDisplayParityTests {
     /// into the row builder that does not go via a station.
     @Test("every line's popup row matches, character for character")
     func popupRows() throws {
-        let fixture = Self.fixture
-        for entry in fixture.packages {
+        for entry in Self.supportedPackages {
             let network = try Self.network(entry)
             for expected in entry.lines {
                 let model = StationDisplay.buildPopupModel(
@@ -574,10 +581,13 @@ struct StationDisplayParityTests {
                 $0 + $1.stations.count
             }
         }
-        #expect(fixture.cases.count == shippedStationCount)
+        let supportedCases = fixture.cases.filter {
+            PortFixtures.countries.contains($0.country ?? "")
+        }
+        #expect(supportedCases.count == shippedStationCount)
         var multiRow = 0
         var checked = 0
-        for entry in fixture.packages {
+        for entry in Self.supportedPackages {
             let network = try Self.network(entry)
             let ids = entry.lines.map(\.lineId)
             for item in fixture.cases where item.country == entry.country {
@@ -615,8 +625,8 @@ struct StationDisplayParityTests {
                     """)
             }
         }
-        #expect(checked == fixture.cases.count)
-        #expect(multiRow == fixture.cases.filter { $0.rows.count > 1 }.count,
+        #expect(checked == supportedCases.count)
+        #expect(multiRow == supportedCases.filter { $0.rows.count > 1 }.count,
             "every multi-line popup in the current JavaScript fixture was exercised")
     }
 
@@ -731,7 +741,7 @@ struct StationDisplayParityTests {
         let fixture = Self.fixture
         var totalElected = 0
         var totalDropped = 0
-        for entry in fixture.packages {
+        for entry in Self.supportedPackages {
             let network = try Self.network(entry)
             let winners = StationDisplay.stationLabelWinners(network)
             let got = winners.map { network.stations[$0].stationID }
@@ -766,9 +776,9 @@ struct StationDisplayParityTests {
                     """)
             }
         }
-        #expect(totalElected == fixture.packages.reduce(0) { $0 + $1.elected.count })
+        #expect(totalElected == Self.supportedPackages.reduce(0) { $0 + $1.elected.count })
         #expect(
-            totalDropped == fixture.packages.reduce(0) { $0 + $1.droppedByMerge.count },
+            totalDropped == Self.supportedPackages.reduce(0) { $0 + $1.droppedByMerge.count },
             "every merged complex in the current JavaScript fixture was exercised")
     }
 
@@ -781,7 +791,6 @@ struct StationDisplayParityTests {
             ("jp", "東京", 1),
             ("jp", "新宿", 1),
             ("jp", "大阪", 1),
-            ("kr", "서울역", 1),
         ]
         for probe in probes {
             let entry = try #require(fixture.packages.first { $0.country == probe.country })
@@ -1109,7 +1118,7 @@ struct StationDisplayParityTests {
     func sortStability() throws {
         let fixture = Self.fixture
         var duplicates = 0
-        for entry in fixture.packages {
+        for entry in Self.supportedPackages {
             let network = try Self.network(entry)
             let labels = entry.lines.map(\.label)
             for item in fixture.cases

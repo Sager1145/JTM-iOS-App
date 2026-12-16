@@ -10,7 +10,7 @@ struct MapCameraPolicyTests {
         camera.claimCamera()
         #expect(camera.intentRevision != resizeRevision)
         let explicitRevision = camera.intentRevision
-        camera.requestFocus(.journey("new-selection"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("new-selection"), enabled: true)
         #expect(camera.intentRevision != explicitRevision)
     }
 
@@ -39,7 +39,7 @@ struct MapCameraPolicyTests {
     ])
     func focusIsConsumedOnce(target: MapCameraPolicy.FocusTarget) throws {
         var camera = MapCameraPolicy()
-        camera.requestFocus(target, enabled: true, playbackIsActive: false)
+        camera.requestFocus(target, enabled: true)
         let requestValue = camera.takeFocusRequest()
         let request = try #require(requestValue)
         #expect(request.target == target)
@@ -52,7 +52,7 @@ struct MapCameraPolicyTests {
     @Test("A direct journey pick waits for geometry and commits only once")
     func routeCompletionCommitsPendingFocus() throws {
         var camera = MapCameraPolicy()
-        camera.requestFocus(.journey("loading"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("loading"), enabled: true)
         let request = try #require(camera.pendingFocusRequest)
         // Render updates without route geometry leave the intent pending.
         #expect(camera.pendingFocusRequest == request)
@@ -65,7 +65,7 @@ struct MapCameraPolicyTests {
     @Test("A gesture while route geometry loads cancels the pending pick")
     func gestureCancelsLoadingJourney() throws {
         var camera = MapCameraPolicy()
-        camera.requestFocus(.journey("loading"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("loading"), enabled: true)
         let request = try #require(camera.pendingFocusRequest)
         camera.claimCamera()
         #expect(camera.pendingFocusRequest == nil)
@@ -75,7 +75,7 @@ struct MapCameraPolicyTests {
     @Test("Replacing a renderer between observation and framing keeps the request")
     func replacementBeforeCommitKeepsFocus() {
         var camera = MapCameraPolicy()
-        camera.requestFocus(.journey("a"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("a"), enabled: true)
         let oldRendererRequest = camera.pendingFocusRequest
         // The old renderer is dismantled before its deferred camera write.
         let newRendererRequest = camera.pendingFocusRequest
@@ -87,20 +87,17 @@ struct MapCameraPolicyTests {
         #expect(camera.takeFocusRequest() == nil)
     }
 
-    @Test("Disabled focus and active playback reject user picks", arguments: [
-        (false, false), (false, true), (true, true),
-    ])
-    func focusGuards(flags: (Bool, Bool)) {
+    @Test("Disabled focus rejects user picks")
+    func focusGuards() {
         var camera = MapCameraPolicy()
-        #expect(camera.requestFocus(
-            .journey("a"), enabled: flags.0, playbackIsActive: flags.1) == nil)
+        #expect(camera.requestFocus(.journey("a"), enabled: false) == nil)
         #expect(camera.takeFocusRequest() == nil)
     }
 
     @Test("A gesture or explicit camera command cancels an enqueued fit")
     func userInterruptsQueuedFocus() throws {
         var camera = MapCameraPolicy()
-        camera.requestFocus(.journey("a"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("a"), enabled: true)
         let queuedValue = camera.takeFocusRequest()
         let queued = try #require(queuedValue)
         camera.claimCamera()
@@ -110,15 +107,15 @@ struct MapCameraPolicyTests {
     @Test("A later pick supersedes the old target, including disabled focus")
     func latestIntentWins() throws {
         var camera = MapCameraPolicy()
-        camera.requestFocus(.journey("a"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("a"), enabled: true)
         let firstValue = camera.takeFocusRequest()
         let first = try #require(firstValue)
-        camera.requestFocus(.journey("b"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("b"), enabled: true)
         let secondValue = camera.takeFocusRequest()
         let second = try #require(secondValue)
         #expect(camera.isCurrent(first) == false)
         #expect(camera.isCurrent(second))
-        camera.requestFocus(.journey("c"), enabled: false, playbackIsActive: false)
+        camera.requestFocus(.journey("c"), enabled: false)
         #expect(camera.isCurrent(second) == false)
         #expect(camera.takeFocusRequest() == nil)
     }
@@ -126,7 +123,7 @@ struct MapCameraPolicyTests {
     @Test("A running focus fit is stopped by a newer request or the reader, not by its own start")
     func olderFocusFitIsStoppedByNewerCameraIntent() {
         var camera = MapCameraPolicy()
-        camera.requestFocus(.journey("a"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("a"), enabled: true)
         _ = camera.takeFocusRequest()
         // The fit issues its own claim before it starts; nothing is running.
         #expect(camera.claimCamera() == false)
@@ -146,7 +143,7 @@ struct MapCameraPolicyTests {
         #expect(camera.cancelFocus() == false)
 
         camera.beginFocusFit()
-        camera.requestFocus(.journey("b"), enabled: true, playbackIsActive: false)
+        camera.requestFocus(.journey("b"), enabled: true)
         #expect(!camera.focusFitRunning)
     }
 }

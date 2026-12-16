@@ -26,7 +26,6 @@ struct RouteStatusResolverTests {
                 entries: ["pending": .init(outcome: .resolved, drawnSegments: 3)], phase: phase,
                 pendingConfirmationIDs: ["pending"])
             #expect(status == .pendingConfirmation)
-            #expect(status.blocksPlayback)
             #expect(status.journeyRouteState(reason: "Confirm route") == .needsReview(reason: "Confirm route"))
         }
     }
@@ -166,21 +165,7 @@ struct RouteStatusResolverTests {
         #expect(Self.status(entries: entries) == .unavailable(expected: 3, reason: nil))
     }
 
-    // MARK: - §5.6 / §8.4 what the states let a surface do
-
-    @Test
-    func onlyAWholeRouteMayBePlayedBack() {
-        // Starting playback or a video export over a route that is not whole
-        // would be a claim the data does not support.
-        #expect(RideRouteStatus.resolved(sections: 2).blocksPlayback == false)
-        for status: RideRouteStatus in [
-            .unknown, .resolving, .noRoute,
-            .needsReview(solved: 1, expected: 2, gaps: Self.gaps),
-            .unavailable(expected: 2, reason: nil),
-        ] {
-            #expect(status.blocksPlayback, "\(status) must not be playable")
-        }
-    }
+    // MARK: - §7.5 what the states let a surface show
 
     @Test
     func successIsNotAPermanentBadge() {

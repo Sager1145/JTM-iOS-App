@@ -6,10 +6,10 @@ import SwiftUI
 /// The seam between the app's observable stores and `RailPresentation`.
 ///
 /// `JourneyPresentationResolver` is a value function over value inputs: it
-/// cannot see `RiddenRouteStore`, `ItineraryStore` or `PlaybackController`,
-/// which are `@MainActor @Observable` app objects. This file is the only place
+/// cannot see `RiddenRouteStore` or `ItineraryStore`, which are
+/// `@MainActor @Observable` app objects. This file is the only place
 /// that flattens them, so that the priority order of §11.2 — failure, editing,
-/// hidden, playback, route, normal — is decided once, in the tested module,
+/// hidden, route, normal — is decided once, in the tested module,
 /// and every view renders the answer instead of re-deriving it from a local
 /// `if`. §11.2 names scattered re-derivation as the thing to avoid, and the
 /// only way to keep that promise is to have exactly one caller.
@@ -171,10 +171,6 @@ extension JourneyPresentation.PrimaryAction {
                   systemImage: "wrench.and.screwdriver")
         case .save:
             .init(label: localization.journeyText(label), systemImage: "checkmark")
-        case .pause:
-            .init(label: localization.journeyText(label), systemImage: "pause.fill")
-        case .resume:
-            .init(label: localization.journeyText(label), systemImage: "play.fill")
         case .retry:
             .init(label: localization.journeyText(label), systemImage: "arrow.clockwise")
         case .clearSearch:
@@ -187,10 +183,6 @@ extension SecondaryAction {
     @MainActor
     func appearance(_ localization: AppLocalization) -> JourneyActionAppearance {
         switch self {
-        case .play:
-            .init(label: localization.journeyText(label), systemImage: "play.fill")
-        case .stop:
-            .init(label: localization.journeyText(label), systemImage: "stop.fill")
         case .edit:
             .init(label: localization.journeyText(label), systemImage: "pencil")
         case .duplicate:
@@ -223,7 +215,7 @@ extension SecondaryAction {
     /// 永远不与主操作并排做成同样权重".
     var showsInQuietRow: Bool {
         switch self {
-        case .play, .stop, .edit, .cancel, .rebuildRoute, .importData, .add: true
+        case .edit, .cancel, .rebuildRoute, .importData, .add: true
         case .inspectDetails, .duplicate, .hide, .show, .delete: false
         }
     }

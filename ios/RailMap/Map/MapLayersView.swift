@@ -216,7 +216,7 @@ struct MapLayersView: View {
                 }
             }
             .navigationTitle(localization.countryText("map.layers", fallback: "Map layers"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .railSheetClose(
                 Text(localization.text("ios.close", fallback: "Close")),
                 identifier: "mapLayersClose"
@@ -224,7 +224,7 @@ struct MapLayersView: View {
         }
         // §4.2: this sheet is ABOUT the map, so it must not cover all of it —
         // half by default, full when the reader pulls it up. Declared here
-        // rather than at the presenter, the way `VideoExportOptionsView` does.
+        // rather than at the presenter.
         .railSheet(.halfNonModal)
     }
 }

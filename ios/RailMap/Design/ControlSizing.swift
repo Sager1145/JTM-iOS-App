@@ -5,12 +5,12 @@ import SwiftUI
 /// which is 3.6:1 on a light capsule. A destructive button is never drawn as the
 /// prominent (filled) capsule: HIG forbids the primary role for destructive
 /// actions, and `check-ui-tokens.sh` rejects `.railPrimary` on one.
-private func railButtonLabelStyle(role: ButtonRole?, prominent: Bool) -> AnyShapeStyle {
-    if role == .destructive { return AnyShapeStyle(RailStatusKind.error.tint) }
-    return prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.tint)
+private func railButtonLabelStyle(role: ButtonRole?, normal: AnyShapeStyle) -> AnyShapeStyle {
+    role == .destructive ? AnyShapeStyle(RailStatusKind.error.tint) : normal
 }
 
-/// Text controls share the visible height of the circular sheet controls.
+/// Inline capsules match header icons. Full-width actions use the whole
+/// touch target. Both can grow vertically with the label.
 struct RailCapsuleButtonStyle: ButtonStyle {
     var prominent = false
     var visualHeight: CGFloat? = nil
@@ -18,15 +18,12 @@ struct RailCapsuleButtonStyle: ButtonStyle {
     var fillsWidth = false
     /// Leading and trailing padding of the capsule. 12 everywhere except the
     /// journey row's compact candidate, which narrows it to fit five controls.
-    var horizontalPadding: CGFloat = 12
-    /// Build the 44-pt touch area into the style (frame plus content shape
-    /// around the capsule) so call sites need no `railMinimumTouchTarget()`.
-    var minimumTouch = false
+    var horizontalPadding: CGFloat = RailSpacing.s12
 
     func makeBody(configuration: Configuration) -> some View {
         CapsuleBody(
             configuration: configuration, prominent: prominent, visualHeight: visualHeight,
-            fillsWidth: fillsWidth, minimumTouch: minimumTouch,
+            fillsWidth: fillsWidth,
             horizontalPadding: horizontalPadding)
     }
 
@@ -35,19 +32,12 @@ struct RailCapsuleButtonStyle: ButtonStyle {
         let prominent: Bool
         let visualHeight: CGFloat?
         let fillsWidth: Bool
-        let minimumTouch: Bool
         let horizontalPadding: CGFloat
-        @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             capsule
-                .frame(
-                    minWidth: minimumTouch ? RailSize.touch : nil,
-                    minHeight: minimumTouch ? RailSize.touch : nil)
-                .contentShape(.rect)
-                .scaleEffect(configuration.isPressed && isEnabled ? RailMotion.pressedScale : 1)
-                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : RailMotion.disabledOpacity)
-                .animation(RailMotion.press, value: configuration.isPressed && isEnabled)
+                .railMinimumTouchTarget()
+                .railPressFeedback(configuration.isPressed)
         }
 
         /// A destructive button keeps the quiet capsule even when asked for the
@@ -56,15 +46,18 @@ struct RailCapsuleButtonStyle: ButtonStyle {
 
         private var capsule: some View {
             configuration.label
+                .fontWeight(.semibold)
+                .multilineTextAlignment(.center)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)
                 .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, WorkspaceMenuMetrics.compactButtonVerticalInset)
                 // Compact labels align with circular controls at normal sizes,
                 // but must be allowed to grow with Dynamic Type.
-                .frame(minHeight: visualHeight ?? SheetIconButton<Image>.visualSide)
-                .foregroundStyle(railButtonLabelStyle(role: configuration.role, prominent: filled))
+                .frame(minHeight: visualHeight ?? (fillsWidth ? RailSize.touch : RailSize.compactControl))
+                .foregroundStyle(railButtonLabelStyle(
+                    role: configuration.role, normal: filled ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary)))
                 .background(
-                    filled ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary.opacity(0.5)),
+                    filled ? RailPalette.accent : RailPalette.control,
                     in: Capsule())
         }
     }
@@ -78,40 +71,36 @@ struct RailTextButtonStyle: ButtonStyle {
 
     private struct TextBody: View {
         let configuration: Configuration
-        @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             configuration.label
-                .foregroundStyle(railButtonLabelStyle(role: configuration.role, prominent: false))
-                .frame(minHeight: RailSize.touch)
-                .contentShape(.rect)
-                .scaleEffect(configuration.isPressed && isEnabled ? RailMotion.pressedScale : 1)
-                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : RailMotion.disabledOpacity)
-                .animation(RailMotion.press, value: configuration.isPressed && isEnabled)
+                .foregroundStyle(railButtonLabelStyle(role: configuration.role, normal: AnyShapeStyle(.tint)))
+                .railMinimumTouchTarget()
+                .railPressFeedback(configuration.isPressed)
         }
     }
 }
 
 extension ButtonStyle where Self == RailCapsuleButtonStyle {
     /// Prominent capsule with the 44-pt touch area built in.
-    static var railPrimary: Self { .init(prominent: true, minimumTouch: true) }
+    static var railPrimary: Self { .init(prominent: true) }
     /// Quiet capsule with the 44-pt touch area built in.
-    static var railSecondary: Self { .init(prominent: false, minimumTouch: true) }
+    static var railSecondary: Self { .init(prominent: false) }
     static func railPrimary(visualHeight: CGFloat?, fillsWidth: Bool = false) -> Self {
-        .init(prominent: true, visualHeight: visualHeight, fillsWidth: fillsWidth, minimumTouch: true)
+        .init(prominent: true, visualHeight: visualHeight, fillsWidth: fillsWidth)
     }
     static func railPrimary(visualHeight: CGFloat?, horizontalPadding: CGFloat) -> Self {
         .init(prominent: true, visualHeight: visualHeight,
-              horizontalPadding: horizontalPadding, minimumTouch: true)
+              horizontalPadding: horizontalPadding)
     }
     static func railSecondary(visualHeight: CGFloat?, fillsWidth: Bool = false) -> Self {
-        .init(prominent: false, visualHeight: visualHeight, fillsWidth: fillsWidth, minimumTouch: true)
+        .init(prominent: false, visualHeight: visualHeight, fillsWidth: fillsWidth)
     }
     static func railPrimary(fillsWidth: Bool) -> Self {
-        .init(prominent: true, fillsWidth: fillsWidth, minimumTouch: true)
+        .init(prominent: true, fillsWidth: fillsWidth)
     }
     static func railSecondary(fillsWidth: Bool) -> Self {
-        .init(prominent: false, fillsWidth: fillsWidth, minimumTouch: true)
+        .init(prominent: false, fillsWidth: fillsWidth)
     }
 }
 
@@ -121,10 +110,10 @@ extension ButtonStyle where Self == RailTextButtonStyle {
 
 extension View {
     /// The bar that holds a sheet's or screen's bottom action buttons: the
-    /// screen inset on every side over the bar material. One padding for all
+    /// screen inset on every side over the shared surface. One padding for all
     /// four places that had their own (import, transfer guide, share, video).
     func railActionBar() -> some View {
-        padding(RailSpacing.screenInset).background(.bar)
+        padding(RailSpacing.screenInset)
     }
 
     /// Keeps a compact control's visual style while giving the control the

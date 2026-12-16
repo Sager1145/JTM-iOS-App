@@ -398,7 +398,7 @@ public enum StoreOperations {
     /// COUNTRY-SPECIFIC DATA, not a template with a parameter: Japan keeps its
     /// 東京→熱海 starter (whose N02 codes the solver can route immediately),
     /// Taiwan starts from the airport-MRT corridor with TDX StationUIDs, and
-    /// Hong Kong, Korea and Macao each get their own regional scaffold. The
+    /// Hong Kong and Macao each get their own regional scaffold. The
     /// point is that a new Taiwanese train never carries Japanese stops into
     /// the Taiwanese store.
     ///
@@ -407,38 +407,12 @@ public enum StoreOperations {
     public static func createBlankTrain(country: String) -> Train {
         switch country {
         case "tw": createBlankTrainTw()
-        case "cn":
-            Train(
-                id: "CN-HSR", number: "", trainType: "高速铁路",
-                origin: "深圳北", destination: "香港西九龙", direction: "down", visible: true,
-                style: TrainStyle(color: "#D2232A"),
-                routePolicy: RoutePolicy(
-                    mode: "single_primary_route", jrOnly: false, allowAlternatives: false,
-                    allowBrowserStraightLineFallback: false,
-                    allowedInstitutionTypeCodes: ["1"],
-                    preferredLineNames: ["广深港高速铁路"], institutionFilterMode: "hard"),
-                routeSections: [RouteSection(
-                    fromN02StationCode: "CN-12306-IOQ", toN02StationCode: "CN-12306-XJA",
-                    lineNames: ["广深港高速铁路"], lineIDs: ["cn-guangshengan-hsr"])],
-                stops: [
-                    Stop(name: "深圳北", n02StationCode: "CN-12306-IOQ",
-                         stopType: "origin", rideSegment: true),
-                    Stop(name: "香港西九龙", n02StationCode: "CN-12306-XJA",
-                         stopType: "destination", rideSegment: true),
-                ], region: "cn")
         case "hk":
             createBlankRegionalTrain(
                 id: "HK-MTR", trainType: "港鐵", company: "香港鐵路有限公司",
                 origin: "香港", destination: "機場",
                 originCode: "MTR-HOK", destinationCode: "MTR-AIR",
                 lineName: "機場快綫", color: "#1C7670")
-        case "kr":
-            createBlankRegionalTrain(
-                id: "KR-KORAIL", trainType: "무궁화호", company: "한국철도공사",
-                origin: "서울", destination: "영등포",
-                originCode: "KR-GYEONGBUSEON-SEOUL",
-                destinationCode: "KR-GYEONGBUSEON-YEONGDEUNGPO",
-                lineName: "경부선", color: "#0067A3", institutionCode: "2")
         case "mo":
             createBlankRegionalTrain(
                 id: "MO-LRT", trainType: "輕軌", company: "澳門輕軌股份有限公司",
@@ -449,14 +423,13 @@ public enum StoreOperations {
         }
     }
 
-    /// `createBlankRegionalTrain` — the shared scaffold behind hk / kr / mo.
+    /// `createBlankRegionalTrain` — the shared scaffold behind hk / mo.
     ///
     /// Its route policy is `hard`, unlike Japan's and Taiwan's: these networks
     /// are small and their lines run beside each other, so the solver is told
     /// the line and operator as a constraint rather than a preference.
     /// `institutionCode` defaults to `"4"` (民営鉄道) because that is what the
-    /// two SAR packages carry; Korea passes `"2"` (JR 在来線's slot, which
-    /// KORAIL occupies in the shared N02_002 vocabulary).
+    /// two SAR packages carry.
     static func createBlankRegionalTrain(
         id: String, trainType: String, company: String,
         origin: String, destination: String,
@@ -652,6 +625,12 @@ extension StoreOperations {
             pairs.append(("journey_group", .object(TrainValidation.JSON.Object([
                 ("id", .string(group.id)), ("name", .string(group.name)),
             ]))))
+        }
+        let extraGroups = train.journeyGroups.dropFirst()
+        if !extraGroups.isEmpty {
+            pairs.append(("additional_journey_groups", .array(extraGroups.map { group in
+                .object(TrainValidation.JSON.Object([("id", .string(group.id)), ("name", .string(group.name))]))
+            })))
         }
         if let confirmation = train.routeConfirmation {
             pairs.append(("route_confirmation", .string(confirmation.rawValue)))

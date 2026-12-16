@@ -123,47 +123,13 @@ enum TicketParserJP {
         {
             return (value, strength)
         }
-        for pattern in [
-            "(?<!\\d)(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日",
-            "(?<!\\d)(\\d{4})[/.\\-](\\d{1,2})[/.\\-](\\d{1,2})(?!\\d)",
-        ] {
-            if let g = TicketText.groups(pattern, in: text), let year = Int(g[1]),
-                let month = Int(g[2]), let day = Int(g[3]),
-                let value = TicketText.validDate(year: year, month: month, day: day)
-            {
-                return (value, strength)
-            }
-        }
-        if let g = TicketText.groups("(?<!\\d)(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", in: text),
-            let month = Int(g[1]), let day = Int(g[2]),
-            let value = TicketText.validDate(year: nil, month: month, day: day)
-        {
-            return (value, strength * 0.9)
-        }
-        return nil
+        return TicketText.date(in: text, strength: strength, taiwan: false)
     }
 
     private static func departure(in text: String) -> (value: ServiceClockTime, strength: Double)? {
-        for pattern in [
+        TicketText.departure(in: text, markers: [
             "(\\d{1,2}):(\\d{2})\\s*発(?!売)", "発\\s*(\\d{1,2}):(\\d{2})", "(\\d{1,2})時(\\d{1,2})分?\\s*発(?!売)",
-        ] {
-            if let g = TicketText.groups(pattern, in: text),
-                let time = TicketText.clock(hour: g[1], minute: g[2])
-            {
-                return (time, 1.0)
-            }
-        }
-        if let parts = TicketText.splitRoute(text),
-            let g = TicketText.groups("(\\d{1,2}):(\\d{2})", in: parts.left),
-            let time = TicketText.clock(hour: g[1], minute: g[2])
-        {
-            return (time, 0.8)
-        }
-        guard !TicketText.matches("着|有効|発売|まで", in: text),
-            let g = TicketText.groups("(?<!\\d)(\\d{1,2}):(\\d{2})(?!\\d)", in: text),
-            let time = TicketText.clock(hour: g[1], minute: g[2])
-        else { return nil }
-        return (time, 0.5)
+        ], excluding: "着|有効|発売|まで")
     }
 
     // MARK: service, car, seat, class

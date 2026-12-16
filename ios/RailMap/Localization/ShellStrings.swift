@@ -122,9 +122,12 @@ enum ShellStrings {
         "ios.share.look": [.en: "Look", .ja: "外観", .zhHans: "外观", .zhHant: "外觀"],
         "ios.share.look.light": [.en: "Light", .ja: "ライト", .zhHans: "浅色", .zhHant: "淺色"],
         "ios.share.look.dark": [.en: "Dark", .ja: "ダーク", .zhHans: "深色", .zhHant: "深色"],
-        "ios.share.stops": [.en: "Stops", .ja: "停車駅", .zhHans: "停靠站", .zhHant: "停靠站"],
-        "ios.share.stops.key": [.en: "Key stops", .ja: "主な駅", .zhHans: "主要车站", .zhHant: "主要車站"],
-        "ios.share.stops.all": [.en: "All stops", .ja: "全駅", .zhHans: "全部车站", .zhHant: "全部車站"],
+        "ios.share.stops": [.en: "Stations", .ja: "表示する駅", .zhHans: "车站范围", .zhHant: "車站範圍"],
+        "ios.share.stops.endpoints": [.en: "Ends only", .ja: "発着駅のみ", .zhHans: "仅起终点", .zhHant: "僅起終點"],
+        "ios.share.stops.key": [.en: "Stops", .ja: "停車駅", .zhHans: "停靠站", .zhHant: "停靠站"],
+        "ios.share.network": [.en: "Show all rail lines on map", .ja: "地図に全路線を表示", .zhHans: "在地图上显示全部铁路线路", .zhHant: "在地圖上顯示全部鐵路路線"],
+        "ios.share.lineNames": [.en: "Show line names", .ja: "路線名を表示", .zhHans: "显示线路名称", .zhHant: "顯示路線名稱"],
+        "ios.share.stops.all": [.en: "All stations", .ja: "全駅", .zhHans: "全部车站", .zhHant: "全部車站"],
         "ios.share.shareImage": [.en: "Share image", .ja: "画像を共有", .zhHans: "分享图片", .zhHant: "分享圖片"],
         "ios.share.fact.distance": [.en: "Distance", .ja: "距離", .zhHans: "距离", .zhHant: "距離"],
         "ios.share.fact.time": [.en: "On board", .ja: "乗車時間", .zhHans: "乘车时间", .zhHant: "乘車時間"],
@@ -151,15 +154,6 @@ enum ShellStrings {
         ],
         "ios.share.scope.statistics": [
             .en: "Statistics", .ja: "統計", .zhHans: "统计", .zhHant: "統計",
-        ],
-        "ios.share.format": [
-            .en: "Format", .ja: "形式", .zhHans: "格式", .zhHant: "格式",
-        ],
-        "ios.share.format.image": [
-            .en: "Image", .ja: "画像", .zhHans: "图片", .zhHant: "圖片",
-        ],
-        "ios.share.format.video": [
-            .en: "Video", .ja: "動画", .zhHans: "视频", .zhHant: "影片",
         ],
         "ios.share.listCount": [
             .en: "{count} journeys", .ja: "{count} 件の旅程", .zhHans: "{count} 段行程", .zhHant: "{count} 段行程",
@@ -254,15 +248,6 @@ enum ShellStrings {
         "ios.networkEra.overlay": [
             .en: "Historical overlay", .ja: "過去の路線を重ねる",
             .zhHans: "叠加历史线路", .zhHant: "疊加歷史路線",
-        ],
-        // Playback: the toggle that keeps the map centred on the moving train.
-        "ios.play.follow": [
-            .en: "Follow", .ja: "追従",
-            .zhHans: "跟随", .zhHant: "跟隨",
-        ],
-        "ios.play.followTrain": [
-            .en: "Follow the train", .ja: "列車に追従",
-            .zhHans: "跟随列车", .zhHant: "跟隨列車",
         ],
         // Keyboard-shortcut titles (hardware keyboard / iPad menu bar).
         "ios.network.toggle": [
@@ -361,20 +346,9 @@ enum ShellStrings {
             .en: "Open in Maps", .ja: "マップで開く",
             .zhHans: "在地图中打开", .zhHant: "在地圖中打開",
         ],
-        // The legend and sources panel. Korea has no article in the web
-        // catalog and the basemap article there names OpenFreeMap, which is
-        // not what draws underneath this app — see `MapInfoView`.
-        "ios.info.krRailTitle": [
-            .en: "Korean rail network", .ja: "韓国の鉄道網",
-            .zhHans: "韩国铁路网", .zhHant: "韓國鐵路網",
-        ],
-        "ios.info.krRailBody": [
-            .en:
-                "Built from data.go.kr's official station records and OpenStreetMap track alignments.",
-            .ja: "data.go.kr の公式駅データと OpenStreetMap の線形をもとに作成しています。",
-            .zhHans: "依 data.go.kr 官方车站数据与 OpenStreetMap 线形加工制作。",
-            .zhHant: "依 data.go.kr 官方車站資料與 OpenStreetMap 線形加工製作。",
-        ],
+        // The legend and sources panel. The basemap article in the web
+        // catalog names OpenFreeMap, which is not what draws underneath
+        // this app — see `MapInfoView`.
         "ios.info.n02Body": [
             .en:
                 "Processed from MLIT's National Land Numerical Information (N02) and OpenStreetMap alignments.",
@@ -480,6 +454,7 @@ enum ShellStrings {
         // -- Settings: section headers -------------------------------------
         "ios.regionLanguage": [.en: "Region & language", .ja: "地域と言語", .zhHans: "地区与语言", .zhHant: "地區與語言"],
         "ios.stationNames": [.en: "Station names", .ja: "駅名の表示", .zhHans: "站名显示", .zhHant: "站名顯示"],
+        "ios.stationCountryCode": [.en: "Show country code in stops", .ja: "停車駅に国コードを表示", .zhHans: "停靠站显示国家代码", .zhHant: "停靠站顯示國家代碼"],
         "ios.mapContent": [.en: "Map", .ja: "地図", .zhHans: "地图", .zhHant: "地圖"],
         "ios.general": [.en: "General", .ja: "一般", .zhHans: "通用", .zhHant: "一般"],
         "ios.mapStyle": [.en: "Map style", .ja: "地図のスタイル", .zhHans: "地图样式", .zhHant: "地圖樣式"],
@@ -565,12 +540,6 @@ enum ShellStrings {
             .en: "One country or area", .ja: "国・地域を指定",
             .zhHans: "国家地区", .zhHant: "國家地區",
         ],
-        "ios.note.disabledRegionTrips": [
-            .en: "Mainland China trips are hidden. They stay saved and will reappear if support returns.",
-            .ja: "中国本土の行程は非表示です。保存されたままで、対応が再開されると再び表示されます。",
-            .zhHans: "中国大陆的行程已隐藏。它们仍会保留，待恢复支持后将重新显示。",
-            .zhHant: "中國大陸的行程已隱藏。它們仍會保留，待恢復支援後將重新顯示。",
-        ],
         "ios.route.regionsNotConnected": [
             .en: "These stations are in regions whose rail networks are not connected.",
             .ja: "これらの駅は、鉄道網がつながっていない地域にあります。",
@@ -652,6 +621,12 @@ enum ShellStrings {
             .ja: "対照表にある駅について、中国語表記を併記します。",
             .zhHans: "在对照表有数据的站名下方加注中文站名。",
             .zhHant: "在對照表有資料的站名下方加註中文站名。",
+        ],
+        "ios.note.stationCountryCode": [
+            .en: "Includes the country code (such as JP) in station captions under Stops & Pass-throughs.",
+            .ja: "停車駅・通過駅の一覧で駅名の補足に国コード（JP など）を含めます。",
+            .zhHans: "在停靠站与通过站列表的站名附注中显示国家/地区代码（如 JP）。",
+            .zhHant: "在停靠站與通過站列表的站名附註中顯示國家／地區代碼（如 JP）。",
         ],
         "ios.note.readingsFollowLanguage": [
             .en: "Until you change one of these, all three follow the interface language.",

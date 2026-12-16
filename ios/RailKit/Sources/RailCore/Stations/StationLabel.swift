@@ -107,6 +107,27 @@ public enum StationLabel {
         return "(\(countryCode), \(detail))"
     }
 
+    /// Formats a prebuilt qualifier such as `(JP, 東海道線)` or `(JP)` for display.
+    /// When `includeCountryCode` is false, omits the leading country code so
+    /// `(JP, 東海道線)` becomes `東海道線` and a bare `(JP)` becomes empty.
+    public static func displayQualifier(_ qualifier: String, includeCountryCode: Bool) -> String {
+        guard !includeCountryCode else { return qualifier }
+        let trimmed = qualifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2, trimmed.hasPrefix("("), trimmed.hasSuffix(")") else {
+            return trimmed
+        }
+        let inner = trimmed.dropFirst().dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
+        let separators: [Character] = [",", "，"]
+        if let separator = separators.compactMap({ inner.firstIndex(of: $0) }).min() {
+            return inner[inner.index(after: separator)...]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if inner.count >= 2 && inner.count <= 3 && inner.allSatisfy({ $0.isASCII && $0.isUppercase }) {
+            return ""
+        }
+        return String(inner)
+    }
+
     /// Label for one catalog station. Always one line: the preferred line, else
     /// the best context line, else the best-ranked line. The search form is not
     /// a station reference. Pass `labels` from ``lineLabels(in:regionCode:)``
@@ -184,12 +205,9 @@ public enum StationLabel {
 
     /// Build the per-country table. Does not read an ``EditorCatalog``, so the
     /// catalog can call this while it is still initializing.
-    static func lineLabels(lines: [CatalogLine], operators: [CatalogOperator]) -> [String: String] {
+    static func lineLabels(lines: [CatalogLine], operatorNames: [String: String]) -> [String: String] {
         var counts: [String: Int] = [:]
         for line in lines { counts[line.name, default: 0] += 1 }
-        let operatorNames = Dictionary(
-            operators.map { ($0.id, $0.name) },
-            uniquingKeysWith: { first, _ in first })
         var labels: [String: String] = [:]
         for line in lines {
             let operatorName = line.operatorIDs.compactMap { operatorNames[$0] }.first { !$0.isEmpty }
@@ -221,9 +239,7 @@ public enum StationLabel {
     ) -> [LineChoice] {
         var seen: Set<String> = []
         var choices: [LineChoice] = []
-        let operators = Dictionary(
-            catalog.operators(in: station.key.regionCode).map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first })
+        let operators = catalog.operatorsByID(in: station.key.regionCode)
         for member in catalog.memberships(stationKey: station.key) {
             guard seen.insert(member.lineID).inserted,
                   let line = catalog.line(id: member.lineID, regionCode: member.regionCode) else { continue }
@@ -236,12 +252,6 @@ public enum StationLabel {
                 operatorLabel: qualifiedLineName(line.name, operatorName: operatorName)))
         }
         return choices
-    }
-
-    static func qualifierSuffix(name: String, full: String) -> String {
-        let prefix = name + " "
-        guard full.hasPrefix(prefix) else { return full }
-        return String(full.dropFirst(prefix.count))
     }
 
     public struct Presentation: Hashable, Sendable {
@@ -278,7 +288,7 @@ public enum StationLabel {
             copy: copy)
     }
 
-    /// `预留 · (CN, 某线)`, or `Reserved · 预留 · (CN, 某线)` when the localized word differs.
+    /// `预留 · (TW, 某線)`, or `Reserved · 预留 · (TW, 某線)` when the localized word differs.
     public static func statusSecondary(bracket: String, statusWord: String?, qualifier: String) -> String {
         let word = statusWord?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var pieces: [String] = []

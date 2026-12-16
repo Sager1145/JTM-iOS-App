@@ -9,7 +9,7 @@ struct RegressionGuardMemoryPressure {
         let c = SourceFiles.textRecording("RailMap/Map/RailMapCoordinator.swift")
         let start = try #require(c.range(of: "func observeMemoryWarnings()"))
         let rest = c[start.upperBound...]
-        let end = try #require(rest.range(of: "private var neighbourPrebuildTarget"))
+        let end = try #require(rest.range(of: "private var memoryReliefTask"))
         let handler = String(rest[..<end.lowerBound])
         #expect(handler.contains("scheduleMemoryRelief(firstDelay: .milliseconds(500))"))
         #expect(!handler.contains("malloc_zone_pressure_relief"))

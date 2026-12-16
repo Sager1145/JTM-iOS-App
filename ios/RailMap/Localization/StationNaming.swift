@@ -240,7 +240,7 @@ extension AppLocalization {
     /// draws forty per journey over two hundred journeys.
     func localizedStationNames(of train: Train) -> [String] {
         let region = Region.resolved(train)
-        guard localizesStationNames(in: region) else { return [] }
+        guard region == .jp || localizesStationNames(in: region) else { return [] }
         var names: [String] = []
         names.reserveCapacity(train.stops.count + 2)
         func add(_ recorded: String?, code: String?) {
@@ -257,7 +257,7 @@ extension AppLocalization {
         // `origin` and `destination` before the stops, and by their own codes:
         // they are the record's own two names for the ends of the ride and are
         // not guaranteed to be spelled the way the first and last stop are.
-        // See this file's note, and `JourneySearchMatcher.fields(of:)`.
+        // See this file's note.
         //
         // Usually they ARE spelled that way, so two of the names below are
         // repeats of two others, and they are left in rather than deduplicated:
@@ -282,10 +282,6 @@ extension AppLocalization {
     /// means the name does not identify a station, and the record's own
     /// spelling stands.
     ///
-    /// Japan can never be the answer, and that is correct rather than a gap:
-    /// its table annotates a name with kana and romaji instead of replacing
-    /// it, so `stationName` hands a Japanese name straight back and there is
-    /// nothing here to choose it by. `nil` reaches Japan's engine anyway.
     func regionNaming(_ name: String?) -> Region? {
         guard let name, !name.isEmpty else { return nil }
         var claimed: (region: Region, named: String)?

@@ -49,9 +49,16 @@ public enum TrainNumberParser {
     /// Nil when no service name remains (empty text, or only a number) or the
     /// digit run is too long to be a train number.
     public static func parse(_ text: String) -> Parsed? {
-        // NFKC folds full-width digits and spaces to ASCII.
+        // NFKC folds full-width digits, parentheses, and spaces to ASCII.
         var rest = text.precomposedStringWithCompatibilityMapping
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Strip trailing parenthesized train codes / remarks such as "(3027B)" or "(560E)"
+        // when preceded by a non-empty service name.
+        while rest.hasSuffix(")"), let open = rest.lastIndex(of: "("), open > rest.startIndex {
+            let prefix = rest[..<open].trimmingCharacters(in: .whitespaces)
+            guard !prefix.isEmpty else { break }
+            rest = prefix
+        }
         if rest.hasSuffix("号") { rest.removeLast() }
         rest = rest.trimmingCharacters(in: .whitespaces)
 

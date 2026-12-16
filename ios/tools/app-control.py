@@ -9,15 +9,24 @@ Commands go to the app's test control channel (DEBUG builds only): a railmap-tes
 command through its own stores and views and writes results/result-<id>.json, which this tool waits
 for by request ID and prints as one compact JSON line.
 
+With `--transport http` (mac/sim targets) the command instead goes straight to the app's
+auto-started localhost HTTP server (127.0.0.1, default port 28765): this tool reads port+token
+from ready.json and POSTs {id, command, args} to /command with the X-RailControl-Token header.
+No launch env, no file polling, no URL prompt. A screenshot command with --out also fetches
+GET /screenshot's PNG bytes. A normally-opened Mac app serves HTTP too; `launch` is only needed
+to choose an isolated storage UUID.
+
 Commands: loadSamples useStorage reloadAll state selectTrip focusTrip openEditor addTrip editTrip
 saveEditor cancelEditor deleteTrip openStats setHideFilter screenshot wait devtools exportDiagnostics
-clearRouteCaches memoryWarning setLayer camera perf tapMap (tapCount=2 for a double tap).
+clearRouteCaches memoryWarning setLayer camera perf tapMap (tapCount=2 for a double tap)
+hitTest visibleFeatures markers.
 Values parse as JSON when they can (numbers, true/false, [..], {..}); otherwise they are strings.
 
 Exit: 0 ok, 2 rejected (bad request, or refused because the app is on the shared store),
 3 timeout, 4 failed, 1 tool/usage error. One native app job at a time across all chats.
 """
 import argparse, base64, re, hashlib, json, os, plistlib, shutil, subprocess, sys, tempfile, time, uuid
+import urllib.error, urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -38,7 +47,7 @@ STATE_DIR = Path(os.path.expanduser("~/Library/Caches/jtm-railmap-app-control"))
 COMMANDS = ["loadSamples", "useStorage", "reloadAll", "state", "selectTrip", "focusTrip", "openEditor",
             "addTrip", "editTrip", "saveEditor", "cancelEditor", "deleteTrip", "openStats", "setHideFilter",
             "screenshot", "wait", "devtools", "exportDiagnostics", "clearRouteCaches", "memoryWarning", "setLayer",
-            "camera", "perf", "tapMap"]
+            "camera", "perf", "tapMap", "hitTest", "visibleFeatures", "markers"]
 DEVTOOLS_ACTIONS = ["show", "hide", "expand", "collapse", "recorderOn", "recorderOff", "resetSignposts", "export"]
 # CLI wait (seconds) per command when no timeoutMs is passed: at least the app-side default.
 DEFAULT_WAIT = {"reloadAll": 660, "addTrip": 200, "editTrip": 200, "openEditor": 90, "saveEditor": 60,
@@ -220,7 +229,76 @@ def build_request(command, pairs, extra_json):
     return {"id": rid, "command": command, "args": args}
 
 
+def wait_timeout(a, request):
+    timeout = a.timeout if a.timeout is not None else DEFAULT_WAIT.get(request["command"], 90)
+    args_timeout = request["args"].get("timeoutMs")
+    if isinstance(args_timeout, (int, float)):
+        timeout = max(timeout, args_timeout / 1000 + 10)
+    if request["command"] == "camera":
+        # A ramp lasts steps x stepMs in the app, plus its settle (up to 8 s).
+        steps, step_ms = request["args"].get("steps", 30), request["args"].get("stepMs", 33)
+        if isinstance(steps, (int, float)) and isinstance(step_ms, (int, float)):
+            timeout = max(timeout, steps * step_ms / 1000 + 30)
+    return timeout
+
+
+def http_ready(a):
+    """(port, token) from the app's ready.json, or a tool error."""
+    if a.target == "device":
+        out({"error": "--transport http is mac/sim only (127.0.0.1 cannot reach a device)"}, 1)
+    raw = read_container_file(a, "ready.json")
+    ready = json.loads(raw) if raw else {}
+    port, token = ready.get("port"), ready.get("token")
+    if not port or not token:
+        out({"error": "no HTTP control server in ready.json (app running? DEBUG build? "
+                      "RAILMAP_NO_HTTP_CONTROL=1 disables it)", "ready": ready or None}, 1)
+    return int(port), token
+
+
+def send_http(a, request):
+    """POST /command to the app's localhost server; the response IS the result."""
+    port, token = http_ready(a)
+    started = time.time()
+    timeout = wait_timeout(a, request)
+    url = "http://127.0.0.1:{}/command".format(port)
+    req = urllib.request.Request(
+        url, data=json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-RailControl-Token": token}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as e:  # the app answers command results with 400/500 too
+        body = e.read()
+        try:
+            result = json.loads(body.decode("utf-8"))
+        except ValueError:
+            result = None
+        if not result or "status" not in result:
+            out({"error": "app-control HTTP {}".format(e.code), "body": body.decode("utf-8", "replace")[:500]}, 1)
+    except (urllib.error.URLError, OSError, TimeoutError) as e:
+        return {"id": request["id"], "command": request["command"], "status": "timeout",
+                "error": "http transport to 127.0.0.1:{} failed: {} (is the DEBUG app running?)".format(port, e)}
+    try:
+        result = json.loads(body.decode("utf-8"))
+    except ValueError:
+        out({"error": "app-control HTTP returned non-JSON", "body": body[:500].decode("utf-8", "replace")}, 1)
+    result["roundTripMs"] = round((time.time() - started) * 1000)
+    if request["command"] == "screenshot" and result.get("status") == "ok" and a.out:
+        shot = urllib.request.Request(
+            "http://127.0.0.1:{}/screenshot".format(port),
+            headers={"X-RailControl-Token": token})
+        with urllib.request.urlopen(shot, timeout=timeout) as resp:
+            png = resp.read()
+        dest = Path(a.out)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(png)
+        result["pulled"] = {"file": str(dest), "bytes": len(png)}
+    return result
+
+
 def send(a, request):
+    if a.transport == "http":
+        return send_http(a, request)
     rid = request["id"]
     payload = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     encoded = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
@@ -233,15 +311,7 @@ def send(a, request):
         write_container_file(a, "inbox/{}.{}".format(rid, suffix), payload)
         if a.transport != "poll":
             open_url(a, "{}://run?request={}".format(SCHEME, rid))
-    timeout = a.timeout if a.timeout is not None else DEFAULT_WAIT.get(request["command"], 90)
-    args_timeout = request["args"].get("timeoutMs")
-    if isinstance(args_timeout, (int, float)):
-        timeout = max(timeout, args_timeout / 1000 + 10)
-    if request["command"] == "camera":
-        # A ramp lasts steps x stepMs in the app, plus its settle (up to 8 s).
-        steps, step_ms = request["args"].get("steps", 30), request["args"].get("stepMs", 33)
-        if isinstance(steps, (int, float)) and isinstance(step_ms, (int, float)):
-            timeout = max(timeout, steps * step_ms / 1000 + 30)
+    timeout = wait_timeout(a, request)
     interval = 1.0 if a.target == "device" else 0.15
     picked_up = False
     while time.time() - started < timeout:
@@ -581,10 +651,12 @@ def main():
                     help="launch (mac) a build stamped -dirty, made from uncommitted changes")
     ap.add_argument("--timeout", type=float, default=None,
                     help="seconds to wait for a result (default per command, at least the app's own timeout)")
-    ap.add_argument("--transport", choices=["poll", "url", "file"], default="poll",
+    ap.add_argument("--transport", choices=["poll", "url", "file", "http"], default="poll",
                     help="poll (default): inbox file, picked up by the app's poller (needs `launch`); "
                          "url / file: also open a railmap-test:// URL, which iOS 26+ confirms with an "
-                         "'Open in RailMap?' prompt that needs a tap")
+                         "'Open in RailMap?' prompt that needs a tap; "
+                         "http: POST to the app's auto-started localhost server (127.0.0.1, port+token "
+                         "from ready.json) — no launch env or polling; mac/sim only")
     ap.add_argument("--json", help="extra args as one JSON object")
     ap.add_argument("--storage", help="launch: isolated storage UUID or 'new' (default new)")
     ap.add_argument("--env", action="append", help="launch: extra KEY=VALUE for the app")

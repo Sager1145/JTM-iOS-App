@@ -30,7 +30,7 @@ public enum SearchIndexBuilder {
         let operators = catalog.operators(in: regionCode)
         let lines = catalog.lines(in: regionCode)
         let stations = catalog.stations(in: regionCode)
-        let operatorsByID = Dictionary(operators.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let operatorsByID = catalog.operatorsByID(in: regionCode)
         var linesByOperator: [String: [String]] = [:]
         var operatorsByLine: [String: [String]] = [:]
         var stationCountByLine: [String: Int] = [:]

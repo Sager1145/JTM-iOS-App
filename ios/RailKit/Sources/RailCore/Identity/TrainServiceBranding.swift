@@ -118,38 +118,100 @@ public enum TrainServiceBranding {
         }
     }()
 
-    /// The catalog pre-normalized once and sorted longest-name-first, so
-    /// `service(for:)` scans instead of re-normalizing every candidate name
-    /// on every call. Longest-first resolution makes サフィール踊り子 win
-    /// over the shorter 踊り子 name it contains.
-    private static let normalizedCatalog: [(service: Service, name: String)] = services
-        .flatMap { service in service.names.map { (service: service, name: normalizedText($0)) } }
-        .filter { $0.name.isEmpty == false }
-        .sorted { $0.name.count > $1.name.count }
+    public static let servicesByID = Dictionary(uniqueKeysWithValues: services.map { ($0.id, $0) })
+    public static let namesByRegion = Dictionary(grouping: services, by: \.region)
+        .mapValues { Set($0.flatMap(\.names)).sorted() }
 
-    /// Resolves the longest catalog name found in the train's native or Latin
-    /// caption.
-    public static func service(for train: Train) -> Service? {
-        let region = normalizedRegion(train.region)
-        let captions = [train.number, train.numberEn]
-            .compactMap { $0 }
-            .map(normalizedText)
-            .map(stripDirectionalBrackets)
-
-        return normalizedCatalog.first { candidate in
-            normalizedRegion(candidate.service.region) == region
-                && captions.contains { containsServiceName(candidate.name, in: $0) }
-        }?.service
+    public static func prepareIndexes() {
+        _ = catalog
+        _ = servicesByID
+        _ = namesByRegion
     }
 
-    /// True for an explicitly labelled limited express, or for a service in
-    /// the named limited-express catalog even when the imported type is absent.
-    /// 特快 only counts in Taiwan/Hong Kong/Macau; in Japan it abbreviates
-    /// 特別快速 (a rapid service, e.g. 中央特快), not a limited express.
-    public static func isLimitedExpress(_ train: Train) -> Bool {
-        if service(for: train) != nil { return true }
+    /// Index once by region and first character. Rank preserves longest-name
+    /// priority and the catalog's original order for ties across both captions.
+    private struct Candidate: Sendable {
+        let name: String
+        let service: Service
+        let rank: Int
+    }
 
-        return limitedExpressText(classificationText(train), country: train.region)
+    private static let catalog: [String: [Character: [Candidate]]] = {
+        let names = services
+            .flatMap { service in service.names.map { (service: service, name: normalizedText($0)) } }
+            .filter { !$0.name.isEmpty }
+            .sorted { $0.name.count > $1.name.count }
+        var result: [String: [Character: [Candidate]]] = [:]
+        for (rank, entry) in names.enumerated() {
+            guard let first = entry.name.first else { continue }
+            let region = normalizedRegion(entry.service.region)
+            result[region, default: [:]][first, default: []].append(
+                Candidate(name: entry.name, service: entry.service, rank: rank))
+        }
+        return result
+    }()
+
+    // Only immutable caption evidence belongs in this cache. The ride date,
+    // route sections and the currently installed badge package are evaluated separately.
+    private struct Caption: Hashable {
+        let region: String?
+        let type: String?
+        let number: String
+        let english: String?
+    }
+
+    private struct Classification {
+        let service: Service?
+        let limitedExpress: Bool
+    }
+
+    private final class CaptionCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [Caption: Classification] = [:]
+
+        func resolve(_ train: Train) -> Classification {
+            let key = Caption(region: train.region, type: train.trainType,
+                              number: train.number, english: train.numberEn)
+            if let hit = lock.withLock({ entries[key] }) { return hit }
+            // Never hold the lock during catalog loading or text matching.
+            let service = matchService(train)
+            let value = Classification(service: service, limitedExpress:
+                service != nil || limitedExpressText(classificationText(train), country: train.region))
+            lock.withLock {
+                if entries.count >= 2048 { entries.removeAll(keepingCapacity: true) }
+                entries[key] = value
+            }
+            return value
+        }
+    }
+    private static let captions = CaptionCache()
+
+    public static func service(for train: Train) -> Service? {
+        captions.resolve(train).service
+    }
+
+    private static func matchService(_ train: Train) -> Service? {
+        guard let index = catalog[normalizedRegion(train.region)] else { return nil }
+        var best: Candidate?
+        for raw in [train.number, train.numberEn].compactMap({ $0 }) {
+            let caption = stripDirectionalBrackets(normalizedText(raw))
+            var seen = Set<Character>()
+            for first in caption {
+                guard let entries = index[first], seen.insert(first).inserted else { continue }
+                for candidate in entries {
+                    if let best, best.rank <= candidate.rank { break }
+                    if containsServiceName(candidate.name, in: caption) {
+                        best = candidate
+                        break
+                    }
+                }
+            }
+        }
+        return best?.service
+    }
+
+    public static func isLimitedExpress(_ train: Train) -> Bool {
+        captions.resolve(train).limitedExpress
     }
 
     /// Classifies a type without requiring an empty journey. Named services
@@ -323,6 +385,7 @@ public enum TrainServiceBranding {
     /// runs: `normalizedText`'s NFKC pass already folds full-width
     /// `（…）` to `(…)`.
     private static func stripDirectionalBrackets(_ text: String) -> String {
+        guard text.contains("(") else { return text }
         var result = ""
         var index = text.startIndex
         while index < text.endIndex {

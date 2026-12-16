@@ -27,16 +27,10 @@ public enum TicketServiceType {
             if name.contains("區間快") { return "rapid" }
             if name.contains("區間") || name.contains("復興") { return "local" }
             return nil
-        case .kr:
-            let upper = name.uppercased()
-            if upper.hasPrefix("KTX") || upper.hasPrefix("SRT") { return "highSpeed" }
-            if upper.hasPrefix("ITX") || name.contains("새마을") { return "limitedExpress" }
-            if name.contains("무궁화") || name.contains("누리로") { return "express" }
-            return nil
         }
     }
 
-    /// The record's number as the region writes it: のぞみ23号, 自強 123次, KTX 101.
+    /// The record's number as the region writes it: のぞみ23号, 自強 123次.
     public static func displayNumber(serviceName: String?, serviceNumber: String?, region: TicketRegion) -> String? {
         let name = (serviceName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let number = TimetableTicketMatch.normalizedNumber(serviceNumber)
@@ -47,7 +41,6 @@ public enum TicketServiceType {
             switch region {
             case .jp: return name + number + "号"
             case .tw: return name.isEmpty ? number + "次" : name + " " + number + "次"
-            case .kr: return name.isEmpty ? number : name + " " + number
             }
         }
     }

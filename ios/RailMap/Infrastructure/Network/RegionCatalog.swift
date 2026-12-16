@@ -38,8 +38,7 @@ import RailPresentation
 ///
 /// The codes in a train store are `n02_station_code`, not the packages' group
 /// ids, and outside Japan they are the OPERATOR's own spelling — `TYMC-A13`
-/// (a TDX StationUID), `MTR-HOK`, `MLM-BARRA`,
-/// `KR-GYEONGBUSEON-BUSAN`. Only Korea's happens to begin with its region.
+/// (a TDX StationUID), `MTR-HOK`, `MLM-BARRA`.
 /// Nothing in the string says Taiwan or Hong Kong, and a rule invented from
 /// the operator prefixes that ship today would be a guess that breaks on the
 /// next operator.
@@ -54,8 +53,6 @@ enum Region: String, CaseIterable, Identifiable, Sendable, Hashable {
     case tw
     case hk
     case mo
-    case kr
-    case cn
 
     var id: String { rawValue }
 
@@ -64,11 +61,9 @@ enum Region: String, CaseIterable, Identifiable, Sendable, Hashable {
 
     /// The regions in the order the interface offers them — smallest network
     /// first, which is also least to most demanding on the renderer.
-    static let ordered: [Region] = [.mo, .hk, .tw, .kr, .jp, .cn]
+    static let ordered: [Region] = [.mo, .hk, .tw, .jp]
 
     /// Supported regions are listed in `RailCore`'s region-connectivity.json.
-    /// A disabled region keeps its data and stored trips but runs no work and
-    /// appears nowhere in the interface.
     var isEnabled: Bool { RegionConnectivity.isSupported(code) }
 
     static var enabledOrdered: [Region] { ordered.filter(\.isEnabled) }
@@ -84,8 +79,6 @@ enum Region: String, CaseIterable, Identifiable, Sendable, Hashable {
         case .tw: "臺灣 Taiwan"
         case .hk: "香港 Hong Kong"
         case .mo: "澳門 Macao"
-        case .kr: "한국 Korea"
-        case .cn: "中國 China"
         }
     }
 
@@ -121,7 +114,7 @@ enum Region: String, CaseIterable, Identifiable, Sendable, Hashable {
     /// How large this region's shipped data is, as a decision rather than a
     /// number.
     ///
-    /// Japan and China carry large national packages. The launch index,
+    /// Japan carries a large national package. The launch index,
     /// statistics index, and journey solver use this boundary to load large
     /// regions on demand and compact regions
     /// concurrently. Revisit this classification if the shipped package sizes change.
@@ -135,8 +128,8 @@ enum Region: String, CaseIterable, Identifiable, Sendable, Hashable {
 
     var dataWeight: DataWeight {
         switch self {
-        case .jp, .cn: .large
-        case .mo, .hk, .tw, .kr: .compact
+        case .jp: .large
+        case .mo, .hk, .tw: .compact
         }
     }
 
@@ -285,8 +278,8 @@ enum Region: String, CaseIterable, Identifiable, Sendable, Hashable {
         of box: (south: Double, west: Double, north: Double, east: Double)
     ) -> MKCoordinateRegion {
         // Through the same shift the drawn network takes. `AppleMapDatum`'s
-        // note has the sizes — half a kilometre in Taiwan, Hong Kong, Macao
-        // and Korea — which is nothing across a country and everything across
+        // note has the sizes — half a kilometre in Taiwan, Hong Kong and
+        // Macao — which is nothing across a country and everything across
         // Macao's five. A box measured in one datum and framed in the other
         // is the kind of quiet mismatch this app keeps at one boundary.
         let southWest = AppleMapDatum.display(
@@ -338,7 +331,7 @@ enum Region: String, CaseIterable, Identifiable, Sendable, Hashable {
                 latitudeDelta: north - south, longitudeDelta: arc.span))
     }
 
-    /// The network camera bounds, in WGS84. China uses a stable national envelope.
+    /// The network camera bounds, in WGS84.
     private static func networkBounds(
         of region: Region
     ) -> (south: Double, west: Double, north: Double, east: Double) {
@@ -350,10 +343,6 @@ enum Region: String, CaseIterable, Identifiable, Sendable, Hashable {
         case .tw: (22.265252, 120.211958, 25.201089, 121.957939)
         case .hk: (22.240175, 113.935773, 22.528167, 114.274552)
         case .mo: (22.131407, 113.529403, 22.183615, 113.575406)
-        case .kr: (34.615526, 126.386565, 38.257434, 129.430039)
-        // Initial camera envelope for the mainland railway and Hong Kong HSR.
-        // Railway ownership comes from package identities, not this rectangle.
-        case .cn: (18, 73, 54, 135)
         }
     }
 }
@@ -473,7 +462,7 @@ extension Train {
 ///
 /// Only exists for rides that arrive without a `region` of their own: a store
 /// written by the web app, or by a build of this app from before the merge —
-/// and the five bundled samples, which ARE web-app stores (`copy-rail-packages.sh`
+/// and the four bundled country samples, which ARE web-app stores (`copy-rail-packages.sh`
 /// ships `app/data/train-store-*.json` unchanged, and none of them carries a
 /// `region`). One pass tags them, they are saved with the answer, and this is
 /// never consulted for them again.
@@ -485,8 +474,8 @@ extension Train {
 /// journey card says 無法繪製路線.
 ///
 /// Japan is deliberately absent from the index. Its own codes are recognisable
-/// on sight (six digits), `stations.json` is 3.1 MB against 1.1 MB for the
-/// other four together, and Japan is the fallback anyway — so loading it would
+/// on sight (six digits), `stations.json` is 3.1 MB against the other three
+/// together, and Japan is the fallback anyway — so loading it would
 /// be three megabytes of work to confirm what not finding a code already says.
 actor RegionCodeIndex {
 

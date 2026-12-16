@@ -1,5 +1,6 @@
 import PhotosUI
 import RailCore
+import RailPresentation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -24,6 +25,7 @@ struct TransferGuideImportView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var itineraries: ItineraryStore
     @Bindable var library: RideLibrary
+    @Binding var destination: JourneyGroupDestination
     @State private var flow = TransferGuideImport()
     @ScaledMetric(relativeTo: .caption) private var timeColumnWidth: CGFloat = 92
 
@@ -61,6 +63,9 @@ struct TransferGuideImportView: View {
                 case .imported(let count, let saveError): importedSection(count, saveError: saveError)
                 case .read:
                     if let draft = flow.draft {
+                        Section {
+                            JourneyGroupDestinationFields(destination: $destination, groups: itineraries.orderedJourneyGroups)
+                        }
                         summarySection(draft)
                         statusSection(draft)
                         legsSection(draft)
@@ -88,7 +93,7 @@ struct TransferGuideImportView: View {
                 }
             }
             .navigationTitle(localization.text("ios.guide.title"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .toolbar {
                 RailEditingToolbar(
                     cancelTitle: Text(localization.text("ios.cancel", fallback: "Cancel")),
@@ -98,7 +103,7 @@ struct TransferGuideImportView: View {
                         dismiss()
                     })
             }
-            .safeAreaInset(edge: .bottom) { actionBar }
+            .railPinnedBar(edge: .bottom) { actionBar }
             // This screen reads Japanese screenshots against the Japanese
             // package, so it is the surface that knows it needs that region —
             // which is where `RailNetworkStore.ensure(_:)` says the ask
@@ -181,10 +186,9 @@ struct TransferGuideImportView: View {
         }
     }
 
-    /// Whether the Japanese package is loaded. Without it every station name
-    /// reads as unmatched, which looks like a bad screenshot and is not.
+    /// Whether the Japanese station catalog / rail pack is available.
     private var hasNetwork: Bool {
-        (network?.stations.contains { $0.region == .jp }) ?? false
+        completionCatalog != nil || RailPackStore.shared.entry(for: "jp") != nil
     }
 
     /// Keep the screenshot entry point on the same database-station plus corresponding-time
@@ -272,7 +276,7 @@ struct TransferGuideImportView: View {
                 LabeledContent(localization.text("ios.guide.windowLabel")) {
                     Text(
                         localization.text(
-                            "ios.guide.window", params: ["from": .string(from), "to": .string(to)]))
+                            "ios.guide.window", params: ["from": .string(JourneyTimeText.compact(from)), "to": .string(JourneyTimeText.compact(to))]))
                     .monospacedDigit()
                 }
             }
@@ -404,9 +408,9 @@ struct TransferGuideImportView: View {
                         "ios.guide.legSummary", params: [
                             "count": .number(Double(leg.calls.count)),
                             "from": .string(leg.calls.first?.name ?? ""),
-                            "depart": .string(leg.calls.first?.departure ?? ""),
+                            "depart": .string(leg.calls.first?.departure.map(JourneyTimeText.compact) ?? ""),
                             "to": .string(leg.calls.last?.name ?? ""),
-                            "arrive": .string(leg.calls.last?.arrival ?? ""),
+                            "arrive": .string(leg.calls.last?.arrival.map(JourneyTimeText.compact) ?? ""),
                         ]))
                 .font(.caption)
             }
@@ -422,7 +426,7 @@ struct TransferGuideImportView: View {
         let stop = train.flatMap { $0.stops.indices.contains(index) ? $0.stops[index] : nil }
         HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
             Text([stop?.arrival ?? call.arrival, stop?.departure ?? call.departure]
-                .compactMap { $0 }.joined(separator: " / "))
+                .compactMap { $0 }.map(JourneyTimeText.compact).joined(separator: " / "))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: timeColumnWidth, alignment: .leading)
@@ -524,8 +528,10 @@ struct TransferGuideImportView: View {
                 VStack(spacing: RailSpacing.s4) {
                     Button {
                         Task {
+                            let groups = itineraries.orderedJourneyGroups
+                            guard destination.isValid(in: groups) else { return }
                             let added = await flow.commit(
-                                into: itineraries, library: library)
+                                into: itineraries, library: library, destination: destination.group(in: groups))
                             // Selected, so the map moves to what just arrived
                             // rather than leaving the reader to find it.
                             if let last = added.last { itineraries.selectedTrainID = last }
@@ -539,7 +545,8 @@ struct TransferGuideImportView: View {
                     }
                     .buttonStyle(.railPrimary(fillsWidth: true))
                     .accessibilityIdentifier("guideImportCommit")
-                    .disabled(draft.build.trains.isEmpty || itineraries.isImporting || flow.isCommitting)
+                    .disabled(draft.build.trains.isEmpty || itineraries.isImporting || flow.isCommitting
+                              || !destination.isValid(in: itineraries.orderedJourneyGroups))
                     if draft.build.trains.isEmpty {
                         Text(localization.text("ios.guide.nothing"))
                             .railText(.tertiary)
@@ -563,7 +570,6 @@ struct TransferGuideImportView: View {
                 .accessibilityIdentifier("guideImportRetrySave")
                 .padding(.horizontal, RailSpacing.screenInset)
                 .padding(.vertical, RailSpacing.s8)
-                .background(.bar)
             } else {
                 Button { dismiss() } label: {
                     Text(localization.text("ios.done", fallback: "Done")).frame(maxWidth: .infinity)
@@ -571,7 +577,6 @@ struct TransferGuideImportView: View {
                 .buttonStyle(.railPrimary(fillsWidth: true))
                 .padding(.horizontal, RailSpacing.screenInset)
                 .padding(.vertical, RailSpacing.s8)
-                .background(.bar)
             }
         default:
             EmptyView()

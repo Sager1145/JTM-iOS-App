@@ -6,7 +6,7 @@ import XCTest
 final class MapLargeDatasetTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    func testAll287SampleJourneysWithJapanNetworkLoadingPanAndToggle() throws {
+    func testAll286SampleJourneysWithJapanNetworkLoadingPanAndToggle() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
@@ -31,7 +31,7 @@ final class MapLargeDatasetTests: XCTestCase {
         let samples = [
             // The data page follows Region.ordered: scroll through it once.
             "Load Macao Sample Data", "Load Hong Kong Sample Data",
-            "Load Taiwan Sample Data", "Load South Korea Sample Data",
+            "Load Taiwan Sample Data",
             "Load Full Sample Data", "Load New Year Grand Loop",
             "Load Tokyo Limited-Express Loop"
         ]
@@ -90,13 +90,13 @@ final class MapLargeDatasetTests: XCTestCase {
         // physical proof must not be forced into a drawable railway route.
         let allRides = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let state = inventoryFields()
-            return state["registered"] == "287" && state["phase"] == "loaded"
+            return state["registered"] == "286" && state["phase"] == "loaded"
                 && state["drawable"] == fields()["rides"]
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [allRides], timeout: 180), .completed,
-                       "All 287 records must finish processing: \(inventory.label); \(status.label)")
+                       "All 286 records must finish processing: \(inventory.label); \(status.label)")
         XCTAssertGreaterThan(Int(fields()["rides"] ?? "") ?? 0, 0)
-        record("all-287-imported")
+        record("all-286-imported")
         // Imports deliberately focus their region. Relaunch the persisted
         // complete store to apply the Japan camera before testing its network.
         app.terminate()
@@ -107,7 +107,7 @@ final class MapLargeDatasetTests: XCTestCase {
             let lat = Double(state["centerLat"] ?? "") ?? 0
             let lon = Double(state["centerLon"] ?? "") ?? 0
             return (36...38).contains(lat) && (137...139).contains(lon)
-                && inventoryFields()["registered"] == "287"
+                && inventoryFields()["registered"] == "286"
                 && inventoryFields()["phase"] == "loaded"
                 && state["rides"] == inventoryFields()["drawable"]
         }, object: nil)
@@ -126,25 +126,25 @@ final class MapLargeDatasetTests: XCTestCase {
         }
         if !toggle.isSelected { toggle.tap() }
         pan(false)
-        record("all-287-japan-loading-pan")
+        record("all-286-japan-loading-pan")
         waitForNetwork()
-        record("all-287-network-rendered")
+        record("all-286-network-rendered")
         XCTAssertFalse(app.buttons["rideChooserClose"].exists,
                        "A map drag must not also select overlapping journeys.")
         func setNetwork(_ enabled: Bool) {
             let beforeToggle = XCUIScreen.main.screenshot()
             let screen = XCTAttachment(screenshot: beforeToggle)
-            screen.name = "all-287-before-network-toggle"
+            screen.name = "all-286-before-network-toggle"
             screen.lifetime = .keepAlways
             add(screen)
             // Keep the current view available when Xcode stalls while
             // collecting a failed simulator result bundle.
             try? beforeToggle.pngRepresentation.write(to: URL(
                 fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent("all-287-before-network-toggle.png"))
+                .appendingPathComponent("all-286-before-network-toggle.png"))
             let layout = XCTAttachment(string:
                 "network=\(toggle.frame); target=\(target.frame); status=\(status.label)")
-            layout.name = "all-287-control-layout"
+            layout.name = "all-286-control-layout"
             layout.lifetime = .keepAlways
             add(layout)
             let hittable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -163,8 +163,8 @@ final class MapLargeDatasetTests: XCTestCase {
             setNetwork(true)
             pan(index.isMultiple(of: 2))
             waitForNetwork()
-            record("all-287-toggle-pan-\(index)")
-            XCTAssertEqual(inventoryFields()["registered"], "287")
+            record("all-286-toggle-pan-\(index)")
+            XCTAssertEqual(inventoryFields()["registered"], "286")
             XCTAssertEqual(fields()["rides"], inventoryFields()["drawable"])
             XCTAssertTrue((30...45).contains(Double(fields()["centerLat"] ?? "") ?? 0))
             XCTAssertTrue((125...150).contains(Double(fields()["centerLon"] ?? "") ?? 0))
@@ -176,13 +176,13 @@ final class MapLargeDatasetTests: XCTestCase {
         // Keep the complete dataset resident long enough to catch continued loading exits.
         let residence = Date().addingTimeInterval(75)
         while Date() < residence {
-            record("all-287-residence")
+            record("all-286-residence")
             Thread.sleep(forTimeInterval: 5)
         }
-        XCTAssertEqual(inventoryFields()["registered"], "287")
+        XCTAssertEqual(inventoryFields()["registered"], "286")
         XCTAssertEqual(fields()["rides"], inventoryFields()["drawable"])
         let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        screen.name = "all-287-final-japan-network"
+        screen.name = "all-286-final-japan-network"
         screen.lifetime = .keepAlways
         add(screen)
     }
@@ -199,7 +199,7 @@ enum MapSampleUITestSupport {
         XCTAssertTrue(data.waitForExistence(timeout: 10))
         data.tap()
         for name in ["Load Macao Sample Data", "Load Hong Kong Sample Data",
-                     "Load Taiwan Sample Data", "Load South Korea Sample Data",
+                     "Load Taiwan Sample Data",
                      "Load Full Sample Data", "Load New Year Grand Loop",
                      "Load Tokyo Limited-Express Loop"] {
             let button = app.buttons[name].firstMatch

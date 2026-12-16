@@ -24,7 +24,7 @@ import RailCore
 @Observable
 final class RideLibrary {
 
-    /// A source the reader can load. The seven samples mirror index.html's
+    /// A source the reader can load. The six samples mirror index.html's
     /// buttons exactly, including which region each belongs to — which now
     /// says where a sample's rides will appear on a map that draws every
     /// region at once, rather than which region has to be switched on first.
@@ -41,7 +41,6 @@ final class RideLibrary {
             .init(resource: "train-store-tw", title: "台灣示例資料", region: .tw),
             .init(resource: "train-store-hk", title: "香港示例資料", region: .hk),
             .init(resource: "train-store-mo", title: "澳門示例資料", region: .mo),
-            .init(resource: "train-store-kr", title: "韓國示例資料", region: .kr),
         ]
 
         static func forRegion(_ region: Region) -> [Sample] {
@@ -59,7 +58,6 @@ final class RideLibrary {
             case "train-store-tw": "btn.loadSampleAllTw"
             case "train-store-hk": "btn.loadSampleAllHk"
             case "train-store-mo": "btn.loadSampleAllMo"
-            case "train-store-kr": "btn.loadSampleAllKr"
             case "new-year-grand-loop": "btn.loadNewYearGrandLoop"
             case "tokyo-limited-express-loop": "btn.loadTokyoLimitedExpressLoop"
             default: ""
@@ -68,7 +66,7 @@ final class RideLibrary {
     }
 
     /// Which samples have been loaded into the working set, so the data
-    /// screen can say "loaded" beside one instead of offering seven buttons
+    /// screen can say "loaded" beside one instead of offering six buttons
     /// that all look untouched.
     ///
     /// A note about the reader's own store, not a claim about its contents:
@@ -282,15 +280,6 @@ final class RideLibrary {
     /// that shared property, but this return value needs no such guard.
     @discardableResult
     func saveResult(_ store: TrainStore) -> Task<SaveResult, Never> {
-        do {
-            for train in store.trains { try TrainValidation.validateSupportedRegions(train) }
-        } catch {
-            pendingSave = nil
-            saveSequence += 1
-            lastSaveError = error.localizedDescription
-            let message = error.localizedDescription
-            return Task { SaveResult(saved: false, error: message) }
-        }
         if let batch = pendingSave, !batch.started,
             let completion = batch.completion
         {

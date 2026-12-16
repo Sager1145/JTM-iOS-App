@@ -1,4 +1,5 @@
 import RailCore
+import RailPresentation
 import SwiftUI
 
 /// The completion page's own navigation stack, unless a caller's stack shows it.
@@ -14,6 +15,7 @@ private struct CompletionContainer<Content: View>: View {
 /// Completion is staged locally; only an explicit apply changes the caller's draft.
 struct JourneyCompletionView: View {
     @Environment(AppLocalization.self) private var localization
+    @Environment(DisplaySettings.self) private var displaySettings: DisplaySettings?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -91,7 +93,7 @@ struct JourneyCompletionView: View {
             }
             .accessibilityIdentifier("aiCompletionForm")
             .navigationTitle(text("title"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .toolbar {
                 if !isPushed {
                     RailEditingToolbar(
@@ -100,7 +102,7 @@ struct JourneyCompletionView: View {
             }
             .task {
                 let region = initialTrains.first.map { Region.resolved($0).code } ?? Region.jp.code
-                await SolverRegistryInput.awaitReady(region: region)
+                await RegistryIdentityLookup.waitUntilSettled(region: region)
                 await prepareCatalogs()
                 rebuildDraftsAfterSettle()
             }
@@ -176,7 +178,7 @@ struct JourneyCompletionView: View {
             HStack {
                 Text(stop.matchedName).font(.headline).lineLimit(2).layoutPriority(1)
                 Spacer()
-                Text([stop.arrival, stop.departure].compactMap { $0 }.joined(separator: " / "))
+                Text([stop.arrival, stop.departure].compactMap { $0 }.map(JourneyTimeText.compact).joined(separator: " / "))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -206,7 +208,7 @@ struct JourneyCompletionView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
                 ForEach(Array(stop.candidates.enumerated()), id: \.element.key) { index, station in
                     Button {
                         guard rawSelections[stop.id] != station.key else { return }
@@ -217,7 +219,7 @@ struct JourneyCompletionView: View {
                             stop, index: index, station: station,
                             selected: rawSelections[stop.id] == station.key)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
                 }
             }
         }
@@ -238,7 +240,8 @@ struct JourneyCompletionView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
                 if !qualifier.isEmpty {
-                    StationQualifierCaption(text: qualifier)
+                    StationQualifierCaption(text: StationLabel.displayQualifier(
+                        qualifier, includeCountryCode: displaySettings?.showStationCountryCode ?? false))
                 }
             }
             Spacer(minLength: RailSpacing.s8)
@@ -253,14 +256,7 @@ struct JourneyCompletionView: View {
         .accessibilityLabel(StationQualifierCopy.spoken(
             name: station.name, countryCode: country, qualifier: qualifier, localization: localization))
         .contextMenu {
-            Button {
-                StationQualifierCopy.copy(full)
-            } label: {
-                Label(localization.text("ios.editor.copyStation", fallback: "Copy"), systemImage: "doc.on.doc")
-            }
-            ShareLink(item: full) {
-                Label(localization.text("ios.share", fallback: "Share"), systemImage: "square.and.arrow.up")
-            }
+            StationCopyShareMenuItems(full)
         }
     }
 
@@ -558,7 +554,7 @@ struct JourneyCompletionView: View {
                 })?.name ?? "?"
                 let details = [section.operatorNames?.joined(separator: " · "),
                                section.lineNames?.joined(separator: " · "), section.number, section.name]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " / ")
+                    .compactMap { $0 }.filter { !$0.isEmpty }.map(JourneyTimeText.compact).joined(separator: " / ")
                 rows.append(Change(id: "section-\(index)", text: "\(from) → \(to): \(details)"))
             }
         }
@@ -568,7 +564,7 @@ struct JourneyCompletionView: View {
             // as though the model had replaced it.
             for (index, stop) in new.stops.enumerated() {
                 let clock = [stop.arrival, stop.departure]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " / ")
+                    .compactMap { $0 }.filter { !$0.isEmpty }.map(JourneyTimeText.compact).joined(separator: " / ")
                 var value = clock.isEmpty ? stop.name : "\(stop.name) · \(clock)"
                 if stop.n02StationCode?.isEmpty != false {
                     value += " · \(text("chooseStation"))"
@@ -581,8 +577,8 @@ struct JourneyCompletionView: View {
             for (index, stop) in new.stops.enumerated() {
                 let before = old.stops[index]
                 add(text("station"), before.name, stop.name, id: "stop-\(index)-name")
-                add(stop.name + " · " + text("arrival"), before.arrival, stop.arrival, id: "stop-\(index)-arrival")
-                add(stop.name + " · " + text("departure"), before.departure, stop.departure, id: "stop-\(index)-departure")
+                add(stop.name + " · " + text("arrival"), before.arrival.map(JourneyTimeText.compact), stop.arrival.map(JourneyTimeText.compact), id: "stop-\(index)-arrival")
+                add(stop.name + " · " + text("departure"), before.departure.map(JourneyTimeText.compact), stop.departure.map(JourneyTimeText.compact), id: "stop-\(index)-departure")
                 add(stop.name + " · " + text("platform"), before.platformNumber.map(String.init), stop.platformNumber.map(String.init), id: "stop-\(index)-platform")
             }
         }

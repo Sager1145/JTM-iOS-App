@@ -5,7 +5,7 @@ import Testing
 
 /// JRM_FLIGHTY_UI_REFACTOR_SPEC.md §15 Slice 1's acceptance:
 ///
-/// > 相同输入状态只产生一个主操作；失败/隐藏/回放优先级有单元测试。
+/// > 相同输入状态只产生一个主操作；失败/隐藏优先级有单元测试。
 ///
 /// Both halves are checked exhaustively rather than by example, because the
 /// thing that breaks a priority resolver is not the case someone wrote a test
@@ -49,8 +49,6 @@ struct JourneyPresentationResolverTests {
 
     static let subPhases: [JourneyWorkspacePhase?] = [
         nil,
-        .playing(progress: 0.32, isPaused: false),
-        .playing(progress: 0.32, isPaused: true),
         .editing(isDirty: true, isValid: true),
         .editing(isDirty: true, isValid: false),
         .editing(isDirty: false, isValid: true),
@@ -78,12 +76,6 @@ struct JourneyPresentationResolverTests {
             }
         }
         return rows
-    }
-
-    /// A presentation that is trying to be the playback surface.
-    static func looksLikePlayback(_ p: JourneyPresentation) -> Bool {
-        p.primaryAction == .pause || p.primaryAction == .resume
-            || p.secondaryActions.contains(.stop)
     }
 
     // MARK: - §3.1 / §14.1 one prominent action
@@ -117,7 +109,6 @@ struct JourneyPresentationResolverTests {
             .editing(isDirty: true, isValid: true),
             .resolving(completed: nil, total: nil),
             .resolving(completed: 2, total: 5),
-            .playing(progress: 0.1, isPaused: false),
             .importing(completed: nil, total: nil),
             .importing(completed: 1, total: 4),
             .failed(.load("boom")), .failed(.importData("boom")),
@@ -136,67 +127,9 @@ struct JourneyPresentationResolverTests {
         }
     }
 
-    // MARK: - §2.1 / §8.4 playback may not pretend to be available
-
-    @Test("An unresolved route always blocks playback")
-    func unresolvedRouteBlocksPlayback() {
-        for row in Self.matrix where row.route != .resolved {
-            let presentation = JourneyPresentationResolver.selected(
-                train: Self.train(visible: row.visible), route: row.route, phase: row.phase)
-            #expect(presentation.blocksPlayback, "\(row) did not block playback")
-        }
-    }
-
-    @Test("Starting playback while the route is unresolved never yields a playback surface")
-    func playbackNeverFakedOverAnUnresolvedRoute() {
-        let playing: [JourneyWorkspacePhase] = [
-            .playing(progress: 0.32, isPaused: false),
-            .playing(progress: 0.32, isPaused: true),
-        ]
-        for route in Self.routeStates where route != .resolved {
-            for phase in playing {
-                let presentation = JourneyPresentationResolver.selected(
-                    train: Self.train(), route: route, phase: phase)
-                #expect(
-                    !Self.looksLikePlayback(presentation),
-                    "\(route) + \(phase) produced a playback surface")
-                // §2.1: the blocking reason must become the main state.
-                #expect(presentation.status != nil, "\(route) lost its blocking reason")
-            }
-        }
-    }
-
-    @Test("A blocked surface never offers pause or resume")
-    func blockedSurfacesOfferNoTransport() {
-        for row in Self.matrix {
-            let presentation = JourneyPresentationResolver.selected(
-                train: Self.train(visible: row.visible), route: row.route, phase: row.phase)
-            guard presentation.blocksPlayback else { continue }
-            #expect(presentation.primaryAction != .pause, "\(row)")
-            #expect(presentation.primaryAction != .resume, "\(row)")
-            #expect(!presentation.secondaryActions.contains(.play), "\(row)")
-        }
-    }
-
-    @Test("A resolved route under active playback is the only playback surface")
-    func resolvedRoutePlaybackSurface() {
-        let playing = JourneyPresentationResolver.selected(
-            train: Self.train(), route: .resolved,
-            phase: .playing(progress: 0.32, isPaused: false))
-        #expect(playing.primaryAction == .pause)
-        #expect(playing.secondaryActions.contains(.stop))
-        #expect(!playing.blocksPlayback)
-
-        let paused = JourneyPresentationResolver.selected(
-            train: Self.train(), route: .resolved,
-            phase: .playing(progress: 0.32, isPaused: true))
-        #expect(paused.primaryAction == .resume)
-        #expect(!paused.blocksPlayback)
-    }
-
     // MARK: - Priority order
 
-    @Test("Failure outranks editing, hiding, playback and route state")
+    @Test("Failure outranks editing, hiding and route state")
     func failureOutranksEverything() {
         for route in Self.routeStates {
             let presentation = JourneyPresentationResolver.selected(
@@ -204,12 +137,11 @@ struct JourneyPresentationResolverTests {
                 phase: .failed(.save("id collision")))
             #expect(presentation.primaryAction == .save, "\(route)")
             #expect(presentation.status?.tone == .critical, "\(route)")
-            #expect(presentation.blocksPlayback, "\(route)")
         }
     }
 
-    @Test("Editing outranks hiding, playback and route state")
-    func editingOutranksHiddenAndPlayback() {
+    @Test("Editing outranks hiding and route state")
+    func editingOutranksHiddenAndRoute() {
         for route in Self.routeStates {
             let presentation = JourneyPresentationResolver.selected(
                 train: Self.train(visible: false), route: route,
@@ -219,33 +151,16 @@ struct JourneyPresentationResolverTests {
         }
     }
 
-    @Test("Hiding outranks playback and route state")
-    func hiddenOutranksPlaybackAndRoute() {
+    @Test("Hiding outranks route state")
+    func hiddenOutranksRoute() {
         for route in Self.routeStates {
-            for phase in [
-                nil, JourneyWorkspacePhase.playing(progress: 0.5, isPaused: false),
-            ] {
-                let presentation = JourneyPresentationResolver.selected(
-                    train: Self.train(visible: false), route: route, phase: phase)
-                #expect(presentation.primaryAction == .showOnMap, "\(route) \(String(describing: phase))")
-                #expect(presentation.blocksPlayback)
-                // §8.5: hiding is a map-only change and the copy has to say so.
-                #expect(presentation.status?.title.key == "ios.journey.stillSaved")
-                #expect(presentation.status?.detail?.key == "ios.journey.hiddenDetail")
-            }
+            let presentation = JourneyPresentationResolver.selected(
+                train: Self.train(visible: false), route: route, phase: nil)
+            #expect(presentation.primaryAction == .showOnMap, "\(route)")
+            // §8.5: hiding is a map-only change and the copy has to say so.
+            #expect(presentation.status?.title.key == "ios.journey.stillSaved")
+            #expect(presentation.status?.detail?.key == "ios.journey.hiddenDetail")
         }
-    }
-
-    @Test("Playback outranks the ordinary journey actions")
-    func playbackOutranksNormal() {
-        let normal = JourneyPresentationResolver.selected(
-            train: Self.train(), route: .resolved, phase: nil)
-        #expect(normal.primaryAction == .locate)
-        let playing = JourneyPresentationResolver.selected(
-            train: Self.train(), route: .resolved,
-            phase: .playing(progress: 0.1, isPaused: false))
-        #expect(playing.primaryAction == .pause)
-        #expect(!playing.secondaryActions.contains(.duplicate))
     }
 
     @Test("visible == nil and visible == true are both shown")
@@ -269,8 +184,6 @@ struct JourneyPresentationResolverTests {
             ).primaryAction
         }
         #expect(primary(.resolved, nil) == .locate)
-        #expect(primary(.resolved, .playing(progress: 0, isPaused: false)) == .pause)
-        #expect(primary(.resolved, .playing(progress: 0, isPaused: true)) == .resume)
         #expect(primary(.resolved, nil, visible: false) == .showOnMap)
         #expect(primary(.needsReview(reason: "x"), nil) == .repairRoute)
         #expect(primary(.unavailable(reason: "x"), nil) == .rebuildRoute)
@@ -292,7 +205,6 @@ struct JourneyPresentationResolverTests {
         let presentation = JourneyPresentationResolver.selected(
             train: Self.train(), route: .resolved, phase: nil)
         #expect(presentation.status == nil)
-        #expect(!presentation.blocksPlayback)
         // §3.2's scan order: date is the eyebrow, the train number is the title.
         #expect(presentation.eyebrow == .value("2026-07-26"))
         #expect(presentation.title == .value("踊り子1号"))
@@ -347,7 +259,6 @@ struct JourneyPresentationResolverTests {
         #expect(presentation.subtitle?.key == "ios.journey.routeAffectedSection")
         #expect(presentation.subtitle?.params["section"] == .string("大船 → 藤沢"))
         #expect(presentation.status?.detail?.key == "status.routeNoPath")
-        #expect(presentation.blocksPlayback)
     }
 
     // MARK: - §11.2 localization keys, not English
@@ -435,7 +346,6 @@ struct JourneyPresentationResolverTests {
             phase: .importing(completed: 1, total: 4))
         #expect(known.subtitle?.key == "ios.journey.progress")
         #expect(known.subtitle?.params["total"] == .number(4))
-        #expect(known.blocksPlayback)
     }
 
     @Test("An import failure says nothing was imported")
@@ -477,11 +387,10 @@ struct JourneyPresentationResolverTests {
         let route = status.journeyRouteState(reason: "大船 → 藤沢")
         #expect(route == .needsReview(reason: "大船 → 藤沢"))
         let presentation = JourneyPresentationResolver.selected(train: Self.train(), route: route, phase: nil)
-        #expect(presentation.blocksPlayback)
         #expect(presentation.subtitle == .value("大船 → 藤沢"))
     }
 
-    @Test("The production status bridge unblocks playback only for a whole route")
+    @Test("The production status bridge agrees with the resolver for every status")
     func derivationAndResolverAgree() {
         let statuses: [RideRouteStatus] = [
             .unknown, .resolving, .pendingConfirmation, .noRoute,
@@ -491,7 +400,6 @@ struct JourneyPresentationResolverTests {
         for status in statuses {
             let presentation = JourneyPresentationResolver.selected(
                 train: Self.train(), route: status.journeyRouteState(), phase: nil)
-            #expect(presentation.blocksPlayback == status.blocksPlayback)
             #expect(presentation.prominentActions.count <= 1)
         }
     }

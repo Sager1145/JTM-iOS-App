@@ -32,7 +32,10 @@ final class StationPickerSearchController {
         var companyName: String? = nil
     }
 
-    private(set) var output = StationSearchResult()
+    private(set) var outputRevision = 0
+    private(set) var output = StationSearchResult() {
+        didSet { outputRevision &+= 1 }
+    }
     /// Best engine match per station source code, from the same response as `output`.
     private(set) var matches: [String: SearchMatch] = [:]
 

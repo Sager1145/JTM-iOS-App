@@ -3,29 +3,23 @@ import UIKit
 
 /// Names, writes and retires every file the app hands to the share sheet.
 ///
-/// There used to be three: the statistics composer's `SharePNGWriter`, which
-/// retired its old files; the journey poster, which wrote
+/// There used to be two: the statistics composer's `SharePNGWriter`, which
+/// retired its old files; and the journey poster, which wrote
 /// `rail-journey-<UUID>.png` on every render (each kind switch, language
-/// change or retry) and never removed one; and the video exporter, which
-/// cleaned up after itself within a session but not files a previous launch
-/// left behind (audit A19). This is the one place a share file is named, so
-/// it is also the one place they are cleaned up:
+/// change or retry) and never removed one. This is the one place a share
+/// file is named, so it is also the one place they are cleaned up:
 ///
 /// - files of a kind from an earlier launch are removed on the next write of
 ///   that kind;
 /// - an image superseded by a newer render of the same kind is removed when
 ///   the newer one lands — the preview keeps its `UIImage`, and the file only
 ///   exists for the share sheet, which is only offered the newest.
-///
-/// Video is named here but written by `AVAssetWriter`; the exporter keeps its
-/// own rules for retiring a film in flight.
 enum ShareArtifactWriter {
     enum Kind: String, CaseIterable, Sendable {
         case journey = "rail-journey"
         case statistics = "rail-statistics"
-        case video = "RailMap"
 
-        var fileExtension: String { self == .video ? "mp4" : "png" }
+        var fileExtension: String { "png" }
     }
 
     private static let sessionStarted = Date()
@@ -47,7 +41,6 @@ enum ShareArtifactWriter {
     static func writePNG(_ image: UIImage, kind: Kind, to destination: URL? = nil) async -> URL? {
         let url = destination ?? reserveURL(for: kind)
         let superseded = destination == nil ? latest[kind] : nil
-        nonisolated(unsafe) let image = image
         let written = await Task.detached(priority: .userInitiated) { () -> Bool in
             guard let data = image.pngData() else { return false }
             do {

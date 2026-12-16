@@ -9,6 +9,7 @@ struct ServiceRangeEditorView: View {
     let leg: JourneyServiceSections.Leg?
     @State private var fromIndex: Int
     @State private var toIndex: Int
+    @State private var selection: (ids: [String], names: [String], operators: [String])?
     @State private var linesText: String
     @State private var operatorsText: String
     @State private var number: String
@@ -40,6 +41,11 @@ struct ServiceRangeEditorView: View {
         _number = State(initialValue: leg?.info.number ?? "")
         _name = State(initialValue: leg?.info.name ?? "")
         _usesRecordedRange = State(initialValue: leg == nil)
+    }
+
+    private var selectedIDs: [String]? {
+        guard selection?.names == lines, selection?.operators == operators else { return nil }
+        return selection?.ids
     }
 
     private var stopChoices: [Int] { Array(train.stops.indices) }
@@ -79,12 +85,14 @@ struct ServiceRangeEditorView: View {
                             Text(station(at: index)).tag(index)
                         }
                     }
+                    .pickerStyle(.navigationLink)
                     .accessibilityIdentifier("rideEditorServiceFrom")
                     Picker(localization.text("ios.editor.toStation"), selection: $toIndex) {
                         ForEach(stopChoices.filter { $0 > fromIndex }, id: \.self) { index in
                             Text(station(at: index)).tag(index)
                         }
                     }
+                    .pickerStyle(.navigationLink)
                     .accessibilityIdentifier("rideEditorServiceTo")
                 }
             }
@@ -92,9 +100,10 @@ struct ServiceRangeEditorView: View {
                 NavigationLink {
                     EditorLineSearchView(
                         region: Region.resolved(train), lineNames: lines, operatorNames: operators,
-                        selectedLineIDs: [],
+                        selectedLineIDs: Set(selectedIDs ?? []),
                         stationCodes: selectedStationCodes
-                    ) { _, names, operatorNames in
+                    ) { ids, names, operatorNames in
+                        selection = (ids, names, operatorNames)
                         linesText = names.joined(separator: ", ")
                         operatorsText = operatorNames.joined(separator: ", ")
                     }
@@ -102,6 +111,12 @@ struct ServiceRangeEditorView: View {
                     LabeledContent(localization.text("ios.editor.searchLines"),
                                    value: lines.joined(separator: " · "))
                 }
+                Button(localization.text("ios.editor.automaticRoute")) {
+                    linesText = ""
+                    operatorsText = ""
+                    selection = ([], [], [])
+                }
+                .accessibilityIdentifier("rideEditorAutomaticRoute")
                 EditorTextField(title: localization.text("ios.editor.lineNames"),
                                 text: $linesText,
                                 prompt: localization.text("ios.editor.onePerComma"))
@@ -121,14 +136,15 @@ struct ServiceRangeEditorView: View {
             if leg != nil {
                 Section {
                     Button(localization.text("ios.editor.clearSectionService"), role: .destructive) {
-                        apply(RouteSectionServiceInfo())
+                        apply(RouteSectionServiceInfo(), ids: [])
                         dismiss()
                     }
                 }
             }
         }
+        .tripEntryForm()
         .navigationTitle(localization.text("ios.editor.sectionService"))
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
         .toolbar {
             RailEditingToolbar(
                 cancelTitle: nil,
@@ -137,19 +153,19 @@ struct ServiceRangeEditorView: View {
                 onConfirm: {
                     apply(
                         RouteSectionServiceInfo(lineNames: lines, operatorNames: operators,
-                                                number: number, name: name))
+                                                number: number, name: name), ids: selectedIDs)
                     dismiss()
                 })
         }
     }
 
-    private func apply(_ info: RouteSectionServiceInfo) {
+    private func apply(_ info: RouteSectionServiceInfo, ids: [String]?) {
         if !usesRecordedRange, let leg {
             train = RouteSectionServiceEditing.applying(info, to: train,
-                fromSectionIndex: leg.fromSectionIndex, toSectionIndex: leg.toSectionIndex)
+                fromSectionIndex: leg.fromSectionIndex, toSectionIndex: leg.toSectionIndex, selectedLineIDs: ids)
         } else {
             train = RouteSectionServiceEditing.applying(info, to: train,
-                fromStopIndex: fromIndex, toStopIndex: toIndex)
+                fromStopIndex: fromIndex, toStopIndex: toIndex, selectedLineIDs: ids)
         }
     }
 

@@ -7,6 +7,24 @@ struct StationNameFieldsTests {
         try .init(data: Data(#"{"sourceLanguage":"en","version":"1.0","strings":{}}"#.utf8))
     }
 
+    @Test func japaneseDisplayPrefersOperatorSpellingAndLimitsFallbackToEnglish() throws {
+        var localization = Localization(
+            catalog: try emptyCatalog(), language: .en,
+            stationReadings: .init(country: "JP", byCode: [
+                "009187": .init(romaji: "Fukudaimae", en: "Fukuoka University"),
+                "010173": .init(romaji: "Ōmura-Sharyō-Kichi", en: ""),
+                "010138": .init(zhHant: "那覇機場", zhHans: "那霸机场", en: "Naha Airport"),
+            ]))
+        #expect(localization.stationName("福大前", code: "009187") == "Fukuoka University")
+        #expect(localization.placeName("大村車両基地", code: "010173") == "Ōmura-Sharyō-Kichi")
+        #expect(localization.stationName("上道") == "上道")
+        localization.setLanguage("zh-Hans")
+        #expect(localization.stationName("那覇空港", code: "010138") == "那霸机场")
+        #expect(localization.stationName("大村車両基地", code: "010173") == "大村車両基地")
+        localization.setLanguage("ja")
+        #expect(localization.stationName("福大前", code: "009187") == "福大前")
+    }
+
     @Test("Details retain every stored name with all map reading switches off",
           arguments: Localization.Language.allCases)
     func allNames(_ language: Localization.Language) throws {

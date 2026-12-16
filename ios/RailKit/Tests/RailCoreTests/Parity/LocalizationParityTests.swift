@@ -408,6 +408,12 @@ struct LocalizationParityTests {
         localization.setLanguage("en")
         for item in fixture.countries {
             localization.setCountry(item.input)
+            if let input = item.input, ["kr", "cn"].contains(input) {
+                // Retired regions: the fixture's JavaScript accepts them,
+                // this build does not, and the answer is Japan's copy.
+                #expect(localization.country == "jp", "setCountry(\(input)) retired")
+                continue
+            }
             #expect(
                 (localization.country == item.input) == item.accepted,
                 "setCountry(\(String(describing: item.input)))")
@@ -426,8 +432,14 @@ struct LocalizationParityTests {
         localization.setLanguage("zh-Hant")
         let supported = Set(Localization.supportedCountries)
         let acceptedFixtureCountries = Set(fixture.countries.filter(\.accepted).compactMap(\.input))
+            .intersection(supported)
         #expect(acceptedFixtureCountries == supported)
-        let variantCountries = Set(fixture.variantKeys.map(\.country))
+        // Retired-region rows (kr, cn) describe a dataset that no longer
+        // ships; the mx fallback row keeps the Cartesian shape intact.
+        let variantRows = fixture.variantKeys.filter {
+            supported.contains($0.country) || $0.country == "mx"
+        }
+        let variantCountries = Set(variantRows.map(\.country))
         let fallbackCountries = variantCountries.subtracting(supported)
         // One unsupported-country probe accompanies every supported country.
         // Verify the full Cartesian coverage, not merely a smaller row count.
@@ -438,8 +450,8 @@ struct LocalizationParityTests {
         let expectedCountries = supported.union(fallbackCountries)
         #expect(variantCountries == expectedCountries)
         #expect(catalog.strings.count == fixture.catalog.keyCount)
-        #expect(fixture.variantKeys.count == fixture.catalog.keyCount * (supported.count + 1))
-        let rowsByKey = Dictionary(grouping: fixture.variantKeys, by: \.key)
+        #expect(variantRows.count == fixture.catalog.keyCount * (supported.count + 1))
+        let rowsByKey = Dictionary(grouping: variantRows, by: \.key)
         #expect(Set(rowsByKey.keys) == Set(catalog.strings.keys))
         for (key, rows) in rowsByKey {
             #expect(rows.count == expectedCountries.count, "\(key): one row per country")
@@ -447,7 +459,7 @@ struct LocalizationParityTests {
         }
 
         let fellBack = 0
-        for item in fixture.variantKeys {
+        for item in variantRows {
             localization.setCountry(item.country)
             // The resolved key, checked against catalog membership rather than
             // against a second copy of the rule.
@@ -475,11 +487,12 @@ struct LocalizationParityTests {
         _ = fellBack
     }
 
-    @Test("tc reads the same in all four languages under all six countries")
+    @Test("tc reads the same in all four languages under all supported countries")
     func countryVariantValues() throws {
         let fixture = try Self.fixture()
         var localization = Localization(catalog: try Self.catalog())
-        for item in fixture.tc {
+        let supported = Set(Localization.supportedCountries)
+        for item in fixture.tc where supported.contains(item.country) || item.country == "mx" {
             localization.setLanguage(item.lang)
             localization.setCountry(item.country)
             let expected = try #require(item.value)
@@ -490,23 +503,23 @@ struct LocalizationParityTests {
     }
 
     /// The remaining gap the fallback covers, named so a reader knows it is a
-    /// gap. Korea now declares its title, train-type hint and package body, but
-    /// not the general app hint. That is what the JavaScript does today and
+    /// gap. Macao declares its title but not the general app hint, so the
+    /// base copy is served. That is what the JavaScript does today and
     /// therefore what the port does; it is listed here because "the fallback
     /// works" and "the copy is missing" look identical from inside the test.
-    @Test("a missing Korean app hint falls back to the Japanese copy")
+    @Test("a missing Macao app hint falls back to the Japanese copy")
     func documentedVariantGaps() throws {
         let catalog = try Self.catalog()
         var localization = Localization(catalog: catalog)
         localization.setLanguage("en")
         let key = "app.hint"
-        #expect(!catalog.contains(key + ".kr"), "\(key).kr")
-        localization.setCountry("kr")
-        let korean = localization.t(key)
+        #expect(!catalog.contains(key + ".mo"), "\(key).mo")
+        localization.setCountry("mo")
+        let macao = localization.t(key)
         localization.setCountry("jp")
         #expect(
-            Self.identical(korean, localization.t(key)),
-            "\(key) under Korea is the Japanese copy")
+            Self.identical(macao, localization.t(key)),
+            "\(key) under Macao is the Japanese copy")
     }
 
     // MARK: - Language switching
@@ -604,7 +617,7 @@ struct LocalizationParityTests {
         let expected: [(String, String?, String)] = [
             ("lower case is folded up", "tw", "TW"),
             ("as is a mixed one", "Hk", "HK"),
-            ("an already-upper code is kept", "KR", "KR"),
+            ("an already-upper code is kept", "MO", "MO"),
             ("Japan is not in the set, and is the default anyway", "jp", "JP"),
             ("nor is anything unknown", "zz", "JP"),
             ("an empty country is Japan", "", "JP"),
@@ -706,7 +719,8 @@ struct LocalizationParityTests {
                     localization.t(item.key, item.params?.mapValues(\.param)), item.value),
                 "t(\(item.key), …) in \(item.lang)")
         }
-        for item in fixture.synthetic.variants {
+        for item in fixture.synthetic.variants
+        where !["kr", "cn"].contains(item.country) {
             localization.setLanguage(item.lang)
             localization.setCountry(item.country)
             let expected = try #require(item.value)

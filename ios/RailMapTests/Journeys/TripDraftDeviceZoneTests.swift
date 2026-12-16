@@ -13,7 +13,7 @@ struct TripDraftDeviceZoneTests {
         "GMT", "Asia/Tokyo", "America/Los_Angeles", "Europe/London", "America/New_York",
         "Pacific/Kiritimati", "Asia/Kathmandu", "America/St_Johns",
     ]
-    private static let regions: [Region] = [.jp, .tw, .hk, .mo, .kr]
+    private static let regions: [Region] = [.jp, .tw, .hk, .mo]
     private static let days = ["2026-08-27", "2026-03-08", "2026-03-29", "2026-10-25", "2026-11-01"]
 
     private struct Variant {
@@ -176,10 +176,10 @@ struct TripDraftDeviceZoneTests {
     }
 
     @Test func aNewTripStartsOnTheRegionsToday() {
-        // 2026-08-27T15:30:00Z: 00:30 on the 28th in Japan and Korea, 23:30 on the 27th elsewhere.
+        // 2026-08-27T15:30:00Z: 00:30 on the 28th in Japan, 23:30 on the 27th elsewhere.
         let now = Date(timeIntervalSince1970: 1_787_844_600)
         let expected: [Region: String] = [
-            .jp: "2026-08-28", .kr: "2026-08-28", .tw: "2026-08-27", .hk: "2026-08-27", .mo: "2026-08-27",
+            .jp: "2026-08-28", .tw: "2026-08-27", .hk: "2026-08-27", .mo: "2026-08-27",
         ]
         for zone in Self.deviceZones {
             withPhoneTimeZone(zone) {
@@ -195,7 +195,7 @@ struct TripDraftDeviceZoneTests {
     }
 
     @Test func changingTheRegionKeepsTheWallClock() {
-        let pairs: [(Region, Region)] = [(.jp, .tw), (.tw, .jp), (.kr, .hk), (.mo, .jp)]
+        let pairs: [(Region, Region)] = [(.jp, .tw), (.tw, .jp), (.hk, .jp), (.mo, .jp)]
         for zone in Self.deviceZones {
             withPhoneTimeZone(zone) {
                 for (from, to) in pairs {

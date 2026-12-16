@@ -877,43 +877,9 @@ public enum RegistryIdentityLookup {
         }
     }
 
-    /// True when this task or the process has a lookup or phase provider installed.
-    public static var lookupInstalled: Bool {
-        if testOverride != nil { return true }
-        lock.lock()
-        defer { lock.unlock() }
-        return provider != nil || phaseProvider != nil
-    }
-
-    /// Retained for source compatibility. Missing-lookup solves are tolerated under a test runner, so this is a no-op.
-    @_spi(Testing) public static func permitMissingLookup() {}
-
-    @_spi(Testing) public static var missingLookupPermitted: Bool { runningUnderTestRunner }
-
-    /// True when the process is hosted by XCTest or swift-testing.
-    static let runningUnderTestRunner: Bool = {
-        let env = ProcessInfo.processInfo.environment
-        if env["XCTestConfigurationFilePath"] != nil || env["XCTestBundlePath"] != nil
-            || env["XCTestSessionIdentifier"] != nil || env["SWT_ENABLE_EXPERIMENTAL_CONSOLE_OUTPUT"] != nil {
-            return true
-        }
-        if NSClassFromString("XCTestCase") != nil { return true }
-        let name = ProcessInfo.processInfo.processName.lowercased()
-        return name.contains("xctest") || name.contains("swiftpm-testing-helper")
-            || name.hasSuffix("pm-testing-helper")
-    }()
-
     /// True when a solve should report that no lookup is installed.
     public static func shouldNoteUninstalledLookup(installed: Bool, permitted: Bool) -> Bool {
         !installed && !permitted
-    }
-
-    static func noteUninstalledLookup(_ context: String) {
-        guard shouldNoteUninstalledLookup(installed: lookupInstalled, permitted: runningUnderTestRunner) else { return }
-        #if DEBUG
-        assertionFailure(
-            "Solving \(context) without RegistryIdentityLookup.install().")
-        #endif
     }
 
     /// Waits until the region is ready or unavailable. A region that is already settled returns immediately.

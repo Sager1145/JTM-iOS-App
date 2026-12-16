@@ -71,7 +71,7 @@ struct DataManagerView: View {
             dangerSection
         }
         .navigationTitle(localization.text("nav.dataLibrary", fallback: "Data Library"))
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
         .task(id: exportAction) {
             guard let action = exportAction else { return }
             defer { exportAction = nil }
@@ -91,7 +91,7 @@ struct DataManagerView: View {
             catch { }
         }
         .overlay {
-            if exportAction != nil { ProgressView().padding().background(.regularMaterial, in: Capsule()) }
+            if exportAction != nil { ProgressView().padding().railGlass(in: Capsule()) }
         }
         .fileExporter(
             isPresented: isPresented(.exportFile),
@@ -124,7 +124,7 @@ struct DataManagerView: View {
                         .font(.title2)
                         .foregroundStyle(.tint)
                         .frame(width: RailSize.touch, height: RailSize.touch)
-                        .background(Color.accentColor.opacity(0.1), in: Circle())
+                        .background(RailPalette.accent.opacity(0.1), in: Circle())
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: RailSpacing.labelValueGap) {
                         Text(sourceTitle).font(.headline)
@@ -321,7 +321,7 @@ struct DataManagerView: View {
             isPresented: $confirmReloadAll, titleVisibility: .visible
         ) {
             Button(localization.text("ios.reloadAll.confirm", fallback: "Repair")) {
-                Task { await riddenRoutes.reloadAll(mode: .repair) }
+                Task { await riddenRoutes.reloadAll(mode: .repair, trains: itineraries.loaded?.trains ?? []) }
             }
             .accessibilityIdentifier("reloadAllConfirm")
         } message: {
@@ -347,61 +347,22 @@ struct DataManagerView: View {
 
     @ViewBuilder
     private var availabilitySection: some View {
-        if let network {
-            Section {
-                switch network.state {
-                case .idle:
-                    HStack(spacing: RailSpacing.s8) {
-                        ProgressView()
-                        Text(
-                            localization.text(
-                                "data.packageLoading", params: ["region": .string(
-                                    Region.enabledOrdered.map(regionName).joined(separator: "・"))]))
-                    }
-                case .loading(let pending):
-                    HStack(spacing: RailSpacing.s8) {
-                        ProgressView()
-                        // Named, because the five packages differ by three
-                        // orders of magnitude and "still loading" says nothing
-                        // about which one is holding the map up.
-                        Text(
-                            localization.text(
-                                "data.packageLoading", params: ["region": .string(
-                                    pending.map(regionName).joined(separator: "・"))]))
-                    }
-                case .loaded(let regions, let failures, _):
-                    ForEach(regions) { load in
-                        Label(
-                            localization.text(
-                                "data.packageReady", params: [
-                                    "region": .string(regionName(load.region)),
-                                    "count": .number(Double(load.lineCount)),
-                                ]),
-                            systemImage: "checkmark.circle")
-                    }
-                    // One package missing blocks that region's MAP. It does
-                    // not block the records, and it does not block the other
-                    // four regions either — which is the difference between a
-                    // degraded app and a broken one.
-                    ForEach(failures) { failure in
-                        DataErrorCard(
-                            title: localization.text(
-                                "data.packageMissingTitle", params: ["region": .string(regionName(failure.region))]),
-                            detail: [
-                                localization.text("data.packageMissingImpact"),
-                                failure.message,
-                            ].joined(separator: "\n"),
-                            kept: localization.text("data.packageMissingKept"))
-                    }
-                    if !failures.isEmpty {
-                        Button(localization.text("data.packageRetry")) {
-                            network.loadAll()
-                        }
-                    }
+        Section {
+            ForEach(Region.enabledOrdered) { region in
+                let stem = RailPackStore.stem(for: region.code) ?? region.code
+                let hasPack = Bundle.main.url(forResource: stem, withExtension: "railpack") != nil
+                if hasPack {
+                    Label(regionName(region), systemImage: "checkmark.circle")
+                } else {
+                    DataErrorCard(
+                        title: localization.text(
+                            "data.packageMissingTitle", params: ["region": .string(regionName(region))]),
+                        detail: localization.text("data.packageMissingImpact"),
+                        kept: localization.text("data.packageMissingKept"))
                 }
-            } header: {
-                Text(localization.text("data.availability"))
             }
+        } header: {
+            Text(localization.text("data.availability"))
         }
     }
 
@@ -559,21 +520,15 @@ struct DataManagerView: View {
             Text(
                 localization.text(
                     "data.deleteAllScope", params: ["region": .string(regionName), "count": .number(Double(trainCount))])
-                    + "\n" + localization.text("data.deleteAllRecovery")
-                    + (hasHiddenRegionTrips ? "\n" + localization.text("data.hiddenRegionKept") : ""))
+                    + "\n" + localization.text("data.deleteAllRecovery"))
         }
     }
 
     // MARK: - the sentences the hero says
 
-    /// Journeys the reader can see; hidden disabled-region journeys are kept by
-    /// every bulk operation and are not counted as replaced or deleted.
+    /// Journeys in the working set.
     private var trainCount: Int {
-        itineraries.loaded?.trains.reduce(0) { $0 + (Region.resolved($1).isEnabled ? 1 : 0) } ?? 0
-    }
-
-    private var hasHiddenRegionTrips: Bool {
-        itineraries.loaded?.trains.contains { !Region.resolved($0).isEnabled } == true
+        itineraries.loaded?.trains.count ?? 0
     }
 
     private func regionName(_ region: Region) -> String {

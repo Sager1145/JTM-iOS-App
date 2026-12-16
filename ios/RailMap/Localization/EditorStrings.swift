@@ -680,13 +680,6 @@ enum EditorStrings {
             .zhHant: "查看路徑約束", .zhHans: "查看路径约束", .ja: "経路の制約を見る",
             .en: "View route constraints",
         ],
-        // §8.4: a solve in flight must not let playback or a video export start.
-        "ios.route.playbackBlocked": [
-            .zhHant: "路線就緒前無法開始回放或影片輸出。",
-            .zhHans: "路线就绪前无法开始回放或视频导出。",
-            .ja: "経路が揃うまで再生と動画書き出しは開始できません。",
-            .en: "Playback and video export cannot start until the route is ready.",
-        ],
         "ios.route.rebuildTakesTime": [
             .zhHant: "求解會在背景進行，完成後地圖會自動更新。",
             .zhHans: "求解会在后台进行，完成后地图会自动更新。",
@@ -718,6 +711,35 @@ enum EditorStrings {
             .zhHans: "这趟行程跨日。24:00 以上的时刻属于隔天，例如 25:10 是隔天 01:10，数据里保留原始写法。",
             .ja: "この乗車は日をまたぎます。24 時以降の時刻は翌日を表し（25:10 は翌日 01:10）、データは元の表記のまま保持します。",
             .en: "This journey crosses midnight. Times past 24:00 are the next day — 25:10 is 01:10 tomorrow — and the record keeps the original spelling.",
+        ],
+        "ios.detail.autoPasses": [
+            .zhHant: "自動補全通過站", .zhHans: "自动补全通过站", .ja: "通過駅を自動補完", .en: "Show all pass-throughs",
+        ],
+        "ios.detail.inferredPasses": [
+            .zhHant: "依路線推算的通過站以 レ 標示，不會更改行程。", .zhHans: "按线路推算的通过站以 レ 标记，不会更改行程。",
+            .ja: "経路から推定した通過駅をレで表示します。記録は変更されません。",
+            .en: "レ marks pass-throughs inferred from the route. Your saved journey stays unchanged.",
+        ],
+        "ios.editor.automaticRoute": [
+            .zhHant: "恢復自動識別線路", .zhHans: "恢复自动识别线路",
+            .ja: "経路の自動判定に戻す", .en: "Use automatic routing",
+        ],
+        "ios.detail.tiedRoutes": [
+            .zhHant: "以下兩條路徑長度接近，請在編輯行程時確認。", .zhHans: "以下两条路径长度接近，请在编辑行程时确认。",
+            .ja: "距離の近い経路が2つあります。編集画面で経路を確認してください。",
+            .en: "Two routes have similar lengths. Review the route in the journey editor.",
+        ],
+        "ios.detail.partialPasses": [
+            .zhHant: "僅補全已確認路段的通過站（レ）。其他路段保留原始車站。",
+            .zhHans: "仅补全已确认路段的通过站（レ）。其他路段保留原始车站。",
+            .ja: "経路が確定した区間のみ通過駅（レ）を追加しました。他の区間は記録どおりです。",
+            .en: "Only confirmed sections show inferred passes (レ). Other sections keep their recorded stations.",
+        ],
+        "ios.detail.noExtraPasses": [
+            .zhHant: "未找到可補全的通過站。", .zhHans: "未找到可补全的通过站。", .ja: "追加できる通過駅はありません。", .en: "No additional pass-throughs found.",
+        ],
+        "ios.detail.overnightStation": [
+            .zhHant: "跨日後首個停靠站", .zhHans: "跨日后首个停靠站", .ja: "日付が変わって最初の停車駅", .en: "First stop after midnight",
         ],
         "ios.detail.nextDay": [
             .zhHant: "隔天", .zhHans: "隔天", .ja: "翌日", .en: "Next day",

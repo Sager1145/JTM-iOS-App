@@ -113,7 +113,17 @@ extension AppLocalization {
         _ params: [String: Localization.Param]? = nil,
         fallback: String? = nil
     ) -> String {
-        countryText(key, params: params, fallback: fallback)
+        if language == .en, key == "ios.journey.daySummary" || key == "ios.journey.listSummary" {
+            var summary = countryText(key, params: params, fallback: fallback)
+            if case .number(1)? = params?["journeys"] {
+                summary = summary.replacingOccurrences(of: " journeys", with: " journey")
+            }
+            if case .number(1)? = params?["days"] {
+                summary = summary.replacingOccurrences(of: " days", with: " day")
+            }
+            return summary
+        }
+        return countryText(key, params: params, fallback: fallback)
     }
 
     /// Resolves one string the presentation layer left unresolved.

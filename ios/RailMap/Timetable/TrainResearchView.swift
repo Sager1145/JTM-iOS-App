@@ -47,14 +47,18 @@ struct TrainResearchView: View {
             let calls = trip.stops.map { stop in
                 "\(stop.station.name) [\(stop.callType)]: arrival \(stop.arrivalTime ?? "unpublished") / departure \(stop.departureTime ?? "unpublished")"
             }.joined(separator: "\n")
+            let byID = Dictionary(trip.stops.map { ($0.station.id, $0.station.name) },
+                                  uniquingKeysWith: { first, _ in first })
+            let bySequence = Dictionary(trip.stops.map { ($0.sequence, $0.station.name) },
+                                        uniquingKeysWith: { first, _ in first })
             let lines = trip.lineSegments.map { segment in
-                let from = trip.stops.first { $0.station.id == segment.fromStationID }?.station.name
-                let to = trip.stops.first { $0.station.id == segment.toStationID }?.station.name
+                let from = byID[segment.fromStationID]
+                let to = byID[segment.toStationID]
                 return "\(from ?? segment.fromStationID) → \(to ?? segment.toStationID): \(segment.lineName)"
             }.joined(separator: "\n")
             let operators = trip.operatorSegments.map { segment in
-                let from = trip.stops.first { $0.sequence == segment.fromSequence }?.station.name
-                let to = trip.stops.first { $0.sequence == segment.toSequence }?.station.name
+                let from = bySequence[segment.fromSequence]
+                let to = bySequence[segment.toSequence]
                 return "\(from ?? "unpublished") → \(to ?? "unpublished"): \(segment.displayName)"
             }.joined(separator: "\n")
             let citations = sources.map { "\($0.publisher): \($0.urlOrLocator)" }.joined(separator: "\n")
@@ -137,7 +141,7 @@ struct TrainResearchView: View {
         }
         .navigationTitle(text(trip == nil ? "researchTitle" : "researchCheckTitle",
                               fallback: trip == nil ? "Ask ChatGPT about a train" : "Check published timetable"))
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
         .task { if auth.isSignedIn { run { try await loadModels() } } }
         .onDisappear { cancel() }
         .onChange(of: auth.isSignedIn) { _, signedIn in

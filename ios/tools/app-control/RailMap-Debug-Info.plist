@@ -1,10 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Debug configuration only (INFOPLIST_FILE[Debug] of the RailMap target):
-     registers the test control channel's URL scheme. Release has no
-     INFOPLIST_FILE, so the scheme never ships. See ios/tools/app-control.py. -->
+     registers the test control channel's URL scheme. Release uses RailMap-Info.plist, so the scheme never ships. See ios/tools/app-control.py. -->
 <plist version="1.0">
 <dict>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>RailMap JSON</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array><string>public.json</string></array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>JTMBuildCommit</key>
 	<string>$(JTM_BUILD_COMMIT)</string>
 	<key>CFBundleURLTypes</key>

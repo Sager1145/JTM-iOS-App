@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// > `Data Library` 是数据所有权与迁移任务，从 Journeys/Passport 顶部的数据库
 /// > 按钮进入。`Settings` 是全局偏好，从顶部头像/齿轮入口进入。
-/// > Tab Bar 不放 `Editor`、`Playback`、`Import` 等临时任务。
+/// > Tab Bar 不放 `Editor`、`Import` 等临时任务。
 ///
 /// The distinction is not about frequency. Both of these are *tasks*: the
 /// reader arrives with something to do, does it, and leaves. A tab is a place
@@ -48,7 +48,7 @@ enum UtilityDestination: String, Identifiable, CaseIterable {
 // the Utility entry in the same place on every primary workspace, and the
 // resident sheet's header IS that place — a `.topBarTrailing` toolbar item
 // would have to belong to a navigation bar the sheet layout does not have.
-// `RailWorkspaceView.destinationMenu(for:)` builds the same menu, off the same
+// `RailWorkspaceView.panelActions(for:)` builds the same menu, off the same
 // `UtilityDestination` cases above, where the reader can actually reach it.
 
 /// A Utility destination, presented over whichever workspace opened it.
@@ -80,7 +80,6 @@ struct UtilityDestinationView: View {
                         appearance: $appearance,
                         network: network,
                         controller: controller,
-                        itineraries: itineraries,
                         library: library)
                 }
             }

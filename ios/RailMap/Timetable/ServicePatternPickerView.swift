@@ -1,11 +1,11 @@
 import RailCore
+import RailPresentation
 import SwiftUI
 
 /// Browse exact timetable occurrences and route-pattern knowledge from the
 /// ride editor. A selected occurrence retains its date, direction, and source;
 /// route patterns keep their explicit direction choice.
 struct ServicePatternPickerView: View {
-    @Environment(\.dismiss) private var dismiss
     let region: String
     @Environment(AppLocalization.self) private var localization
     @State private var rideDate: String?
@@ -126,168 +126,162 @@ struct ServicePatternPickerView: View {
 
     var body: some View {
         let results = searchSnapshot
-        NavigationStack {
-            List {
-                Section {
-                    Button { showsDateEditor.toggle() } label: {
-                        Label(rideDate.map { pickerText("serviceDateValue", ["date": .string($0)]) }
-                              ?? localization.text("ios.editor.timetableBrowseDate"), systemImage: "calendar")
-                    }
-                    .accessibilityIdentifier("servicePatternDateEditor")
-                    if showsDateEditor {
-                        EditorDateField(
-                            title: localization.text("ios.editor.timetableBrowseDate"),
-                            date: $rideDate, region: Region(rawValue: region) ?? .jp,
-                            accessibilityID: "servicePatternDateInput")
-                        Button(localization.text("ios.editor.timetableAnyDate")) { rideDate = nil }
-                    }
-                    Text(localization.text("ios.editor.timetableSearchHelp"))
+        List {
+            Section {
+                Button { showsDateEditor.toggle() } label: {
+                    Label(rideDate.map { pickerText("serviceDateValue", ["date": .string($0)]) }
+                          ?? localization.text("ios.editor.timetableBrowseDate"), systemImage: "calendar")
+                }
+                .accessibilityIdentifier("servicePatternDateEditor")
+                if showsDateEditor {
+                    EditorDateField(
+                        title: localization.text("ios.editor.timetableBrowseDate"),
+                        date: $rideDate, region: Region(rawValue: region) ?? .jp,
+                        accessibilityID: "servicePatternDateInput")
+                    Button(localization.text("ios.editor.timetableAnyDate")) { rideDate = nil }
+                }
+                Text(localization.text("ios.editor.timetableSearchHelp"))
+                    .railText(.tertiary)
+                if showsSearchLoading {
+                    ProgressView(localization.text("ios.editor.timetableSearching"))
+                }
+                if let rideDate {
+                    Toggle(pickerText("showHistory"), isOn: $showsAllHistory)
+                        .accessibilityIdentifier("servicePatternHistoryFilter")
+                    Text(pickerText("rideDate", ["date": .string(rideDate)]))
                         .railText(.tertiary)
-                    if showsSearchLoading {
-                        ProgressView(localization.text("ios.editor.timetableSearching"))
-                    }
-                    if let rideDate {
-                        Toggle(pickerText("showHistory"), isOn: $showsAllHistory)
-                            .accessibilityIdentifier("servicePatternHistoryFilter")
-                        Text(pickerText("rideDate", ["date": .string(rideDate)]))
-                            .railText(.tertiary)
-                    } else {
-                        Text(pickerText("dateHelp"))
-                            .railText(.tertiary)
-                    }
-
-                    if region != "jp" {
-                        RailStatusLabel(kind: .warning, text: pickerText("databaseUnsupported"))
-                    }
-                    if region == "jp", let rideDate {
-                        timetableStatus(date: rideDate)
-                    }
-                    switch sources?.patternCatalog {
-                    case .missing:
-                        RailStatusLabel(kind: .warning, text: pickerText("patternCatalogMissing"))
-                    case .damaged:
-                        RailStatusLabel(kind: .warning, text: pickerText("patternCatalogDamaged"))
-                    case .loaded, .notApplicable, nil:
-                        EmptyView()
-                    }
-
-                    HStack {
-                        Menu {
-                            Button(pickerText("allCompanies")) { companyFilter = nil }
-                            ForEach(Array(results.companyIDs.enumerated()), id: \.element) { index, identifier in
-                                Button(results.companyLabels[index]) { companyFilter = identifier }
-                            }
-                        } label: {
-                            Label(companyChipTitle(companyFilter, results: results), systemImage: "building.2")
-                        }
-                        .railMenuButtonStyle()
-                        .accessibilityIdentifier("servicePatternCompanyFilter")
-
-                        Spacer()
-
-                        Menu {
-                            Button(pickerText("allLines")) { lineFilter = nil }
-                            ForEach(results.lineNames, id: \.self) { line in
-                                Button(line) { lineFilter = line }
-                            }
-                        } label: {
-                            Label(lineFilter ?? pickerText("allLines"), systemImage: "arrow.triangle.swap")
-                        }
-                        .railMenuButtonStyle()
-                        .accessibilityIdentifier("servicePatternLineFilter")
-                    }
+                } else {
+                    Text(pickerText("dateHelp"))
+                        .railText(.tertiary)
                 }
-                Section {
-                    Button { showsTrainResearch = true } label: {
-                        Label(localization.text("ios.ai.researchTitle", fallback: "Ask ChatGPT about a train"),
-                              systemImage: "sparkles")
-                    }
-                    .accessibilityIdentifier("servicePatternChatGPTQuery")
+
+                if region != "jp" {
+                    RailStatusLabel(kind: .warning, text: pickerText("databaseUnsupported"))
                 }
-                if searchSnapshotMatchesGeneration {
-                    ForEach(results.groups, id: \.name) { group in
-                        let title = results.primaryRowsArePatterns
-                            ? "\(pickerText("patternKind")) · \(group.name) · \(group.companyLabel)"
-                            : "\(group.name) · \(group.companyLabel)"
-                        Section(header: Text(title)) {
-                            ForEach(group.rows) { row in
-                                switch row {
-                                case .occurrence(let trip):
-                                    Button { select(trip) } label: { tripRow(trip) }
-                                        .disabled(!allowsResultSelection)
-                                case .pattern(let pattern):
-                                    patternRow(pattern)
-                                }
+                if region == "jp", let rideDate {
+                    timetableStatus(date: rideDate)
+                }
+                switch sources?.patternCatalog {
+                case .missing:
+                    RailStatusLabel(kind: .warning, text: pickerText("patternCatalogMissing"))
+                case .damaged:
+                    RailStatusLabel(kind: .warning, text: pickerText("patternCatalogDamaged"))
+                case .loaded, .notApplicable, nil:
+                    EmptyView()
+                }
+
+                NavigationLink {
+                    TripChoiceList(title: pickerText("allCompanies"),
+                                   values: [nil] + results.companyIDs.map(Optional.some),
+                                   selection: $companyFilter) { company in
+                        companyChipTitle(company, results: results)
+                    }
+                } label: {
+                    Label(companyChipTitle(companyFilter, results: results), systemImage: "building.2")
+                }
+                .accessibilityIdentifier("servicePatternCompanyFilter")
+                NavigationLink {
+                    TripChoiceList(title: pickerText("allLines"),
+                                   values: [nil] + results.lineNames.map(Optional.some),
+                                   selection: $lineFilter) { $0 ?? pickerText("allLines") }
+                } label: {
+                    Label(lineFilter ?? pickerText("allLines"), systemImage: "arrow.triangle.swap")
+                }
+                .accessibilityIdentifier("servicePatternLineFilter")
+            }
+            Section {
+                Button { showsTrainResearch = true } label: {
+                    Label(localization.text("ios.ai.researchTitle", fallback: "Ask ChatGPT about a train"),
+                          systemImage: "sparkles")
+                }
+                .accessibilityIdentifier("servicePatternChatGPTQuery")
+            }
+            if searchSnapshotMatchesGeneration {
+                ForEach(results.groups, id: \.name) { group in
+                    let title = results.primaryRowsArePatterns
+                        ? "\(pickerText("patternKind")) · \(group.name) · \(group.companyLabel)"
+                        : "\(group.name) · \(group.companyLabel)"
+                    Section(header: Text(title)) {
+                        ForEach(group.rows) { row in
+                            switch row {
+                            case .occurrence(let trip):
+                                Button { select(trip) } label: { tripRow(trip) }
+                                    .disabled(!allowsResultSelection)
+                            case .pattern(let pattern):
+                                patternRow(pattern)
                             }
                         }
                     }
-                    if !results.incompleteTrips.isEmpty {
-                        Section(localization.text("ios.editor.timetablePublishedDraft")) {
-                            ForEach(results.incompleteTrips) { trip in
-                                VStack(alignment: .leading, spacing: RailSpacing.s8) {
-                                    tripRow(trip)
-                                    Button(pickerText("reviewStops")) { inspectedTrip = trip }
-                                        .buttonStyle(.railTertiary)
-                                        .disabled(!allowsResultSelection)
-                                        .accessibilityIdentifier("timetableDetails-\(trip.id)")
-                                }
+                }
+                if !results.incompleteTrips.isEmpty {
+                    Section(localization.text("ios.editor.timetablePublishedDraft")) {
+                        ForEach(results.incompleteTrips) { trip in
+                            VStack(alignment: .leading, spacing: RailSpacing.s8) {
+                                tripRow(trip)
+                                Button(pickerText("reviewStops")) { inspectedTrip = trip }
+                                    .buttonStyle(.railTertiary)
+                                    .disabled(!allowsResultSelection)
+                                    .accessibilityIdentifier("timetableDetails-\(trip.id)")
                             }
                         }
                     }
-                    if !results.unknownPatterns.isEmpty {
-                        Section(pickerText("legacy")) {
-                            ForEach(results.unknownPatterns) { pattern in patternRow(pattern) }
-                        }
-                    }
-                    if !results.outsidePatterns.isEmpty {
-                        Section(pickerText("outside")) {
-                            ForEach(results.outsidePatterns) { pattern in patternRow(pattern) }
-                        }
+                }
+                if !results.unknownPatterns.isEmpty {
+                    Section(pickerText("legacy")) {
+                        ForEach(results.unknownPatterns) { pattern in patternRow(pattern) }
                     }
                 }
-                if allowsResultSelection && sources?.availability.isHardFailure != true
-                    && results.groups.isEmpty && results.incompleteTrips.isEmpty
-                    && results.unknownPatterns.isEmpty && results.outsidePatterns.isEmpty
-                {
-                    Text(sources?.isLegalZero == true
-                         ? pickerText("noServices")
-                         : pickerText("noPatterns"))
-                        .foregroundStyle(.secondary)
+                if !results.outsidePatterns.isEmpty {
+                    Section(pickerText("outside")) {
+                        ForEach(results.outsidePatterns) { pattern in patternRow(pattern) }
+                    }
                 }
             }
-            .accessibilityIdentifier("servicePatternList")
-            .navigationTitle(pickerText("title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: Text(localization.text("ios.editor.timetableSearchPrompt")))
-            .toolbar {
-                RailEditingToolbar(cancelTitle: Text(localization.text("ios.cancel", fallback: "Cancel")), onCancel: { dismiss() })
-            }
-            .task(id: "\(region):\(rideDate ?? "")") { await loadTimetable() }
-            .task(id: searchKey) { await updateSearchSnapshot() }
-            .navigationDestination(isPresented: $showsTrainResearch) {
-                TrainResearchView(region: region, query: query, rideDate: rideDate)
-            }
-            .navigationDestination(item: $inspectedTrip) { trip in
-                TimetableTripDetailView(trip: trip, onUseDraft: onSelectDraft == nil ? nil : { chosen in
-                    onSelectDate?(chosen.serviceDate)
-                    onSelectDraft?(chosen)
-                    inspectedTrip = nil
-                    dismiss()
-                })
-            }
-            .confirmationDialog(
-                pickerText("outsideConfirm"),
-                isPresented: Binding(get: { pendingSelection != nil },
-                                     set: { if !$0 { pendingSelection = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button(pickerText("confirmApply")) {
-                    guard let selection = pendingSelection else { return }
-                    apply(selection)
-                }
-                Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) { pendingSelection = nil }
+            if allowsResultSelection && sources?.availability.isHardFailure != true
+                && results.groups.isEmpty && results.incompleteTrips.isEmpty
+                && results.unknownPatterns.isEmpty && results.outsidePatterns.isEmpty
+            {
+                Text(sources?.isLegalZero == true
+                     ? pickerText("noServices")
+                     : pickerText("noPatterns"))
+                    .foregroundStyle(.secondary)
             }
         }
+        .tripEntryForm()
+        .accessibilityIdentifier("servicePatternList")
+        .navigationTitle(pickerText("title"))
+        .railInlineNavigation()
+        .railPageSearch(text: $query, prompt: Text(localization.text("ios.editor.timetableSearchPrompt")))
+        .task(id: "\(region):\(rideDate ?? "")") { await loadTimetable() }
+        .task(id: searchKey) { await updateSearchSnapshot() }
+        .navigationDestination(isPresented: $showsTrainResearch) {
+            TrainResearchView(region: region, query: query, rideDate: rideDate)
+        }
+        .navigationDestination(item: $inspectedTrip) { trip in
+            TimetableTripDetailView(trip: trip, onUseDraft: onSelectDraft == nil ? nil : { chosen in
+                onSelectDate?(chosen.serviceDate)
+                onSelectDraft?(chosen)
+                inspectedTrip = nil
+            })
+        }
+        .railPinnedBar(edge: .bottom) {
+            if let selection = pendingSelection {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(pickerText("outsideConfirm")).font(.subheadline)
+                    Text(selection.pattern.label).font(.headline)
+                    HStack {
+                        Button(localization.text("ios.cancel")) { pendingSelection = nil }
+                            .buttonStyle(.railSecondary)
+                        Spacer()
+                        Button(pickerText("confirmApply")) { apply(selection) }
+                            .buttonStyle(.railPrimary)
+                    }
+                }
+                .railActionBar()
+            }
+        }
+        .onChange(of: rideDate) { _, _ in pendingSelection = nil }
+        .onChange(of: query) { _, _ in pendingSelection = nil }
     }
 
     private func pickerText(_ key: String, _ params: [String: Localization.Param]? = nil) -> String {
@@ -311,7 +305,6 @@ struct ServicePatternPickerView: View {
     private func select(_ trip: TrainTimetableDatabase.Trip) {
         onSelectDate?(trip.serviceDate)
         onSelectTrip(trip)
-        dismiss()
     }
 
     private func select(_ pattern: TrainServicePatterns.Pattern, reversed: Bool) {
@@ -327,7 +320,6 @@ struct ServicePatternPickerView: View {
         onSelectDate?(rideDate)
         onSelect(selection.pattern, selection.reversed)
         pendingSelection = nil
-        dismiss()
     }
 
     private func row(for pattern: TrainServicePatterns.Pattern) -> some View {
@@ -394,7 +386,7 @@ struct ServicePatternPickerView: View {
             ]))
                 .railText(.tertiary)
             if let departure = trip.origin?.departureTime ?? trip.origin?.arrivalTime {
-                Text(pickerText("firstDeparture", ["time": .string(departure)])).railText(.tertiary)
+                Text(pickerText("firstDeparture", ["time": .string(JourneyTimeText.compact(departure))])).railText(.tertiary)
             }
             Text(trip.timetableEditionName).railText(.tertiary)
             if !trip.canApplyToRouteEditor {

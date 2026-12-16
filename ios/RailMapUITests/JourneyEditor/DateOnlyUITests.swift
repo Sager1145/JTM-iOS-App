@@ -1,9 +1,8 @@
 import RailPresentation
 import XCTest
 
-/// Only the date is required: a trip saved with just a day keeps both clock
-/// boxes empty when it is opened again, and a clock the reader emptied stays
-/// empty.
+/// Only existing journeys can stay untimed. A new draft needs both
+/// scheduled times, an explicit train type and a confirmed date.
 @MainActor
 final class DateOnlyUITests: XCTestCase {
     private let departureTime = "newTripDepartureTime"
@@ -15,24 +14,25 @@ final class DateOnlyUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testADateOnlyTripReopensWithBothClocksEmpty() {
+    func testANewTripNeedsBothTimesAndExplicitType() {
         let app = NewTripTimetableTestSupport.launch()
         defer { app.terminate() }
         NewTripTimetableTestSupport.setDeparture(month: "January", day: 1, year: 2024, in: app)
         assertEmpty(departureTime, in: app, "A new trip starts with no departure clock.")
         assertEmpty(arrivalTime, in: app, "A new trip starts with no arrival clock.")
 
-        saveShinagawaToOsaki(in: app)
-        reopenFirstTrip(app)
-
-        let date = app.textFields["newTripDepartureDate"]
-        NewTripTimetableTestSupport.reveal(date, in: app)
-        XCTAssertEqual(date.value as? String, "2024-01-01")
-        assertEmpty(departureTime, in: app, "A date-only trip must not gain a departure clock.")
-        assertEmpty(arrivalTime, in: app, "A date-only trip must not gain an arrival clock.")
+        pickShinagawaToOsaki(in: app)
+        let save = app.buttons["newTripSave"]
+        XCTAssertFalse(save.isEnabled)
+        NewTripTimetableTestSupport.setTime(hour: 9, minute: 30, field: "newTripDeparture", in: app)
+        XCTAssertFalse(save.isEnabled)
+        NewTripTimetableTestSupport.setTime(hour: 9, minute: 34, field: "newTripArrival", in: app)
+        XCTAssertFalse(save.isEnabled, "The default routing class is not a selected type.")
+        chooseLocal(in: app)
+        XCTAssertTrue(waitUntilSavable(save, in: app))
     }
 
-    func testAClockEmptiedOnReturnStaysEmptyAfterSaving() {
+    func testClearingDepartureDisablesSave() {
         let app = NewTripTimetableTestSupport.launch()
         defer { app.terminate() }
         NewTripTimetableTestSupport.setDeparture(month: "January", day: 1, year: 2024, in: app)
@@ -47,39 +47,26 @@ final class DateOnlyUITests: XCTestCase {
         _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
         assertEmpty(departureTime, in: app, "Emptying the box on Return unsets the clock.")
 
-        saveShinagawaToOsaki(in: app)
-        reopenFirstTrip(app)
-
-        let date = app.textFields["newTripDepartureDate"]
-        NewTripTimetableTestSupport.reveal(date, in: app)
-        XCTAssertEqual(date.value as? String, "2024-01-01", "The emptied clock's day still counts.")
-        assertEmpty(departureTime, in: app, "The emptied clock must stay empty after reopening.")
+        pickShinagawaToOsaki(in: app)
+        NewTripTimetableTestSupport.setTime(hour: 9, minute: 34, field: "newTripArrival", in: app)
+        chooseLocal(in: app)
+        XCTAssertFalse(app.buttons["newTripSave"].isEnabled)
     }
 
-    // MARK: - steps
+    private func chooseLocal(in app: XCUIApplication) {
+        let type = app.buttons["newTripTrainType"]
+        NewTripTimetableTestSupport.reveal(type, in: app)
+        type.tap()
+        let local = app.buttons["Local"]
+        XCTAssertTrue(local.waitForExistence(timeout: 5))
+        local.tap()
+    }
 
-    private func saveShinagawaToOsaki(in app: XCUIApplication) {
+    private func pickShinagawaToOsaki(in app: XCUIApplication) {
         pickStation(field: "newTripOrigin", query: "品川", code: "004095",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         pickStation(field: "newTripDestination", query: "大崎", code: "004135",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
-        let save = app.buttons["newTripSave"]
-        XCTAssertTrue(waitUntilSavable(save, in: app), "Save must enable once the route is planned.")
-        save.tap()
-        XCTAssertTrue(save.waitForNonExistence(timeout: 20))
-        // The store write is asynchronous: give it the window a reader spends
-        // looking at the saved list before the relaunch proves the disk state.
-        Thread.sleep(forTimeInterval: 1)
-    }
-
-    /// Relaunches on the same isolated store and opens its first trip in the editor.
-    private func reopenFirstTrip(_ app: XCUIApplication) {
-        app.terminate()
-        app.uiTestLaunch[.sheet] = "edit"
-        app.uiTestLaunch[.tab] = "all"
-        UITestLaunchSupport.launch(app)
-        XCTAssertTrue(app.buttons["newTripSave"].waitForExistence(timeout: 60),
-                      "The saved trip must open in the editor.")
     }
 
     private func assertEmpty(_ identifier: String, in app: XCUIApplication, _ message: String) {

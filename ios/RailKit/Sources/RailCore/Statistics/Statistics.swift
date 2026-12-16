@@ -56,7 +56,7 @@ public enum Statistics {
     /// country's rows forever.
     public static func categories(country: String) -> [Category] {
         switch country {
-        case "cn", "tw":
+        case "tw":
             return [
                 Category(mask: maskHSR, i18n: "stat.hsr"),
                 Category(mask: maskCONV, i18n: "stat.conv"),
@@ -76,14 +76,6 @@ public enum Statistics {
             ]
         case "mo":
             return [Category(mask: maskMETRO, i18n: "stat.metro")]
-        case "kr":
-            return [
-                Category(mask: maskHSR, i18n: "stat.hsr"),
-                Category(mask: maskCONV, i18n: "stat.conv"),
-                Category(mask: maskMETRO, i18n: "stat.metro"),
-                Category(mask: maskTRAM, i18n: "stat.tram"),
-                Category(mask: maskPRIV, i18n: "stat.priv"),
-            ]
         default:
             return [
                 Category(mask: maskHSR, i18n: "stat.hsr"),
@@ -114,10 +106,7 @@ public enum Statistics {
     /// station-dot classifier, so hiding a category always hides its lines and
     /// its dots together. Taiwan records no JR-style union, so its incumbent
     /// conventional railway (臺鐵, CONV-only masks) fills the slot the filter
-    /// calls "jr" — the national-railway toggle. The United States and Canada
-    /// fill it the same way, with Amtrak and VIA Rail: they are the one
-    /// intercity passenger railway each country has, which is exactly what
-    /// that toggle asks about.
+    /// calls "jr" — the national-railway toggle.
     public static func filterCategoryForMask(_ mask: Int, country: String) -> String {
         if mask & maskHSR != 0 { return "hsr" }
         if mask & maskMETRO != 0 { return "metro" }
@@ -130,7 +119,7 @@ public enum Statistics {
 
     /// The countries whose national railway is recorded as CONV rather than
     /// through a JR-style union bit. See ``filterCategoryForMask(_:country:)``.
-    static let nationalRailwayInConvSlot: Set<String> = ["tw", "cn"]
+    static let nationalRailwayInConvSlot: Set<String> = ["tw"]
 
     // MARK: - section attributes
 
@@ -322,11 +311,9 @@ public enum Statistics {
     /// bits are shared; how a country's own official codes map onto them is not.
     public static func classifySectionMask(_ props: SectionProperties, country: String) -> Int {
         switch country {
-        case "cn": return classifyCnSectionMask(props)
         case "tw": return classifyTwSectionMask(props)
         case "hk": return classifyHkSectionMask(props)
         case "mo": return maskMETRO  // Macao's whole network is one automated LRT system.
-        case "kr": return classifyKrSectionMask(props)
         default: return classifyJpSectionMask(props)
         }
     }
@@ -345,20 +332,6 @@ public enum Statistics {
         return maskCONV
     }
 
-    /// China: 1 = high speed, 2 = conventional, 3 = municipal, 4 = private.
-    /// Class 21 separates street tramways from other municipal railways;
-    /// class 31 keeps special railways out of the conventional total.
-    static func classifyCnSectionMask(_ props: SectionProperties) -> Int {
-        let code = props.institutionTypeCodeString
-        let cls = props.railwayClassCodeString
-        if code == "1" { return maskHSR }
-        if cls == "21" { return maskTRAM }
-        if cls == "31" { return maskPRIV }
-        if code == "3" { return maskMETRO }
-        if code == "4" { return maskPRIV }
-        return maskCONV
-    }
-
     static let hongKongTramOperator = "香港電車"
 
     /// Hong Kong ships one flat code pair (institution 4 / class 21) across the
@@ -369,20 +342,6 @@ public enum Statistics {
     static func classifyHkSectionMask(_ props: SectionProperties) -> Int {
         if props.operatorString == hongKongTramOperator { return maskPRIV }
         return props.lineNameString.hasPrefix("輕鐵") ? maskTRAM : maskMETRO
-    }
-
-    /// South Korea: 고속철도 / 일반철도 / 도시철도 / 경전철 / 모노레일·자기부상. Like Taiwan
-    /// the buckets are exclusive — but note the class tests come BEFORE the
-    /// institution ones, which is the opposite order to Taiwan's class 21.
-    static func classifyKrSectionMask(_ props: SectionProperties) -> Int {
-        let code = props.institutionTypeCodeString
-        let cls = props.railwayClassCodeString
-        if code == "1" { return maskHSR }
-        if cls == "31" { return maskPRIV }
-        if cls == "21" { return maskTRAM }
-        if code == "3" { return maskMETRO }
-        if code == "4" { return maskMETRO }
-        return maskCONV
     }
 
     static func classifyJpSectionMask(_ props: SectionProperties) -> Int {
@@ -756,47 +715,6 @@ public enum Statistics {
                 return nil
             }
             return .retired
-        }
-    }
-
-    /// Fold `overlay` through ``RailHistory/apply(_:sections:stations:)`` and
-    /// return the sections the statistics index should walk. `nil` leaves
-    /// `sections` untouched, which is every country that ships no history file.
-    public static func applyingHistoryOverlay(
-        _ overlay: RailHistoryOverlay?, to sections: [Section]
-    ) -> [Section] {
-        guard let overlay else { return sections }
-        var features: [RouteGraph.SectionFeature] = sections.map { section in
-            let props = section.properties
-            return RouteGraph.SectionFeature(
-                properties: RouteGraph.SectionProperties(
-                    lineName: props.lineNameString,
-                    operator: props.operatorString,
-                    institutionTypeCode: props.institutionTypeCodeString,
-                    railwayClassCode: props.railwayClassCodeString,
-                    validFrom: props.validFrom,
-                    validTo: props.validTo,
-                    historyId: props.historyId,
-                    temporalKind: props.temporalKind),
-                lines: [section.coordinates])
-        }
-        var stations: [Stations.Feature] = []
-        _ = RailHistory.apply(overlay, sections: &features, stations: &stations)
-        return features.flatMap { feature in
-            let props = feature.properties
-            func text(_ value: String) -> JSValue? {
-                value.isEmpty ? nil : .string(value)
-            }
-            let properties = SectionProperties(
-                n02_001: text(props.railwayClassCode),
-                n02_002: text(props.institutionTypeCode),
-                n02_003: text(props.lineName),
-                n02_004: text(props.operator),
-                validFrom: props.validFrom,
-                validTo: props.validTo,
-                historyId: props.historyId,
-                temporalKind: props.temporalKind)
-            return feature.lines.map { Section(properties: properties, coordinates: $0) }
         }
     }
 
@@ -1756,7 +1674,7 @@ public enum Statistics {
         stop.stopType != "pass_through"
     }
 
-    /// Public because the map, playback, and statistics all draw from this
+    /// Public because the map and statistics both draw from this
     /// one rule: a marker for a station the reader did not ride is a claim
     /// about the journey they did not make.
     public static func effectiveStopRide(_ stops: [Stop], _ index: Int) -> Bool {
@@ -1902,7 +1820,7 @@ public enum Statistics {
     /// The three buckets are the same everywhere — high speed, the
     /// reserved-seat premium tier, everything else — but the service names that
     /// identify them are a country's own vocabulary, so the matching is per
-    /// country. Taiwan, China and Korea each match their own; every other country
+    /// country. Taiwan matches its own; every other country
     /// falls through to Japan's words.
     public static func serviceGroupOfTrain(trainType: String?, country: String) -> String {
         let t = trainType ?? ""
@@ -1912,38 +1830,6 @@ public enum Statistics {
             if containsAny(t, ["高鐵", "高铁"]) { return "hsr" }
             if containsAny(
                 t, ["自強", "自强", "太魯閣", "太鲁阁", "普悠瑪", "普悠玛", "莒光", "對號", "对号"])
-            { return "ltd" }
-            return "other"
-        }
-        if country == "cn" {
-            let units = Array(asciiUppercased(TrainValidation.jsTrim(t)).utf16)
-            let numberedCode = !units.isEmpty && units.dropFirst().allSatisfy { (48...57).contains($0) }
-            let initial = units.first
-            if containsAny(t, ["高铁", "高鐵", "高速", "动车", "動車"])
-                || (numberedCode && initial.map { [71, 68, 67].contains($0) } == true)
-            { return "hsr" }
-            if containsAny(t, ["直达", "直達", "特快", "快速"])
-                || (numberedCode && initial.map { [90, 84, 75].contains($0) } == true)
-            { return "ltd" }
-            return "other"
-        }
-        if country == "kr" {
-            // KTX and SRT are the high-speed services; ITX-새마을 / ITX-마음 and
-            // 무궁화호 are the reserved-seat intercity tier 有料特急 corresponds
-            // to. The JavaScript's own note says what its absence costs: "a KTX
-            // ride landed in 其他列車 while the 高速鐵道（KTX・SRT）row above it
-            // read 0.0 km." This port did not follow it there, and no fixture
-            // caught that — `stats.json` still records the older belief in its
-            // own `why` ("Only jp and tw have their own vocabulary"), so the
-            // parity test asserted the stale answer and passed.
-            //
-            // The first test is case-insensitive and the second is not,
-            // because the two JavaScript regexes differ in exactly that way
-            // (`/KTX|SRT|고속/i` against `/ITX|새마을|…/`). Folding is ASCII-only
-            // so the UTF-16 code-unit count cannot shift under `contains`.
-            if containsAny(asciiUppercased(t), ["KTX", "SRT", "고속"]) { return "hsr" }
-            if containsAny(
-                t, ["ITX", "새마을", "무궁화", "セマウル", "ムグンファ", "新村", "無窮花", "无穷花"])
             { return "ltd" }
             return "other"
         }
@@ -1976,20 +1862,6 @@ public enum Statistics {
 
     static func containsAny(_ haystack: String, _ needles: [String]) -> Bool {
         needles.contains { contains(haystack, $0) }
-    }
-
-    /// `a`…`z` folded to upper case and nothing else.
-    ///
-    /// `String.uppercased()` would do full Unicode case mapping, which can
-    /// change a string's length (ß becomes SS) and so cannot be used under a
-    /// rule whose whole point is to match JavaScript's UTF-16 code-unit
-    /// search. Every needle this serves is ASCII.
-    static func asciiUppercased(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.unicodeScalars.map { scalar in
-            (scalar.value >= 97 && scalar.value <= 122)
-                ? Unicode.Scalar(scalar.value - 32) ?? scalar
-                : scalar
-        }))
     }
 
     public static func serviceGroupStats(

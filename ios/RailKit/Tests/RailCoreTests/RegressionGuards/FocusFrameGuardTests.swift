@@ -11,7 +11,6 @@ struct RegressionGuardFocusFrameWiring {
     private static var controller: String { SourceFiles.textRecording("RailMap/Map/RailMapController.swift") }
     private static var focusFrame: String { SourceFiles.textRecording("RailMap/Map/RailMapController+FocusFrame.swift") }
     private static var coordinator: String { SourceFiles.textRecording("RailMap/Map/RailMapCoordinator.swift") }
-    private static var playback: String { SourceFiles.textRecording("RailMap/Map/MapPlaybackLayer.swift") }
     private static var workspace: String { SourceFiles.textRecording("RailMap/Workspace/RailWorkspaceView.swift") }
     private static var phoneChrome: String { SourceFiles.textRecording("RailMap/Workspace/ResidentMapChrome.swift") }
     private static var host: String { SourceFiles.textRecording("RailMap/Diagnostics/AppControl/AppControlHost.swift") }
@@ -28,7 +27,7 @@ struct RegressionGuardFocusFrameWiring {
     /// a focused trip under the control buttons.
     @Test func everyPaddedMapCallUsesTheFitPadding() {
         for (name, source) in [
-            ("controller", Self.controller), ("coordinator", Self.coordinator), ("playback", Self.playback),
+            ("controller", Self.controller), ("coordinator", Self.coordinator),
         ] {
             #expect(!source.isEmpty, "\(name) source not found")
             for line in Self.codeLines(source) where line.contains("edgePadding:") {
@@ -56,7 +55,6 @@ struct RegressionGuardFocusFrameWiring {
         #expect(Self.focusFrame.contains("policy.mapPadding(fittingArea:"))
         #expect(!Self.controller.contains("var framingInsets"))
         #expect(Self.controller.contains("var baseFramingInsets: UIEdgeInsets {"))
-        #expect(Self.controller.contains("var playbackFramingInsets: UIEdgeInsets { framingInsets }"))
         // The "already visible" test and the fit agree about the free area.
         #expect(Self.controller.contains("mapView.bounds.inset(by: framingInsets)"))
     }

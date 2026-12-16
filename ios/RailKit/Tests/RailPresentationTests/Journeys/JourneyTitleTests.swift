@@ -25,6 +25,18 @@ struct JourneyTitleTests {
         JourneyTitle.compact(train(number: number, trainType: trainType))
     }
 
+    @Test func listFieldsKeepNumbersAndDiscardDirectionNotes() {
+        let named = JourneyTitle.listService(train(number: "特急 はるか38号（1038M）", trainType: "特急"))
+        #expect(named.type == "特急")
+        #expect(named.number == "1038M")
+        #expect(named.name == "はるか38号")
+        let taiwan = JourneyTitle.listService(train(number: "自強(3000) 137次（臺中→彰化）", trainType: "自強"))
+        #expect(taiwan.name == "自強(3000) 137次")
+        #expect(JourneyTitle.listService(train(number: "A123", trainType: "A")).number == "A123")
+        #expect(JourneyTitle.listService(train(number: "普通（08:48 友部方面）", trainType: "快速")).number.isEmpty)
+        #expect(JourneyTitle.listService(train(number: "1201F", trainType: "普通")).number == "1201F")
+    }
+
     @Test func cardDefaultsToOriginalEvenWhenAnEnglishNameIsSaved() {
         var ride = train(number: "はるか38号 (1038M)", trainType: "特急")
         ride.numberEn = "My airport express"

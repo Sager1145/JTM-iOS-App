@@ -40,8 +40,6 @@ struct RegressionGuardStrokeEngineMove {
         ] {
             #expect(!geometry.contains(moved), "MapLineGeometry.swift must not define or call \(moved)")
         }
-        #expect(geometry.contains("StrokeBake.prepareLines("))
-        #expect(geometry.contains("StrokeBake.strokeBuild("))
         #expect(geometry.contains("StrokeBake.parallelLaneCoordinates("))
     }
 

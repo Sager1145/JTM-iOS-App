@@ -14,6 +14,7 @@ struct NetworkLineSheetView: View {
     var onPreview: (RailwayLinePreview?) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.popupHost) private var popupHost
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closePanelSurface) private var closePanelSurface
@@ -74,7 +75,7 @@ struct NetworkLineSheetView: View {
         pendingFocus = rect
         #if !targetEnvironment(macCatalyst)
         if popupHost != .panel {
-        withAnimation(RailMotion.spring) {
+        withAnimation(RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)) {
             detent = dynamicTypeSize.isAccessibilitySize ? .large
                 : .height(WorkspaceMenuMetrics.journeyCompactHeight)
         }
@@ -135,12 +136,9 @@ struct NetworkLineChooserView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
             }
-            .background(Color.railMenuBackground)
             .toolbar(.hidden, for: .navigationBar)
         }
         .railSheet(.half)
-        .railMenuPresentationBackground()
-        .railMenuPresentationCornerRadius()
         .presentationContentInteraction(.resizes)
     }
 }

@@ -52,6 +52,9 @@ struct RideCard: View {
     /// Trip event notes. The presenter belongs to the sheet that owns this
     /// card; the card only starts an add and lists what exists.
     var tripNoteFlow: TripNoteFlow?
+    var previewGroup: JourneyGroup?
+    var changeMemberships: (([JourneyGroup]) -> Void)?
+    @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
 
     @Environment(AppLocalization.self) private var localization
     @Environment(DisplaySettings.self) private var display: DisplaySettings?
@@ -188,6 +191,52 @@ struct RideCard: View {
                         )
                         .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
 
+                        if let itineraries, let changeMemberships {
+                            if let previewGroup {
+                                let member = train.belongs(to: previewGroup.id)
+                                Button {
+                                    toggleMembership(previewGroup, update: changeMemberships)
+                                } label: {
+                                    Label(localization.text(
+                                        member ? "ios.journeyGroup.removeNamed" : "ios.journeyGroup.addNamed",
+                                        params: ["group": .string(previewGroup.name)]),
+                                          systemImage: member ? "minus.circle" : "plus.circle")
+                                }
+                                .buttonStyle(.railSecondary)
+                                .accessibilityIdentifier("groupPreviewToggle")
+                                .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
+                            }
+                            Menu {
+                                ForEach(itineraries.orderedJourneyGroups) { group in
+                                    let member = train.belongs(to: group.id)
+                                    Button {
+                                        toggleMembership(group, update: changeMemberships)
+                                    } label: {
+                                        Label(group.name, systemImage: member ? "checkmark" : "folder")
+                                    }
+                                }
+                                Button { onSecondary(.edit) } label: {
+                                    Label(localization.text("ios.journeyGroup.create"), systemImage: "folder.badge.plus")
+                                }
+                            } label: {
+                                HStack(spacing: RailSpacing.s8) {
+                                    Image(systemName: "folder")
+                                    Text(train.journeyGroups.isEmpty ? localization.text("ios.journeyGroup.none")
+                                         : train.journeyGroups.map(\.name).joined(separator: " · "))
+                                        .multilineTextAlignment(.leading).foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                                }
+                                .font(.subheadline)
+                                .frame(minHeight: RailSize.touch)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .menuIndicator(.hidden)
+                            .accessibilityIdentifier("rideGroups")
+                            .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
+                        }
+
                         // The stop timeline and the service metadata — L3 and
                         // L4 (§3.1), below the Hero that answers L1 and L2.
                         //
@@ -222,7 +271,7 @@ struct RideCard: View {
                 // composes with the safe area instead of replacing it — which
                 // ended the card 200 points above the window rather than 83.
                 // See `UtilityDestination.swift`'s note.
-                    .transition(.opacity)
+                    .transition(RailMotion.disclosure(reduceMotion: reduceMotion))
                 }
             }
             // This animation belongs only to mounting the detail body. Keeping
@@ -235,7 +284,7 @@ struct RideCard: View {
             // spelling it when the Reduce Motion stand-in changes — which is
             // the entire reason `RailMotion.animation(_:reduceMotion:)` exists.
             .animation(
-                RailMotion.animation(RailMotion.replace, reduceMotion: reduceMotion),
+                RailMotion.animation(RailMotion.enter, reduceMotion: reduceMotion),
                 value: isCompact)
         }
         // The one thing in this card that CANNOT be interpolated: the body is
@@ -260,6 +309,13 @@ struct RideCard: View {
                 transaction.animation = nil
             }
         }
+    }
+
+    private func toggleMembership(_ group: JourneyGroup, update: ([JourneyGroup]) -> Void) {
+        var groups = train.journeyGroups
+        if train.belongs(to: group.id) { groups.removeAll { $0.id == group.id } }
+        else { groups.append(group) }
+        update(groups)
     }
 
     // MARK: - the header, morphing
@@ -315,8 +371,8 @@ struct RideCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 serviceTitle
                     .accessibilityIdentifier("selectedJourney-\(train.id)")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
                     .contentTransition(.identity)
                     // §14.4: no key content truncated at an accessibility text
                     // size. Three lines is a sensible ceiling for a名前 like
@@ -353,7 +409,7 @@ struct RideCard: View {
                         Text(localization.destinationName(of: train))
                         if let time = departureTime {
                             Text("·")
-                            Text(time.shown).monospacedDigit()
+                            Text(JourneyTimeText.compact(time.shown)).monospacedDigit()
                         }
                     }
                     .railText(.tertiary)
@@ -377,7 +433,7 @@ struct RideCard: View {
             }
 
             HStack(spacing: 2) {
-                if let openShare {
+                if openShare != nil {
                     SheetIconButton(
                         systemImage: "square.and.arrow.up",
                         accessibilityLabel: Text(localization.text("ios.journeyShare.title")),
@@ -455,7 +511,7 @@ struct RideCard: View {
         // date is a stronger promise than the capsule ever was — a capsule
         // only says "press me", while a chevron says where pressing goes.
         // What is left is what §3.2 asked for, a line of metadata: the day
-        // this journey is filed under, and the kind of service it was.
+        // this journey is filed under. The title carries the service type.
         chipContent
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -478,8 +534,6 @@ struct RideCard: View {
         // that gives way. What gives way is the single line: the year goes
         // above, the month and day below, and the train type drops because it
         // is already the first word of the title directly underneath.
-        let type = (train.trainType?.isEmpty == false) && !dynamicTypeSize.isAccessibilitySize
-            ? train.trainType : nil
         HStack(spacing: RailSpacing.s4) {
             if dynamicTypeSize.isAccessibilitySize, let split = Self.splitDate(date) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -489,10 +543,6 @@ struct RideCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(date).monospacedDigit().lineLimit(1)
-                if let type {
-                    Text("·")
-                    Text(type).lineLimit(1)
-                }
             }
         }
     }
@@ -552,13 +602,13 @@ enum RideCardTimeText {
             actual: firstNonEmpty(stop.actualArrival, stop.actualDeparture))
     }
 
-    static func departure(_ stops: [Stop]) -> String? { departureDisplay(stops)?.shown }
+    static func departure(_ stops: [Stop]) -> String? { departureDisplay(stops).map { JourneyTimeText.compact($0.shown) } }
 
-    static func arrival(_ stops: [Stop]) -> String? { arrivalDisplay(stops)?.shown }
+    static func arrival(_ stops: [Stop]) -> String? { arrivalDisplay(stops).map { JourneyTimeText.compact($0.shown) } }
 
-    static func departure(of stop: Stop) -> String? { departureDisplay(of: stop)?.shown }
+    static func departure(of stop: Stop) -> String? { departureDisplay(of: stop).map { JourneyTimeText.compact($0.shown) } }
 
-    static func arrival(of stop: Stop) -> String? { arrivalDisplay(of: stop)?.shown }
+    static func arrival(of stop: Stop) -> String? { arrivalDisplay(of: stop).map { JourneyTimeText.compact($0.shown) } }
 
     /// The effective clock of one stop: actual if recorded, else scheduled.
     static func effective(scheduled: String?, actual: String?) -> String? {

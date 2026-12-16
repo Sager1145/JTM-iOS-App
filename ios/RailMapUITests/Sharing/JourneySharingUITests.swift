@@ -6,10 +6,9 @@ import XCTest
 final class JourneySharingUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
     }
 
-    func testLongJourneyCardPreviewsOneImageForBothStopModesAndReturnsToSameJourney() {
+    func testLongJourneyCardPreviewsOneImageForAllStationModesAndReturnsToSameJourney() {
         // A clearly synthetic pending record exercises a 217-row tall image.
         // It is neither production sample data nor railway/timetable evidence.
         let id = "20260729_05_sunrise_izumo"
@@ -25,7 +24,7 @@ final class JourneySharingUITests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 10))
         XCTAssertTrue(share.isHittable, "An opened journey card must expose its share button.")
         share.tap()
-        exerciseBothStopModes(in: app, attachmentPrefix: "sunrise-217-stops", validatesSunrise: true)
+        exerciseAllStationModes(in: app, validatesSunrise: true)
         closeShare(in: app)
 
         XCTAssertTrue(selected.waitForExistence(timeout: 10))
@@ -36,7 +35,7 @@ final class JourneySharingUITests: XCTestCase {
         XCTAssertEqual(app.textFields["journeySearchField"].value as? String, id)
     }
 
-    func testJourneyMenuPreviewsBothStopModesAndReturnsToSameJourney() {
+    func testJourneyMenuPreviewsAllStationModesAndReturnsToSameJourney() {
         let id = "journey_A9554752F257CDA52831A6C0EED248AF"
         let app = launch(journeyID: id)
         let row = element("journeyRow-\(id)", in: app)
@@ -52,7 +51,7 @@ final class JourneySharingUITests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 5))
         XCTAssertTrue(share.isHittable)
         share.tap()
-        exerciseBothStopModes(in: app, attachmentPrefix: "journey-menu")
+        exerciseAllStationModes(in: app)
         closeShare(in: app)
 
         XCTAssertTrue(selected.waitForExistence(timeout: 10))
@@ -60,13 +59,14 @@ final class JourneySharingUITests: XCTestCase {
         XCTAssertEqual(selected.label, originalTitle)
     }
 
-    private func exerciseBothStopModes(
-        in app: XCUIApplication, attachmentPrefix: String, validatesSunrise: Bool = false
+    private func exerciseAllStationModes(
+        in app: XCUIApplication, validatesSunrise: Bool = false
     ) {
         XCTAssertTrue(element("shareComposerRoot", in: app).waitForExistence(timeout: 10))
         let picker = app.segmentedControls["shareStopsPicker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 10), app.debugDescription)
-        for (index, mode) in ["Key stops", "All stops"].enumerated() {
+        var counts = [Int]()
+        for mode in ["Ends only", "Stops", "All stations"] {
             let choice = picker.buttons[mode]
             XCTAssertTrue(choice.exists)
             if !choice.isSelected { choice.tap() }
@@ -75,32 +75,32 @@ final class JourneySharingUITests: XCTestCase {
             XCTAssertTrue(preview.waitForExistence(timeout: 30), app.debugDescription)
             let text = preview.value as? String ?? ""
             XCTAssertFalse(text.isEmpty, "The preview must expose the card's text.")
+            XCTAssertFalse(text.contains("Japan Train Map"))
+            XCTAssertFalse(text.contains("—"))
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("unknown"))
+            counts.append(text.split(separator: "\n").count)
             if validatesSunrise {
-                validateSunriseContent(text, allStops: mode == "All stops")
+                XCTAssertTrue(text.contains("10:00 (+1)"))
+                XCTAssertFalse(text.contains("34:00"))
+                XCTAssertEqual(text.contains("UI合成通過202"), mode == "All stations")
+                if mode == "Ends only" { XCTAssertFalse(text.contains("岡山")) }
             }
-            let screenshot = XCTAttachment(screenshot: app.screenshot())
-            screenshot.name = "\(attachmentPrefix)-\(index)-\(mode)"
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
+        }
+        XCTAssertLessThan(counts[0], counts[1])
+        XCTAssertLessThan(counts[1], counts[2])
+        let names = app.switches["shareLineNamesToggle"].firstMatch
+        XCTAssertTrue(names.exists)
+        if !validatesSunrise {
+            let network = app.switches["shareNetworkToggle"].firstMatch
+            XCTAssertTrue(network.waitForExistence(timeout: 10))
+            let before = network.value as? String
+            network.tap()
+            XCTAssertNotEqual(network.value as? String, before)
+            names.tap()
+            names.tap()
         }
         XCTAssertTrue(exportAndExpectShareSheet(in: app), app.debugDescription)
         dismissShareSheet(in: app)
-    }
-
-    private func validateSunriseContent(_ text: String, allStops: Bool) {
-        // These passenger-call labels are deliberately retained in the synthetic
-        // fixture; its passing rows test rendering, not inferred rail topology.
-        let stoppingStations = ["沼津", "富士", "静岡", "浜松", "姫路", "岡山", "倉敷",
-                                "備中高梁", "新見", "米子", "安来", "松江", "宍道", "出雲市"]
-        for station in stoppingStations {
-            XCTAssertTrue(text.contains(station), "The card must retain stopping station \(station).")
-        }
-        XCTAssertTrue(text.contains("34:00"), "The last stop must preserve the extended service time.")
-        if allStops {
-            XCTAssertTrue(text.contains("片浜"), "All stops must retain recorded pass-through stations.")
-        } else {
-            XCTAssertFalse(text.contains("片浜"), "Key stops must omit pass-through stations.")
-        }
     }
 
     private func closeShare(in app: XCUIApplication) {
@@ -132,17 +132,20 @@ final class JourneySharingUITests: XCTestCase {
     }
 
     private func dismissShareSheet(in app: XCUIApplication) {
-        let close = app.buttons["Close"]
-        if close.waitForExistence(timeout: 3) {
-            close.tap()
-        } else {
+        // On iPhone the underlying composer stays in the accessibility tree
+        // while the system activity sheet expands. Wait for actual hit testing.
+        let close = app.buttons["header.closeButton"].firstMatch
+        if close.waitForExistence(timeout: 5), close.isHittable { close.tap() }
+        let cancel = app.buttons["shareCloseButton"].firstMatch
+        if !cancel.wait(for: \.isHittable, toEqual: true, timeout: 4) {
             app.swipeDown(velocity: .fast)
         }
-        XCTAssertTrue(element("shareComposerRoot", in: app).waitForExistence(timeout: 10),
-                      "Dismissing the share sheet must return to the composer.")
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                      "Dismissing the system activity sheet must expose the composer.")
     }
 
     private func launch(journeyID: String, syntheticLongRecord: Bool = false) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",

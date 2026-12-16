@@ -45,7 +45,7 @@ final class AppLocalization {
     /// `Localization` reads its `country` field to decide whether a name is
     /// *annotated* with kana and romaji (Japan) or *replaced* by its official
     /// name in the reader's language (Taiwan, Hong Kong, Macao, Korea). This
-    /// app draws all five networks at once, so one table cannot answer for the
+    /// app draws all four networks at once, so one table cannot answer for the
     /// map: a Taiwanese station would be handed Japanese rules.
     ///
     /// Rather than change the ported rule — which is fixture-checked against
@@ -62,7 +62,7 @@ final class AppLocalization {
     /// looking at". It follows the statistics screen's own region selector,
     /// because that is where the eleven variant-bearing keys actually appear
     /// (捷運 / 地下鐵, 高鐵 / 新幹線, 私鐵 / 사철). Everywhere else the base
-    /// key reads correctly in all five regions.
+    /// key reads correctly in all four regions.
     private(set) var variantRegion: Region = .jp
 
     init() {
@@ -222,8 +222,7 @@ final class AppLocalization {
     /// The station code names its own region — Japan's are six digits, every
     /// other package spells `"<region>-official-…"` — so most callers need
     /// pass nothing. A name with no code and no stated region is read as
-    /// Japanese, which annotates rather than replaces and therefore cannot put
-    /// the wrong language's name on a station.
+    /// Japanese. The by-name index excludes ambiguous station identities.
     private func naming(_ region: Region?, _ code: String?) -> Localization? {
         namingEngines[region ?? Region.fromStationCode(code) ?? .jp]
     }

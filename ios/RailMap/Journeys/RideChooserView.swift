@@ -47,10 +47,6 @@ struct RideChooserView: View {
     /// candidate carries the same date and the badge is a prefix that says
     /// nothing about which of them is which.
     var showsDate: Bool
-    /// Resolved by the workspace, exactly as the journeys list resolves it —
-    /// a row must not re-derive "is it hidden, did the route fail" from the
-    /// train (§3.3, §11.2).
-    var presentation: (Train) -> JourneyPresentation
     /// Picking is the answer. The caller closes this sheet and selects.
     var onPick: (Train) -> Void
 
@@ -74,15 +70,12 @@ struct RideChooserView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
             }
-            .background(Color.railMenuBackground)
             .toolbar(.hidden, for: .navigationBar)
         }
         // The station card's stops, and for the same reason: the answer is
         // short, the map it is about must stay visible above it, and `.large`
         // is still reachable for the tap that found six rides in one corridor.
         .railSheet(.half)
-        .railMenuPresentationBackground()
-        .railMenuPresentationCornerRadius()
         .presentationContentInteraction(.resizes)
     }
 
@@ -92,7 +85,6 @@ struct RideChooserView: View {
         } label: {
             JourneySummaryRow(
                 train: train,
-                presentation: presentation(train),
                 // Nothing here is the selection yet — that is what the reader
                 // is being asked. Marking the currently selected ride would
                 // answer the question in the question.
@@ -101,8 +93,8 @@ struct RideChooserView: View {
         }
         // §14.3, and the same row as the journeys list — so the same feedback.
         .buttonStyle(RailRowPressStyle())
-        .listRowSeparator(.hidden)
+        .listRowSeparator(.visible, edges: .bottom)
         .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: RailSpacing.rowVertical, leading: RailSpacing.screenInset, bottom: RailSpacing.rowVertical, trailing: RailSpacing.screenInset))
+        .listRowInsets(EdgeInsets(top: 0, leading: RailSpacing.screenInset, bottom: 0, trailing: RailSpacing.screenInset))
     }
 }

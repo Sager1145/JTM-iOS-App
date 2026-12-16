@@ -99,7 +99,7 @@ struct TripNotePickOverlay: View {
         .padding(.horizontal, RailSpacing.s12)
         .padding(.vertical, RailSpacing.s8)
         .frame(maxWidth: 480)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
+        .railGlass(in: RoundedRectangle(cornerRadius: RailRadius.card, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tripNotePickBanner")
     }
@@ -147,7 +147,7 @@ struct TripNotePickOverlay: View {
         .lineLimit(1)
         .minimumScaleFactor(0.75)
         .padding(RailSpacing.s8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
+        .railGlass(in: RoundedRectangle(cornerRadius: RailRadius.card, style: .continuous))
     }
 
     // MARK: actions

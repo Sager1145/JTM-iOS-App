@@ -53,8 +53,8 @@ struct TicketReadingDraftTests {
         #expect(jpTicket.fare == 14720)
         #expect(jpTicket.kind == "expressSupplement")
 
-        var empty = TicketReadingResult(region: .kr)
-        empty.origin = TicketField("서울", confidence: 0.9)
+        var empty = TicketReadingResult(region: .jp)
+        empty.origin = TicketField("東京", confidence: 0.9)
         #expect(Ticket(reading: empty) == nil)
     }
 
@@ -64,15 +64,13 @@ struct TicketReadingDraftTests {
         #expect(TicketServiceType.trainType(serviceName: "あずさ", region: .jp, kind: .expressSupplement) == "limitedExpress")
         #expect(TicketServiceType.trainType(serviceName: "自強", region: .tw) == "limitedExpress")
         #expect(TicketServiceType.trainType(serviceName: "區間快", region: .tw) == "rapid")
-        #expect(TicketServiceType.trainType(serviceName: "KTX-산천", region: .kr) == "highSpeed")
-        #expect(TicketServiceType.trainType(serviceName: "무궁화호", region: .kr) == "express")
-        #expect(TicketServiceType.trainType(serviceName: nil, region: .kr) == nil)
+        #expect(TicketServiceType.trainType(serviceName: "高鐵", region: .tw) == "highSpeed")
+        #expect(TicketServiceType.trainType(serviceName: nil, region: .tw) == nil)
     }
 
     @Test func numbersAreWrittenTheRegionsWay() {
         #expect(TicketServiceType.displayNumber(serviceName: "のぞみ", serviceNumber: "023", region: .jp) == "のぞみ23号")
         #expect(TicketServiceType.displayNumber(serviceName: "自強", serviceNumber: "123", region: .tw) == "自強 123次")
-        #expect(TicketServiceType.displayNumber(serviceName: "KTX", serviceNumber: "101", region: .kr) == "KTX 101")
         #expect(TicketServiceType.displayNumber(serviceName: "あずさ", serviceNumber: nil, region: .jp) == "あずさ")
         #expect(TicketServiceType.displayNumber(serviceName: nil, serviceNumber: nil, region: .jp) == nil)
     }

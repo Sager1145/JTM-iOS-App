@@ -12,7 +12,7 @@ struct DraftMapDateTests {
         let old = DraftMapSnapshot(revision: 1, pins: pins, networkRideDate: "2024-03-31")
         let new = DraftMapSnapshot(revision: 2, pins: pins, networkRideDate: "2024-04-01")
         #expect(old != new)
-        #expect(DraftMapPins.diff(from: old, to: new).isEmpty)
+        #expect(old.pins == new.pins)
         #expect(old.networkRideDate == "2024-03-31")
         #expect(new.networkRideDate == "2024-04-01")
         #expect(!RouteGraph.RailValidity.isValid(

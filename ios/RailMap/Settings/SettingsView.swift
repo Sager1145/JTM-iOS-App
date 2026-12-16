@@ -29,11 +29,9 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppLocalization.self) private var localization
     @Environment(DisplaySettings.self) private var display
-    @Environment(TripHideFilter.self) private var tripHide: TripHideFilter?
     @Binding var appearance: String
     @Bindable var network: RailNetworkStore
     @Bindable var controller: RailMapController
-    @Bindable var itineraries: ItineraryStore
     @Bindable var library: RideLibrary
     /// §5.9's question answered "the map": these two decide where it opens and
     /// nothing else. Read at launch by `RailWorkspaceView.launchExtent`, which
@@ -59,7 +57,7 @@ struct SettingsView: View {
             resetSection
         }
         .navigationTitle(localization.text("ios.settings", fallback: "Settings"))
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
         // The switch positions follow the interface language until the reader
         // pins them. `syncNameReadingDefaults` mutates observed state, so it
         // runs here and on change — never from `body`.
@@ -82,7 +80,7 @@ struct SettingsView: View {
                     selectionSection
                 }
                 .navigationTitle(localization.text("ios.mapStyle", fallback: "Map style"))
-                .navigationBarTitleDisplayMode(.inline)
+                .railInlineNavigation()
             } label: {
                 Label(localization.text("ios.mapStyle", fallback: "Map style"),
                       systemImage: "paintbrush")
@@ -108,7 +106,7 @@ struct SettingsView: View {
                     diagnosticsSection
                 }
                 .navigationTitle(localization.text("ios.diagnostics", fallback: "Diagnostics"))
-                .navigationBarTitleDisplayMode(.inline)
+                .railInlineNavigation()
             } label: {
                 Label(localization.text("ios.diagnostics", fallback: "Diagnostics"),
                       systemImage: "stethoscope")
@@ -131,7 +129,7 @@ struct SettingsView: View {
     ///
     /// There used to be one here, and it decided everything: which package was
     /// drawn, which store was open, which statistics were computed. The map
-    /// now draws all five networks at once and each ride names its own region,
+    /// now draws all four networks at once and each ride names its own region,
     /// so the only region choice left in the app is the one on the statistics
     /// screen — where the categories and the coverage denominator genuinely
     /// belong to one network.
@@ -232,6 +230,17 @@ struct SettingsView: View {
                         set: { display.nameReadingZh = $0; pinNameReadings() })
                 )
             }
+            SettingToggleRow(
+                title: localization.text(
+                    "ios.stationCountryCode", fallback: "Show country code in stops"),
+                note: localization.text(
+                    "ios.note.stationCountryCode",
+                    fallback: "Includes the country code (such as JP) in station captions under Stops & Pass-throughs."),
+                isOn: Binding(
+                    get: { display.showStationCountryCode },
+                    set: { display.showStationCountryCode = $0; display.persist() })
+            )
+            .accessibilityIdentifier("showStationCountryCode")
         } header: {
             Text(localization.text("ios.stationNames", fallback: "Station names"))
         } footer: {
@@ -270,7 +279,7 @@ struct SettingsView: View {
     /// Left alone, the app infers it: the country of the first journey still
     /// ahead, or of the first one in the log. That is a guess about somebody's
     /// plans, and it is wrong for at least two readers — one who keeps rides
-    /// in five countries and always wants the same one, and one who wants to
+    /// in four countries and always wants the same one, and one who wants to
     /// see the lot. Both are one control away now, and neither has to be
     /// argued about inside the inference.
     ///
@@ -319,11 +328,6 @@ struct SettingsView: View {
                 Text(localization.text(
                     "ios.note.launchScope",
                     fallback: "Where the map is framed when the app opens. Automatic uses the country of your first upcoming journey, or of the first journey in your log; with no journeys, it shows East Asia."))
-                if let trains = itineraries.loaded?.trains, tripHide?.hasDisabledRegionTrips(trains) == true {
-                    Text(localization.text(
-                        "ios.note.disabledRegionTrips",
-                        fallback: "Mainland China trips are hidden. They stay saved and will reappear if support returns."))
-                }
                 Text(localization.text(
                     "ios.note.mapSettingsElsewhere",
                     fallback: "Show or hide the rail network with the train button on the map. Network era, date options and layer switches are in the map's Layers panel."))

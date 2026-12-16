@@ -145,8 +145,7 @@ final class MapAnnotationReconciler {
         let id = ObjectIdentifier(annotation)
         view.layer.removeAnimation(forKey: "opacity")
         // Departing views can be recycled before their fade completion.
-        // Endpoint cards are the one intentionally noninteractive kind.
-        view.isUserInteractionEnabled = !(annotation is EndpointLabelAnnotation)
+        view.isUserInteractionEnabled = true
         if departures[id] != nil {
             view.isUserInteractionEnabled = false
             view.alpha = 0
@@ -171,7 +170,12 @@ final class MapAnnotationReconciler {
     }
 
     /// Full map teardown also removes annotations temporarily kept for an exit.
-    func removeRetiring(on mapView: MKMapView) {
+    func removeRetiring(on mapView: MKMapView?) {
+        guard let mapView else {
+            departures.removeAll()
+            arrivals.removeAll()
+            return
+        }
         let retiring = Array(departures.values)
         departures.removeAll()
         arrivals.removeAll()
@@ -246,66 +250,12 @@ final class MapAnnotationReconciler {
     /// The view is looked up only when something visible changed.
     private func updateInPlace(_ retained: MKAnnotation, from candidate: MKAnnotation,
                                on mapView: MKMapView, duration: TimeInterval) {
-        if !Self.sameCoordinate(retained, candidate) {
-            switch retained {
-            case let station as StationAnnotation: station.coordinate = candidate.coordinate
-            case let label as RideLabelAnnotation: label.coordinate = candidate.coordinate
-            case let dot as RideStationAnnotation: dot.coordinate = candidate.coordinate
-            default: break
-            }
-        }
-        switch (retained, candidate) {
-        case let (old as StationAnnotation, new as StationAnnotation):
-            if !Self.samePresentation(old, new) {
-                let alphaChanged = old.markerAlpha != new.markerAlpha
-                old.station = new.station
-                old.displayName = new.displayName
-                old.readings = new.readings
-                old.markerAlpha = new.markerAlpha
-                if let view = mapView.view(for: old) as? StationAnnotationView {
-                    view.refresh()
-                    if alphaChanged { fade(view, to: new.markerAlpha, duration: duration) }
-                }
-            }
-            if old.showsName != new.showsName {
-                old.showsName = new.showsName
-                (mapView.view(for: old) as? StationAnnotationView)?
-                    .applyNameVisibility(new.showsName, duration: duration)
-            }
-        case let (old as RideLabelAnnotation, new as RideLabelAnnotation):
-            if !Self.samePresentation(old, new) {
-                old.text = new.text
-                old.rawName = new.rawName
-                old.stationCode = new.stationCode
-                old.tier = new.tier
-                old.dotRadiusToken = new.dotRadiusToken
-                old.selected = new.selected
-                old.side = new.side
-                (mapView.view(for: old) as? RideLabelAnnotationView)?.refresh()
-            }
-        default:
-            break
-        }
     }
 
-    private static func targetAlpha(_ annotation: MKAnnotation) -> CGFloat {
-        switch annotation {
-        case let station as StationAnnotation: return station.markerAlpha
-        case let station as RideStationAnnotation: return station.alpha
-        default: return 1
-        }
-    }
+    private static func targetAlpha(_ annotation: MKAnnotation) -> CGFloat { 1 }
 
     private static func key(_ annotation: MKAnnotation) -> String {
         switch annotation {
-        case let item as StationAnnotation:
-            return "network|\(item.station.region.rawValue)|\(item.station.lineID)|\(item.station.id)"
-        case let item as RideStationAnnotation:
-            return "ride|\(item.rideID)|\(item.role)|\(item.rawName)|\(item.stationCode ?? "")"
-        case let item as RideLabelAnnotation:
-            return "label|\(item.rawName)|\(item.stationCode ?? "")|\(item.stationID ?? "")|\(item.region?.rawValue ?? "")"
-        case let item as EndpointLabelAnnotation:
-            return "endpoint|\(item.spec.key)"
         case let item as DraftStopAnnotation:
             return "draft|\(item.occurrenceID)"
         case let item as TripNoteAnnotation:
@@ -321,25 +271,12 @@ final class MapAnnotationReconciler {
         AnnotationDiff.Item(
             key: key(annotation),
             latitude: annotation.coordinate.latitude, longitude: annotation.coordinate.longitude,
-            canMove: movesInPlace(annotation), canRestyle: restylesInPlace(annotation),
+            canMove: false, canRestyle: false,
             style: annotation)
     }
 
-    /// Kinds whose coordinate is not part of their identity: the level, not
-    /// the place, decides where they are drawn.
-    private static func movesInPlace(_ annotation: MKAnnotation) -> Bool {
-        annotation is StationAnnotation || annotation is RideLabelAnnotation
-            || annotation is RideStationAnnotation
-    }
-
-    /// Kinds that copy changed style fields onto the kept annotation and
-    /// refresh its view. Everything else is replaced when its style changes.
-    private static func restylesInPlace(_ annotation: MKAnnotation) -> Bool {
-        annotation is StationAnnotation || annotation is RideLabelAnnotation
-    }
-
     private static func resumable(_ departing: MKAnnotation, as candidate: MKAnnotation) -> Bool {
-        (restylesInPlace(departing) && restylesInPlace(candidate)) || sameContent(departing, candidate)
+        sameContent(departing, candidate)
     }
 
     private static func sameContent(_ lhs: MKAnnotation, _ rhs: MKAnnotation) -> Bool {
@@ -353,36 +290,11 @@ final class MapAnnotationReconciler {
 
     private static func samePresentation(_ lhs: MKAnnotation, _ rhs: MKAnnotation) -> Bool {
         switch (lhs, rhs) {
-        case let (a as StationAnnotation, b as StationAnnotation):
-            return a.station.contentID == b.station.contentID && a.displayName == b.displayName
-                && a.readings == b.readings
-                && a.markerAlpha == b.markerAlpha
-        case let (a as RideLabelAnnotation, b as RideLabelAnnotation):
-            return a.text == b.text && a.rawName == b.rawName && a.stationCode == b.stationCode
-                && a.tier == b.tier && a.dotRadiusToken == b.dotRadiusToken && a.selected == b.selected
-                && a.side == b.side
-        case let (a as RideStationAnnotation, b as RideStationAnnotation):
-            return a.rideID == b.rideID && a.drawsInOverlay == b.drawsInOverlay
-                && a.name == b.name && a.rawName == b.rawName && a.stationCode == b.stationCode
-                && a.role == b.role && a.radius == b.radius && a.lineWidth == b.lineWidth
-                && a.ordinaryRadius == b.ordinaryRadius && a.ordinaryLineWidth == b.ordinaryLineWidth
-                && a.focusScale == b.focusScale && a.fill == b.fill && a.stroke == b.stroke
-                && a.alpha == b.alpha && a.focusBoost == b.focusBoost && a.selected == b.selected
-                && a.core?.radius == b.core?.radius && a.core?.focusScale == b.core?.focusScale
-                && a.core?.color == b.core?.color
-        case let (a as EndpointLabelAnnotation, b as EndpointLabelAnnotation):
-            // Placement changes as the camera moves; the coordinator updates
-            // offset and direction in place after reconciliation.
-            return a.spec.trainID == b.spec.trainID && a.spec.name == b.spec.name
-                && a.spec.rawName == b.spec.rawName && a.spec.badge == b.spec.badge
-                && a.spec.time == b.spec.time && a.spec.readings == b.spec.readings
-                && a.spec.width == b.spec.width && a.spec.height == b.spec.height
         case let (a as DraftStopAnnotation, b as DraftStopAnnotation):
             return a.name == b.name && a.stopType == b.stopType && a.timeText == b.timeText
                 && a.index == b.index && a.stopTypeLabel == b.stopTypeLabel
                 && a.timeLabel == b.timeLabel && a.stackPosition == b.stackPosition
         case let (a as TripNoteAnnotation, b as TripNoteAnnotation):
-            // `sameContent` adds the coordinate, so a moved note is replaced.
             return a.isStation == b.isStation && a.stackPosition == b.stackPosition
                 && a.accessibilityText == b.accessibilityText && a.placeSummary == b.placeSummary
         case let (a as TripNoteBadgeAnnotation, b as TripNoteBadgeAnnotation):

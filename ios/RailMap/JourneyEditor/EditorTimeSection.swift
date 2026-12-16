@@ -13,9 +13,21 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
 
     var body: some View {
         Section {
-            dateTimeField(isDeparture: true)
-                .id(EditorAnchor.time.rawValue)
+            VStack(alignment: .leading, spacing: 0) {
+                dateTimeField(isDeparture: true)
+                if !model.dateChosen {
+                    Button(localization.text("ios.editor.useSelectedDate")) {
+                        model.setDay(model.departure, isDeparture: true)
+                    }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: RailSize.touch)
+                    .accessibilityIdentifier("newTripConfirmDate")
+                }
+            }
+            .listRowSeparator(.hidden, edges: .bottom)
+            .id(EditorAnchor.time.rawValue)
             dateTimeField(isDeparture: false)
+                .listRowSeparator(.hidden, edges: .top)
             if let source = timeSource {
                 HStack(spacing: RailSpacing.s8) {
                     FillSourceBadge(source: source)
@@ -39,13 +51,28 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("newTripAddActualTimes")
             }
-            if model.scheduledTimesConflict {
+            if model.scheduledTimesConflict || model.actualTimesConflict {
                 RailStatusLabel(kind: .error, text: text(
                     "arrivalBeforeDeparture",
                     fallback: "Arrival is before departure."))
             }
         } header: {
-            Text(text("time", fallback: "Time"))
+            HStack {
+                EditorSectionHeading(text("schedule", fallback: "Schedule"), "clock")
+                Spacer()
+                if model.scheduledIsSet(isDeparture: true), model.scheduledIsSet(isDeparture: false),
+                   !model.scheduledTimesConflict {
+                    let minutes = model.arrival.timeIntervalSince(model.departure) / 60
+                    let duration = StatisticsFormat.duration(minutes.rounded(), localization)
+                    Text(duration)
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .textCase(nil)
+                        .accessibilityLabel(text("elapsed", fallback: "Journey time"))
+                        .accessibilityValue(duration)
+                        .accessibilityIdentifier("newTripDuration")
+                }
+            }
         }
     }
 
@@ -58,7 +85,13 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
             identifier: isDeparture ? "newTripDeparture" : "newTripArrival",
             setDateTime: { model.setClock($0, isDeparture: isDeparture) },
             setDay: { model.setDay($0, isDeparture: isDeparture) },
-            clearTime: { model.clearTime(isDeparture: isDeparture) })
+            clearTime: { model.clearTime(isDeparture: isDeparture) },
+            pendingInput: { date, pending in
+                let field: TripDraftModel.Field = date
+                    ? (isDeparture ? .date : .arrivalDate) : (isDeparture ? .departure : .arrival)
+                if pending { model.pendingTimeInput.insert(field) }
+                else { model.pendingTimeInput.remove(field) }
+            })
     }
 
     /// One observed clock, typed as H:MM, with how far it was from schedule.
@@ -70,13 +103,14 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
         return VStack(alignment: .leading, spacing: RailSpacing.labelValueGap) {
             EditorCompactRow(title: localization.text(
                 isDeparture ? "ios.editor.actualDeparture" : "ios.editor.actualArrival")) {
-                TextField(localization.text("ios.newTrip.clockHint", fallback: "H:MM"), text: model.actualTimeText(isDeparture: isDeparture))
+                CivilClockInput(title: localization.text("ios.newTrip.clockHint", fallback: "H:MM"),
+                                serviceTime: model.actualTimeText(isDeparture: isDeparture))
                     .multilineTextAlignment(.trailing)
-                    .keyboardType(.numbersAndPunctuation)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
                     .focused($focusedActual, equals: isDeparture)
                     .accessibilityIdentifier(id)
+                if let normalized, JourneyTimeText(normalized).dayOffset > 0 {
+                    Text("+\(JourneyTimeText(normalized).dayOffset)").railText(.tertiary)
+                }
             }
             if scheduled != nil { chipRow(isDeparture: isDeparture) }
             if raw != nil, normalized == nil {
@@ -107,13 +141,11 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
                     .font(.footnote.weight(.semibold)) // ui-token-ok: chip label
                     .foregroundStyle(.tint)
                     .padding(.horizontal, RailSpacing.s12)
-                    .frame(minHeight: 34) // ui-token-ok: visual capsule; tap target is the 44 frame below
-                    .background(.tint.opacity(0.14), in: Capsule())
-                    // The capsule stays compact; the tap area is a full touch target.
-                    .frame(minHeight: RailSize.touch)
-                    .contentShape(Rectangle())
+                    .frame(minHeight: RailSize.compactControl)
+                    .railMenuControlSurface(in: Capsule(), isActive: true)
+                    .railMinimumTouchTarget()
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(RailPressStyle())
             .disabled(typed && minutes != nil)
             .accessibilityIdentifier(id)
         }
@@ -150,6 +182,7 @@ struct EditorStatusSection: View, JourneyEditorLabelling {
             Toggle(text("ridden", fallback: "I have ridden this journey"), isOn: Binding(
                 get: { model.isRidden }, set: { model.riddenOverride = $0 }))
                 .accessibilityIdentifier("newTripRidden")
+                .id(EditorAnchor.status.rawValue)
             if RideLedger.confirmation(of: model.draft) == .partly {
                 Text(localization.text(
                     "ios.editor.riddenPartlyNote",
@@ -160,7 +193,7 @@ struct EditorStatusSection: View, JourneyEditorLabelling {
                 get: { model.draft.visible != false }, set: { model.draft.visible = $0 }))
                 .accessibilityIdentifier("rideEditorVisible")
         } header: {
-            Text(text("statusSection", fallback: "Status"))
+            EditorSectionHeading(text("rideSettings", fallback: "Trip settings"), "slider.horizontal.3")
         } footer: {
             Text(localization.text("ios.editor.visibilityNote"))
         }

@@ -1,4 +1,5 @@
 import RailCore
+import RailPresentation
 import SwiftUI
 
 /// Date text plus a date-only picker. The binding is the record's `Train.date`.
@@ -28,6 +29,7 @@ struct EditorDateField: View {
             }
             .frame(minHeight: RailSize.touch)
             DatePicker(title, selection: pickerSelection, displayedComponents: .date)
+                .datePickerStyle(.graphical)
                 .environment(\.timeZone, clock.timeZone)
                 .environment(\.calendar, clock.calendar)
             Button(localization.text("ios.editor.useSelectedDate")) {
@@ -99,8 +101,39 @@ struct EditorDateField: View {
     }
 }
 
-/// Clock text plus an hour/minute picker. Empty stores nil. Invalid text is
-/// kept — never rewritten to 00:00 — and 25:10 stays 25:10.
+/// Keep the day while the user deletes and retypes individual clock digits.
+/// The model still receives a service time, including any explicit day change.
+struct CivilClockInput: View {
+    let title: String
+    @Binding var serviceTime: String
+    @State private var editingDay: Int?
+    @FocusState private var focused: Bool
+    @Environment(AppLocalization.self) private var localization
+
+    var body: some View {
+        TextField(title, text: Binding(
+            get: { JourneyTimeText(serviceTime).clock },
+            set: { input in
+                let day = editingDay ?? JourneyTimeText(serviceTime).dayOffset
+                let updated = JourneyTimeText.edited(input, onDay: day)
+                if case .valid(_, let clock) = EditorTime.parseTime(updated) {
+                    editingDay = clock.dayOffset
+                } else {
+                    editingDay = day
+                }
+                serviceTime = updated
+            }
+        ), prompt: Text(localization.text("ios.newTrip.clockHint", fallback: "H:MM")))
+        .focused($focused)
+        .onChange(of: focused) { _, active in if !active { editingDay = nil } }
+        .keyboardType(.numbersAndPunctuation)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+    }
+}
+
+/// Clock text plus an hour/minute picker. Empty stores nil, invalid input
+/// stays editable and 25:10 is displayed as 01:10 on the following date.
 struct EditorTimeField: View {
     /// Must stay aligned with RailCore's `Dates.maxDayOffset`, which is
     /// internal to that module. `EditorTime.confirmPicker` remains the final
@@ -196,10 +229,7 @@ struct EditorTimeField: View {
     }
 
     private var timeTextField: some View {
-        TextField(title, text: text, prompt: Text(localization.text("ios.newTrip.clockHint", fallback: "H:MM")))
-            .keyboardType(.numbersAndPunctuation)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+        CivilClockInput(title: title, serviceTime: text)
             .accessibilityIdentifier(accessibilityID ?? "")
     }
 
@@ -312,7 +342,7 @@ struct EditorTimeField: View {
 /// half-typed date (`11/1` on the way to `11/15`) never reaches the trip.
 /// Leaving a field with text that does not parse puts the trip's value back.
 ///
-/// Only the date is required: an empty time box is a clock nobody set. Typing
+/// An empty time box represents a clock nobody set. Typing
 /// a clock sets it (`setDateTime`); moving only the date keeps the clock as it
 /// is (`setDay`); emptying the box on Return or blur unsets it (`clearTime`).
 struct TypedDateTimeField: View {
@@ -327,12 +357,14 @@ struct TypedDateTimeField: View {
     let setDateTime: (Date) -> Void
     let setDay: (Date) -> Void
     let clearTime: () -> Void
+    let pendingInput: (_ date: Bool, _ pending: Bool) -> Void
     @State private var dateText = ""
     @State private var timeText = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsCalendar = false
+    @State private var dateEdited = false
     @FocusState private var focused: Part?
     @ScaledMetric(relativeTo: .body) private var dateFieldMinWidth: CGFloat = 96
-    @ScaledMetric(relativeTo: .body) private var dateFieldMaxWidth: CGFloat = 120
     @ScaledMetric(relativeTo: .body) private var timeFieldWidth: CGFloat = 56
 
     private enum Part: Hashable { case date, time }
@@ -341,50 +373,53 @@ struct TypedDateTimeField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: RailSpacing.s4) {
-            HStack(spacing: RailSpacing.s8) {
-                Text(title)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                Spacer(minLength: 4)
-                TextField(localization.text("ios.newTrip.dateHint", fallback: "YYYY-MM-DD"), text: $dateText)
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                TextField(localization.text("ios.newTrip.dateHint", fallback: "YYYY-MM-DD"), text: input(.date))
                     .keyboardType(.numbersAndPunctuation)
-                    .multilineTextAlignment(.trailing)
+                    .font(.body.weight(.medium).monospacedDigit())
+                    .multilineTextAlignment(.center)
                     .autocorrectionDisabled()
                     .focused($focused, equals: .date)
-                    .frame(minWidth: dateFieldMinWidth, maxWidth: dateFieldMaxWidth)
+                    .frame(minWidth: dateFieldMinWidth, maxWidth: .infinity, minHeight: RailSize.touch)
+                    .background(RailPalette.field, in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
                     .accessibilityLabel(title)
                     .accessibilityIdentifier("\(identifier)Date")
                     .onSubmit(submit)
-                TextField(localization.text("ios.newTrip.clockHint", fallback: "H:MM"), text: $timeText)
+                TextField(localization.text("ios.newTrip.clockHint", fallback: "H:MM"), text: input(.time))
                     .keyboardType(.numbersAndPunctuation)
-                    .multilineTextAlignment(.trailing)
+                    .font(.body.weight(.semibold).monospacedDigit())
+                    .multilineTextAlignment(.center)
                     .autocorrectionDisabled()
                     .focused($focused, equals: .time)
-                    .frame(width: timeFieldWidth)
+                    .frame(minWidth: timeFieldWidth, maxWidth: timeFieldWidth + 30, minHeight: RailSize.touch)
+                    .background(RailPalette.field, in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
+                    .accessibilityLabel("\(title) · \(localization.text("ios.newTrip.time"))")
                     .accessibilityIdentifier("\(identifier)Time")
                     .onSubmit(submit)
                 Button {
-                    // Typed text must not overwrite the calendar's pick later.
                     focused = nil
-                    showsCalendar = true
+                    showsCalendar.toggle()
                 } label: {
-                    Image(systemName: "calendar")
-                        .frame(minWidth: RailSize.touch, minHeight: RailSize.touch)
+                    SheetIconLabel(systemImage: showsCalendar ? "chevron.up" : "calendar")
+                        .railSymbolChange()
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(RailPressStyle())
                 .accessibilityLabel(localization.text("ios.newTrip.openCalendar", fallback: "Calendar"))
                 .accessibilityIdentifier(identifier)
-                .popover(isPresented: $showsCalendar) {
-                    DatePicker(
-                        title, selection: calendarSelection,
-                        displayedComponents: timeIsSet ? [.date, .hourAndMinute] : [.date])
-                        .environment(\.timeZone, clock.timeZone)
-                        .environment(\.calendar, clock.calendar)
-                        .datePickerStyle(.graphical)
-                        .padding()
-                        .frame(minWidth: 320)
-                        .presentationCompactAdaptation(.popover)
-                }
+            }
+            if showsCalendar {
+                DatePicker(
+                    title, selection: calendarSelection,
+                    displayedComponents: timeIsSet ? [.date, .hourAndMinute] : [.date])
+                    .environment(\.timeZone, clock.timeZone)
+                    .environment(\.calendar, clock.calendar)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                    .transition(RailMotion.disclosure(reduceMotion: reduceMotion))
             }
             if let problem {
                 RailStatusLabel(kind: .error, text: problem)
@@ -393,20 +428,43 @@ struct TypedDateTimeField: View {
                     .railText(.secondary)
             }
         }
+        .padding(.vertical, 8)
         .frame(minHeight: RailSize.touch)
+        .railAnimation(RailMotion.enter, value: showsCalendar, reduceMotion: reduceMotion)
         .onAppear(perform: refresh)
         .onChange(of: value) { _, _ in if focused == nil { refresh() } }
         .onChange(of: clock) { _, _ in if focused == nil { refresh() } }
         .onChange(of: timeIsSet) { _, _ in if focused == nil { refresh() } }
-        .onChange(of: focused) { old, part in if old != nil, part == nil { normalize() } }
-        // A complete form ("2027-09-30", "9:30") is applied as it is typed;
-        // a half-typed one ("11/1" on the way to "11/15") never is.
-        .onChange(of: dateText) { _, text in
-            if case .valid = EditorTime.parseDate(text) { apply() }
-        }
-        .onChange(of: timeText) { _, text in
-            if text.contains(":"), text.split(separator: ":").last?.count == 2,
-               case .valid = EditorTime.parseTime(text) { apply() }
+        .onChange(of: focused) { old, _ in if let old { normalize(old) } }
+    }
+
+    // Only edits from the keyboard count. Programmatic refreshes never
+    // confirm today's placeholder date or restore a partially erased time.
+    private func input(_ part: Part) -> Binding<String> {
+        Binding(get: { part == .date ? dateText : timeText }, set: { text in
+            if part == .date {
+                dateEdited = true
+                dateText = text
+                if case .valid = EditorTime.parseDate(text) {
+                    confirmDay()
+                    pendingInput(true, false)
+                } else { pendingInput(true, true) }
+            } else {
+                timeText = text
+                if text.contains(":"), text.split(separator: ":").last?.count == 2,
+                   case .valid = EditorTime.parseTime(text) {
+                    apply()
+                    pendingInput(false, false)
+                } else { pendingInput(false, true) }
+            }
+        })
+    }
+
+    private func confirmDay() {
+        if case .valid(let year, let month, let day, _) = parsedDate,
+           let start = calendar.date(from: DateComponents(year: year, month: month, day: day)) {
+            setDay(start)
+            dateText = RecordDate.text(from: start, in: clock)
         }
     }
 
@@ -486,16 +544,18 @@ struct TypedDateTimeField: View {
     }
 
     /// Leaving a field shows the value in its canonical form.
-    private func normalize() {
-        refresh(apply(committing: true))
+    private func normalize(_ part: Part) {
+        if part == .date {
+            if dateEdited { confirmDay() }
+            dateEdited = false
+            if case .valid = parsedDate {} else { dateText = RecordDate.text(from: value, in: clock) }
+        } else {
+            refresh(apply(committing: true))
+        }
+        pendingInput(part == .date, false)
     }
 
-    /// Return finishes the entry: apply it and give the keyboard back, so the
-    /// next tap on the form acts at once instead of only closing the keyboard.
-    private func submit() {
-        normalize()
-        focused = nil
-    }
+    private func submit() { focused = nil }
 
     private func refresh() {
         refresh(Shown(day: value, clock: value, timeSet: timeIsSet))

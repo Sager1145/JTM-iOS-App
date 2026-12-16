@@ -14,6 +14,8 @@ let package = Package(
         .library(name: "RailCore", targets: ["RailCore"]),
         .library(name: "RailPresentation", targets: ["RailPresentation"]),
         .library(name: "RailApplication", targets: ["RailApplication"]),
+        .library(name: "TransitCore", targets: ["TransitCore"]),
+        .library(name: "RailMetal", targets: ["RailMetal"]),
     ],
     targets: [
         .target(
@@ -23,10 +25,18 @@ let package = Package(
         ),
         .target(name: "RailPresentation", dependencies: ["RailCore"]),
         .target(name: "RailApplication", dependencies: ["RailCore"]),
+        .target(name: "TransitCore", dependencies: ["RailCore"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(
+            name: "RailMetal",
+            dependencies: ["TransitCore"],
+            resources: [.copy("Shaders")],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         // Test-only helpers shared by the test targets (source-scanning guards read files through it).
         .target(name: "RailTestSupport", path: "Tests/RailTestSupport"),
         .testTarget(name: "RailCoreTests", dependencies: ["RailCore", "RailTestSupport"]),
         .testTarget(name: "RailPresentationTests", dependencies: ["RailPresentation", "RailCore", "RailTestSupport"]),
         .testTarget(name: "RailApplicationTests", dependencies: ["RailApplication", "RailCore"]),
+        .testTarget(name: "RailMetalTests", dependencies: ["RailMetal", "TransitCore"]),
     ]
 )

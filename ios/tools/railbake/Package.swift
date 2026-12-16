@@ -1,13 +1,12 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Host-side bake of the prebuilt rail map pack (docs/maintenance/2026-11-12-prebuilt-rail-map-pack.md).
-//
-// RailBakeKit reads a builder output directory (`build-display-network.py`), runs the stroke
-// engine over a whole region (`RailCore.StrokeBake` / `NetworkStrokeBake`, the very code the app
-// draws with), cuts the finished geometry into tile-homed pieces and assembles the `.railpack`
-// source that `RailCore.RailPackWriter` writes. `RailBake` is the command-line tool around it.
-// The app never links any of this.
+// Host-side stroke bake over a builder output directory (`build-display-network.py`):
+// `DisplayInput` reads one region and `RegionBake` runs the stroke engine over it
+// (`RailCore.NetworkStrokeBake`, the very code the app draws with). `RailBake` is the
+// command-line tool around it; its JTRP v2 pack subcommands were retired on 2026-12-12
+// (plan decision 6 — RLPK/TRPK is the only shipping format), so it now only prints the
+// retired usage. The app never links any of this.
 //
 // It depends on RailKit by path, like `ios/tools/bench`, so it bakes exactly the sources the app
 // ships. Run its tests with:

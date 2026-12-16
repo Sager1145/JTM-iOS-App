@@ -4,7 +4,7 @@ import SwiftUI
 enum JourneyGroupCatalog {
     static func groups(in trains: [Train]) -> [JourneyGroup] {
         var seen = Set<String>()
-        return trains.compactMap(\.journeyGroup)
+        return trains.flatMap(\.journeyGroups)
             .filter { !$0.name.isEmpty && seen.insert($0.id).inserted }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -12,72 +12,74 @@ enum JourneyGroupCatalog {
 
 /// Group creation belongs to the draft: cancelling leaves the library intact.
 struct JourneyGroupChoiceFields: View {
-    @Binding var selection: JourneyGroup?
+    @Binding var selection: [JourneyGroup]
     let groups: [JourneyGroup]
+    @State private var drafts: [JourneyGroup] = []
     @Environment(AppLocalization.self) private var localization
-    @State private var newGroupID: String?
-    @State private var name = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Picker(localization.text("ios.journeyGroup.title"), selection: selectedID) {
-            Text(localization.text("ios.journeyGroup.none")).tag(String?.none)
-            ForEach(choices) { group in
-                Text(group.name.isEmpty ? localization.text("ios.journeyGroup.name") : group.name).tag(Optional(group.id))
+        let choices = groups + (selection + drafts).filter { item in !groups.contains { $0.id == item.id } }
+        ForEach(choices) { group in
+            let selected = selection.contains { $0.id == group.id }
+            HStack {
+                Button {
+                    withAnimation(RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)) {
+                        if selected {
+                            if !group.name.isEmpty && !groups.contains(where: { $0.id == group.id }) { drafts.append(group) }
+                            selection.removeAll { $0.id == group.id }
+                        } else {
+                            drafts.removeAll { $0.id == group.id }
+                            selection.append(group)
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selected ? RailPalette.accent : Color.secondary)
+                            .railSymbolChange()
+                        if !selected || groups.contains(where: { $0.id == group.id }) { Text(group.name); Spacer() }
+                    }
+                    .frame(minHeight: RailSize.touch)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
+                .accessibilityLabel(group.name.isEmpty ? localization.text("ios.journeyGroup.name") : group.name)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("journeyGroupPicker-\(group.id)")
+                if selected && !groups.contains(where: { $0.id == group.id }) {
+                    DraftGroupName(group: group, selection: $selection)
+                }
             }
         }
-        .accessibilityIdentifier("journeyGroupPicker")
-        .onAppear {
-            if let selection, !groups.contains(where: { $0.id == selection.id }) {
-                newGroupID = selection.id
-                name = selection.name
-            }
-        }
-
         Button {
-            let group = JourneyGroup(name: "")
-            newGroupID = group.id
-            name = ""
-            selection = group
+            withAnimation(RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)) {
+                selection.append(JourneyGroup(name: ""))
+            }
         } label: {
             Label(localization.text("ios.journeyGroup.create"), systemImage: "folder.badge.plus")
         }
+        .disabled(selection.contains { $0.name.isEmpty })
         .accessibilityIdentifier("createJourneyGroup")
-
-        if newGroupID != nil {
-            TextField(localization.text("ios.journeyGroup.name"), text: draftName)
-                .submitLabel(.done)
-                .accessibilityIdentifier("journeyGroupName")
-            Text("\(name.count)/\(JourneyGroup.maxNameLength) · \(localization.text("ios.journeyGroup.limit"))")
-                .railText(.tertiary)
-                .accessibilityIdentifier("journeyGroupNameLimit")
-        }
     }
+}
 
-    private var choices: [JourneyGroup] {
-        guard let selection, !groups.contains(where: { $0.id == selection.id }) else { return groups }
-        return groups + [selection]
-    }
+private struct DraftGroupName: View {
+    let group: JourneyGroup
+    @Binding var selection: [JourneyGroup]
+    @Environment(AppLocalization.self) private var localization
+    @State private var name = ""
 
-    private var selectedID: Binding<String?> {
-        Binding(get: { selection?.id }, set: { id in
-            selection = choices.first { $0.id == id }
-            if let selection, !groups.contains(where: { $0.id == selection.id }) {
-                newGroupID = selection.id
-                name = selection.name
-            } else {
-                newGroupID = nil
+    var body: some View {
+        TextField(localization.text("ios.journeyGroup.name"), text: $name)
+            .onAppear { name = group.name }
+            .onChange(of: name) { _, input in
+                name = String(input.prefix(JourneyGroup.maxNameLength))
+                if let index = selection.firstIndex(where: { $0.id == group.id }) {
+                    selection[index].name = name
+                }
             }
-        })
-    }
-
-    private var draftName: Binding<String> {
-        Binding(get: { name }, set: { value in
-            let limited = String(value.filter { !$0.isNewline }.prefix(JourneyGroup.maxNameLength))
-            name = limited
-            if let newGroupID {
-                selection = JourneyGroup(id: newGroupID, name: limited)
-            }
-        })
+            .accessibilityIdentifier("journeyGroupName")
     }
 }
 
@@ -88,7 +90,7 @@ struct JourneyGroupAssignmentView: View {
     @Environment(AppLocalization.self) private var localization
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closePanelSurface) private var closePanelSurface
-    @State private var selection: JourneyGroup?
+    @State private var selection: [JourneyGroup]
     @State private var saving = false
     @State private var failed = false
 
@@ -96,7 +98,7 @@ struct JourneyGroupAssignmentView: View {
         self.train = train
         self.groups = groups
         self.editing = editing
-        _selection = State(initialValue: train.journeyGroup)
+        _selection = State(initialValue: train.journeyGroups)
     }
 
     var body: some View {
@@ -112,7 +114,7 @@ struct JourneyGroupAssignmentView: View {
                 }
             }
             .navigationTitle(localization.text("ios.journeyGroup.title"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .toolbar {
                 RailEditingToolbar(
                     cancelTitle: Text(localization.text("ios.cancel", fallback: "Cancel")),
@@ -120,11 +122,14 @@ struct JourneyGroupAssignmentView: View {
                     onCancel: { close() },
                     confirmTitle: Text(localization.text("ios.save", fallback: "Save")),
                     confirmID: "saveJourneyGroup",
-                    canConfirm: !(saving || selection?.name.isEmpty == true),
+                    canConfirm: !(saving || selection.contains { $0.name.isEmpty }),
                     onConfirm: { save() })
             }
             .disabled(saving)
         }
+        .scrollContentBackground(.hidden)
+        .railMenuPresentationBackground()
+        .railMenuPresentationCornerRadius()
         .interactiveDismissDisabled(saving)
         .panelNestedSurface(saving)
     }
@@ -135,11 +140,11 @@ struct JourneyGroupAssignmentView: View {
     }
 
     private func save() {
-        guard var current = editing.itineraries.store?.trains.first(where: { $0.id == train.id }) else {
+        guard var current = editing.itineraries.workingTrain(id: train.id) else {
             failed = true
             return
         }
-        current.journeyGroup = selection
+        current.journeyGroups = selection
         let result = editing.replaceAndPersist(current, replacing: train.id)
         guard let persistence = result.persistence else { failed = true; return }
         saving = true
@@ -151,6 +156,65 @@ struct JourneyGroupAssignmentView: View {
                 failed = true
             }
             saving = false
+        }
+    }
+}
+
+/// A pending destination. A new group is only saved with the first committed trip.
+struct JourneyGroupDestination {
+    enum Choice: Hashable { case none, existing(String), create }
+    var choice: Choice = .none
+    var name = ""
+    private let draftID = UUID().uuidString
+
+    func group(in groups: [JourneyGroup]) -> JourneyGroup? {
+        switch choice {
+        case .none: return nil
+        case .existing(let id): return groups.first { $0.id == id }
+        case .create:
+            let draft = JourneyGroup(id: draftID, name: name)
+            guard !draft.name.isEmpty, !groups.contains(where: { $0.name == draft.name }) else { return nil }
+            return draft
+        }
+    }
+
+    func isValid(in groups: [JourneyGroup]) -> Bool {
+        choice == .none || group(in: groups) != nil
+    }
+}
+
+struct JourneyGroupDestinationFields: View {
+    @Binding var destination: JourneyGroupDestination
+    let groups: [JourneyGroup]
+    @Environment(AppLocalization.self) private var localization
+
+    var body: some View {
+        HStack {
+            Label(localization.text("ios.journeyGroup.destination"), systemImage: "folder")
+            Spacer()
+            Picker(localization.text("ios.journeyGroup.destination"), selection: $destination.choice) {
+                Text(localization.text("ios.journeyGroup.noAdditional")).tag(JourneyGroupDestination.Choice.none)
+                ForEach(groups) { group in
+                    Text(group.name).tag(JourneyGroupDestination.Choice.existing(group.id))
+                }
+                Label(localization.text("ios.journeyGroup.create"), systemImage: "folder.badge.plus")
+                    .tag(JourneyGroupDestination.Choice.create)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("tripDestinationGroup")
+        }
+        .frame(minHeight: RailSize.touch)
+        if destination.choice == .create {
+            TextField(localization.text("ios.journeyGroup.name"), text: $destination.name)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: destination.name) { _, value in
+                    destination.name = String(value.prefix(JourneyGroup.maxNameLength))
+                }
+                .accessibilityIdentifier("tripDestinationName")
+            if !JourneyGroup.normalizedName(destination.name).isEmpty && !destination.isValid(in: groups) {
+                Text(localization.text("ios.journeyGroup.duplicate")).font(.footnote).foregroundStyle(.red)
+            }
         }
     }
 }

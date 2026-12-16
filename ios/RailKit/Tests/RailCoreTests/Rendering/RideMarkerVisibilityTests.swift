@@ -29,7 +29,7 @@ struct RideMarkerVisibilityTests {
 
     @Test("every service type uses the ordinary-train timing")
     func serviceTimingIsUniform() throws {
-        let types = ["新幹線", "新干线", "KTX", "特急", "Limited Express", "快速", "普通"]
+        let types = ["新幹線", "新干线", "高鐵", "特急", "Limited Express", "快速", "普通"]
         let ordinaryStop = try #require(RideMarkerVisibility.minimumMapLibreZoom(
             role: "stop", trainType: "普通", country: "jp", densityMinZoom: 8))
         let ordinaryPass = try #require(RideMarkerVisibility.minimumMapLibreZoom(

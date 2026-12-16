@@ -241,8 +241,11 @@ public enum TrainServicePatterns {
         /// Whether the recorded exclusive end is at or before the calendar day
         /// containing `instant` in Japan.
         public func isDiscontinued(at instant: Date) -> Bool {
-            guard let validUntil = validUntil.flatMap(GregorianDay.init),
-                  let day = GregorianDay(Self.japanOperationalDay(at: instant))
+            isDiscontinued(on: GregorianDay(Self.japanOperationalDay(at: instant)))
+        }
+
+        fileprivate func isDiscontinued(on day: GregorianDay?) -> Bool {
+            guard let validUntil = validUntil.flatMap(GregorianDay.init), let day
             else { return false }
             return validUntil <= day
         }
@@ -358,14 +361,24 @@ public enum TrainServicePatterns {
         return nil
     }
 
+    private static let byService = Dictionary(grouping: patterns, by: \.serviceId)
+    private static let byRegion: [String: [Pattern]] = {
+        var result: [String: [Pattern]] = [:]
+        for pattern in patterns {
+            guard let region = service(for: pattern)?.region else { continue }
+            result[region, default: []].append(pattern)
+        }
+        return result
+    }()
+
     /// Every pattern that belongs to a given service, in catalog order.
     public static func patterns(for serviceId: String) -> [Pattern] {
-        patterns.filter { $0.serviceId == serviceId }
+        byService[serviceId] ?? []
     }
 
     /// The branding-catalog service a pattern belongs to, if any.
     public static func service(for pattern: Pattern) -> TrainServiceBranding.Service? {
-        TrainServiceBranding.services.first { $0.id == pattern.serviceId }
+        TrainServiceBranding.servicesByID[pattern.serviceId]
     }
 
     /// Narrows a ``search(_:region:filter:)`` call by validity status,
@@ -415,14 +428,9 @@ public enum TrainServicePatterns {
         let operatorIDs = identity?.operatorIDs(matchingQuery: query) ?? []
         let normalizedQuery = normalizedText(
             query.trimmingCharacters(in: .whitespacesAndNewlines))
-        let servicesByID = Dictionary(
-            uniqueKeysWithValues: TrainServiceBranding.services.map { ($0.id, $0) })
-
-        var candidates = patterns.filter { pattern in
-            servicesByID[pattern.serviceId]?.region == region
-        }
-
-        filterCandidates(&candidates, using: filter, region: region)
+        let today = Pattern.japanOperationalDay(at: Date())
+        var candidates = byRegion[region] ?? []
+        filterCandidates(&candidates, using: filter, region: region, today: today)
 
         let matched: [Pattern]
         if normalizedQuery.isEmpty {
@@ -433,15 +441,17 @@ public enum TrainServicePatterns {
             }
         } else {
             matched = candidates.filter { pattern in
-                prepared.matches(fields: haystacksByPatternID[pattern.id] ?? [])
+                prepared.matches(foldedFields: fields(for: pattern).all)
             }
         }
 
-        return sortedSearchMatches(matched, queryIsEmpty: normalizedQuery.isEmpty,
-            prepared: prepared, rideDate: filter.rideDate)
+        return sortedSearchMatches(matched, rideDate: filter.rideDate, today: today,
+                                   primaryQuery: normalizedQuery.isEmpty ? nil : prepared)
     }
 
-    private static func filterCandidates(_ candidates: inout [Pattern], using filter: Filter, region: String) {
+    private static func filterCandidates(
+        _ candidates: inout [Pattern], using filter: Filter, region: String, today: String
+    ) {
         if let company = filter.company {
             let identity = RegistryIdentityCache.identity(forRegion: region)
             let wanted = identity.map { Set($0.operatorIDs(forCatalogName: company)) } ?? []
@@ -456,8 +466,10 @@ public enum TrainServicePatterns {
             if let day = filter.rideDate {
                 candidates = candidates.filter { $0.isValid(on: day) }
             }
-        case .current: candidates = candidates.filter { $0.isCurrent }
-        case .discontinued: candidates = candidates.filter { $0.isDiscontinued }
+        case .current: candidates = candidates.filter { $0.isValid(on: today) }
+        case .discontinued:
+            let day = Pattern.GregorianDay(today)
+            candidates = candidates.filter { $0.isDiscontinued(on: day) }
         }
         if let line = filter.line {
             let canonicalLine = TrainServiceBranding.canonicalLineName(line)
@@ -467,88 +479,57 @@ public enum TrainServicePatterns {
         }
     }
 
-    private static func sortedSearchMatches(
-        _ matched: [Pattern], queryIsEmpty: Bool, prepared: SearchFold.PreparedQuery, rideDate: String?
+    /// Evaluate date and text rules once per result, never inside the comparator.
+    static func sortedSearchMatches(
+        _ matched: [Pattern], rideDate: String?, today: String = Pattern.japanOperationalDay(at: Date()),
+        primaryQuery: SearchFold.PreparedQuery? = nil
     ) -> [Pattern] {
-        if queryIsEmpty {
-            return matched.sorted {
-                if let day = rideDate, $0.isValid(on: day) != $1.isValid(on: day) {
-                    return $0.isValid(on: day)
-                }
-                if $0.isCurrent != $1.isCurrent { return $0.isCurrent && !$1.isCurrent }
-                if $0.name != $1.name { return $0.name < $1.name }
-                return $0.label < $1.label
-            }
+        let ranked = matched.map { pattern in
+            let valid = rideDate.map { pattern.isValid(on: $0) } ?? true
+            let current = rideDate == today ? valid : pattern.isValid(on: today)
+            let primary = primaryQuery?.matches(foldedFields: fields(for: pattern).primary) ?? false
+            return (pattern: pattern, valid: valid, current: current, primary: primary)
         }
-
-        func isPrimaryMatch(_ pattern: Pattern) -> Bool {
-            prepared.matches(fields: primaryHaystacksByPatternID[pattern.id] ?? [])
-        }
-
-        return matched.sorted {
-            if let day = rideDate, $0.isValid(on: day) != $1.isValid(on: day) {
-                return $0.isValid(on: day)
-            }
-            if $0.isCurrent != $1.isCurrent { return $0.isCurrent && !$1.isCurrent }
-            let primary0 = isPrimaryMatch($0)
-            let primary1 = isPrimaryMatch($1)
-            if primary0 != primary1 { return primary0 && !primary1 }
-            if $0.name != $1.name { return $0.name < $1.name }
-            return $0.label < $1.label
-        }
+        return ranked.sorted {
+            if $0.valid != $1.valid { return $0.valid }
+            if $0.current != $1.current { return $0.current }
+            if $0.primary != $1.primary { return $0.primary }
+            if $0.pattern.name != $1.pattern.name { return $0.pattern.name < $1.pattern.name }
+            return $0.pattern.label < $1.pattern.label
+        }.map(\.pattern)
     }
 
-    /// Every distinct `companyLabel` among `region`'s patterns, sorted.
+    private static let labelsByRegion = byRegion.mapValues { Set($0.map(\.companyLabel)).sorted() }
+    private static let linesByRegion = byRegion.mapValues { Set($0.flatMap(\.lines)).sorted() }
+
     public static func companyLabels(region: String = "jp") -> [String] {
-        let servicesByID = Dictionary(
-            uniqueKeysWithValues: TrainServiceBranding.services.map { ($0.id, $0) })
-        let labels = patterns
-            .filter { servicesByID[$0.serviceId]?.region == region }
-            .map(\.companyLabel)
-        return Array(Set(labels)).sorted()
+        labelsByRegion[region] ?? []
     }
 
-    /// Every distinct raw line name among `region`'s patterns, sorted.
     public static func lineNames(region: String = "jp") -> [String] {
-        let servicesByID = Dictionary(
-            uniqueKeysWithValues: TrainServiceBranding.services.map { ($0.id, $0) })
-        let names = patterns
-            .filter { servicesByID[$0.serviceId]?.region == region }
-            .flatMap(\.lines)
-        return Array(Set(names)).sorted()
+        linesByRegion[region] ?? []
     }
 
-    /// Free-text fields. Operator identity is matched by id, not by these strings.
-    private static let haystacksByPatternID: [String: [String]] = {
-        let servicesByID = Dictionary(
-            uniqueKeysWithValues: TrainServiceBranding.services.map { ($0.id, $0) })
-        return Dictionary(uniqueKeysWithValues: patterns.map { pattern in
-            var haystacks = [pattern.name, pattern.label, pattern.origin, pattern.destination]
-            haystacks.append(contentsOf: pattern.lines)
-            haystacks.append(contentsOf: pattern.stops)
-            if let service = servicesByID[pattern.serviceId] {
-                haystacks.append(contentsOf: service.names)
-            }
-            return (pattern.id, haystacks)
-        })
-    }()
+    struct SearchFields: Sendable {
+        let source: Pattern
+        let primary: [String]
+        let all: [String]
 
-    /// Each pattern's "primary" search haystack — its name, label, and every
-    /// name its service is known by. A query
-    /// that matches here names the service or pattern directly, rather than
-    /// matching only via a stop or traversed line; ``search(_:region:filter:)``
-    /// ranks those matches first.
-    private static let primaryHaystacksByPatternID: [String: [String]] = {
-        let servicesByID = Dictionary(
-            uniqueKeysWithValues: TrainServiceBranding.services.map { ($0.id, $0) })
-        return Dictionary(uniqueKeysWithValues: patterns.map { pattern in
-            var haystacks = [pattern.name, pattern.label]
-            if let service = servicesByID[pattern.serviceId] {
-                haystacks.append(contentsOf: service.names)
-            }
-            return (pattern.id, haystacks)
-        })
-    }()
+        init(_ pattern: Pattern) {
+            source = pattern
+            let aliases = service(for: pattern)?.names ?? []
+            primary = ([pattern.name, pattern.label] + aliases).map(SearchFold.fold)
+            all = primary + ([pattern.origin, pattern.destination] + pattern.lines + pattern.stops).map(SearchFold.fold)
+        }
+    }
+
+    private static let searchFields = Dictionary(uniqueKeysWithValues: patterns.map { ($0.id, SearchFields($0)) })
+
+    static func fields(for pattern: Pattern) -> SearchFields {
+        // An injected catalog can reuse a bundled id with different stops or names.
+        if let hit = searchFields[pattern.id], hit.source == pattern { return hit }
+        return SearchFields(pattern)
+    }
 
     /// Every pattern's `name`, precomputed once — used by ``apply(_:to:reversed:ridden:)``
     /// to recognize a train number written by an earlier `apply` call, so a

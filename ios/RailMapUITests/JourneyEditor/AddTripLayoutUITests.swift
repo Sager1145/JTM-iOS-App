@@ -11,14 +11,16 @@ final class AddTripLayoutUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testDisabledSaveShowsItsReasonWithoutScrolling() {
+    func testFirstStepExplainsMissingInputAndPreventsSkippingAhead() {
         let app = XCUIApplication()
         EditorLaunchSupport.launchNewTrip(app)
-        let save = app.buttons["newTripSave"]
-        XCTAssertTrue(save.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertFalse(save.isEnabled)
+        let next = app.buttons["newTripNext"]
+        XCTAssertTrue(next.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(next.isEnabled)
+        XCTAssertFalse(app.buttons["newTripStep-2"].isEnabled)
+        XCTAssertFalse(app.buttons["newTripSave"].exists)
         let status = app.descendants(matching: .any)["newTripSaveStatus"].firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 5), "A disabled Save must say what is missing.")
+        XCTAssertTrue(status.waitForExistence(timeout: 5), "The first step must say what is missing.")
         XCTAssertTrue(status.isHittable, "The reason sits under the navigation bar, not below the fold.")
     }
 
@@ -145,6 +147,15 @@ final class AddTripLayoutUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
 
+        let next = app.buttons["newTripNext"]
+        XCTAssertTrue(waitEnabled(next, timeout: 15))
+        next.tap()
+        let find = app.buttons["newTripFindRoutes"]
+        if find.waitForExistence(timeout: 3) { find.tap() }
+        XCTAssertTrue(app.buttons["newTripFillCalls"].waitForExistence(timeout: 15))
+        XCTAssertTrue(waitEnabled(next, timeout: 15))
+        next.tap()
+        XCTAssertTrue(app.buttons["newTripSave"].waitForExistence(timeout: 10))
         let seat = app.textFields["newTripSeat"]
         XCTAssertTrue(EditorUITestSupport.reveal(seat, in: app, maxDrags: 14, unmountedRowIsAbove: false))
         XCTAssertEqual(seat.value as? String, "12A")

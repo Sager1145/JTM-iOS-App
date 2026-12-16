@@ -12,24 +12,17 @@ enum ShareScope: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var localizationKey: String { "ios.share.scope." + rawValue }
-    /// A film is a recording of a playback run, so only journeys have one.
-    var offersVideo: Bool { self != .statistics }
-}
-
-enum ShareFormat: String, CaseIterable, Identifiable {
-    case image, video
-    var id: String { rawValue }
-    var localizationKey: String { "ios.share.format." + rawValue }
 }
 
 /// One request to open the composer: where it was opened from decides the
-/// scope and format it starts on; the reader can change both inside it.
+/// scope it starts on; the reader can change it inside.
 struct ShareRequest: Identifiable {
     let id = UUID()
     var scope: ShareScope
-    var format: ShareFormat = .image
     /// The journey in context, when the composer was opened from one.
     var journey: Train?
+    /// Keep the same explicit selection for the card, map and exported text.
+    var list: (trains: [Train], title: String)?
 }
 
 /// Builds the one share composer. The workspace supplies it, so a journey
@@ -44,29 +37,8 @@ extension EnvironmentValues {
     @Entry var openShare: OpenShareAction?
 }
 
-/// The video half's inputs: the workspace owns the recorder and the map it
-/// films, so it hands over the settings and the numbers the form quotes.
-struct ShareVideoInputs {
-    let settings: VideoExportSettings
-    let sourceRect: CGRect
-    let displayScale: CGFloat
-    /// The run length for these journeys (``PlaybackController/estimate``).
-    let estimateSeconds: ([Train]) -> Double
-    /// Dismiss the composer and film these journeys.
-    let film: ([Train]) -> Void
-}
-
-/// Sharing, as one feature (UI reorganization pass 3, share page redesigned).
-///
-/// Every Share entry opens this. Three decisions — scope (this journey · the
-/// journey list · statistics), format (image · video), and for an image its
-/// shape and look — over a live preview that IS the card: ``ShareCardView``,
-/// the same view the export renders. See docs/maintenance/ui-reorganization.md.
-///
-/// Phone budget: the card content is plain strings built from values the
-/// statistics store already computed; the route map is one `MKMapSnapshotter`
-/// image made off the main thread at the preview's own scale; the full-size
-/// bitmap exists only between Share and its PNG landing on disk.
+/// One preview and export path for journey timelines, route posters and statistics.
+/// The poster uses a single full-resolution Apple snapshot for preview and export.
 struct ShareComposer: View {
     let request: ShareRequest
     @Bindable var itineraries: ItineraryStore
@@ -76,21 +48,75 @@ struct ShareComposer: View {
     let statisticsTitle: String
     let colorScheme: ColorScheme
     /// The Journeys list as currently filtered, and the words for that filter.
-    let listTrains: [Train]
-    let listTitle: String
-    let video: ShareVideoInputs
+    let sourceList: [Train]
+    let sourceStatistics: [Train]
+    @State private var listRegion: ShareRegion = .all
+    @State private var stationTicket = false
+    @State private var ticketTitle = ""
+    @State private var ticketNote = ""
+    @State private var statsRegion: ShareRegion = .all
+    @State private var listIndex: JapanAreaIndex?
+    @State private var statsIndex: JapanAreaIndex?
+    @State private var filteredStats: MileageStatisticsStore?
 
-    @Environment(AppLocalization.self) private var localization
+    private var source: [Train] { scope == .statistics ? sourceStatistics : sourceList }
+    private var regions: [Region] {
+        let available = Set(source.map { Region.resolved($0) })
+        return Region.enabledOrdered.filter { available.contains($0) }
+    }
+    private var listTrains: [Train] { listRegion.filter(sourceList, index: listIndex) }
+    private var activeStatistics: MileageStatisticsStore? {
+        if scope != .statistics || statsRegion == .all { return statistics }
+        return preparedKey == routeKey ? filteredStats : nil
+    }
+    let listTitle: String
+
+    let localization: AppLocalization
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scope: ShareScope
-    @State private var format: ShareFormat
     @State private var aspect: ShareCardAspect = .story
     @State private var look: ColorScheme
     @State private var stopsMode: ShareStopsMode = .key
-    @State private var videoSeconds = 0.0
+    let network: RailNetworkStore
+    @State private var showNetwork = false
+    @State private var showLineNames = true
+    @State private var timeline: ShareTimeline?
+    @State private var journeyContent: ShareCardContent?
+
+    private struct TimelineKey: Equatable {
+        let routes: RouteKey
+        let badges: RouteBadgeIndex?
+        let look: ColorScheme
+        let language: Localization.Language
+    }
+
+    private func updateJourney() {
+        guard scope == .journey, let train = request.journey, let timeline else { return }
+        journeyContent = builder.journey(train, stops: stopsMode, timeline: timeline, showLineNames: showLineNames)
+    }
     /// The map at preview scale for the current scope, shape and look.
     @State private var mapImage: UIImage?
+    @State private var geometry = StatisticsMapSnapshot.Geometry()
+    @State private var preparedKey: RouteKey?
+
+    private struct RouteKey: Equatable {
+        let scope: ShareScope
+        let trains: [Train]
+        let revision: Int
+        let region: ShareRegion
+    }
+
+    private var routeKey: RouteKey {
+        let trains: [Train] = switch scope {
+        case .journey: request.journey.map { [$0] } ?? []
+        case .list: listTrains
+        case .statistics: statsRegion.filter(sourceStatistics, index: statsIndex)
+        }
+        return RouteKey(scope: scope, trains: trains, revision: riddenRoutes.reloadsFinished,
+                        region: scope == .statistics ? statsRegion : listRegion)
+    }
     @State private var exporting = false
     @State private var exportFailed = false
     @State private var sharedFile: SharedFile?
@@ -102,94 +128,55 @@ struct ShareComposer: View {
     }
 
     init(
-        request: ShareRequest,
+        request: ShareRequest, localization: AppLocalization, network: RailNetworkStore,
         itineraries: ItineraryStore, riddenRoutes: RiddenRouteStore,
         statistics: MileageStatisticsStore, statisticsTitle: String, colorScheme: ColorScheme,
-        listTrains: [Train], listTitle: String, video: ShareVideoInputs
+        listTrains: [Train], listTitle: String, statisticsTrains: [Train] = []
     ) {
         self.request = request
+        self.localization = localization
+        self.network = network
         self.itineraries = itineraries
         self.riddenRoutes = riddenRoutes
         self.statistics = statistics
         self.statisticsTitle = statisticsTitle
         self.colorScheme = colorScheme
-        self.listTrains = listTrains
+        self.sourceList = listTrains
+        self.sourceStatistics = statisticsTrains
         self.listTitle = listTitle
-        self.video = video
         _scope = State(initialValue: request.scope)
-        _format = State(initialValue: request.scope.offersVideo ? request.format : .image)
         _look = State(initialValue: colorScheme)
     }
 
     /// The scopes this opening can offer: the journey only when there is one.
     private var scopes: [ShareScope] {
-        ShareScope.allCases.filter { $0 != .journey || request.journey != nil }
-    }
-
-    /// The journeys a film of this scope would play: hidden journeys and
-    /// single-call records have no run, the same rule as the play button.
-    private var filmedTrains: [Train] {
-        let trains = scope == .journey ? request.journey.map { [$0] } ?? [] : listTrains
-        return trains.filter { scope == .journey || ($0.visible != false && $0.stops.count > 1) }
+        if request.list != nil { return [.list] }
+        return ShareScope.allCases.filter { $0 != .journey || request.journey != nil }
     }
 
     private var builder: ShareCardBuilder {
         ShareCardBuilder(
             localization: localization,
-            passport: statistics.passport.flatMap { $0.isEmpty ? nil : $0 },
-            drawnKm: drawnKm)
+            passport: activeStatistics?.passport.flatMap { $0.isEmpty ? nil : $0 },
+            drawnKm: geometry.distances)
     }
 
     private var content: ShareCardContent? {
         switch scope {
-        case .journey: request.journey.map { builder.journey($0, stops: stopsMode) }
-        case .list: builder.list(listTrains, title: listTitle)
-        case .statistics: builder.statistics(store: statistics, scopeTitle: statisticsTitle)
+        case .journey: journeyContent
+        case .list: listTrains.isEmpty ? nil : builder.list(listTrains, title: listTitle)
+        case .statistics:
+            activeStatistics.flatMap {
+                builder.statistics(store: $0, scopeTitle: statsRegion == .all ? statisticsTitle : statsRegion.title(localization))
+            }
         }
     }
 
-    /// Route geometry for the card's map; statistics cards carry none.
-    private var mapRides: [RiddenRouteStore.DrawnRide] {
-        let ids: Set<String>
-        switch scope {
-        case .journey: ids = Set(request.journey.map { [$0.id] } ?? [])
-        case .list: ids = Set(listTrains.map(\.id))
-        case .statistics: return []
-        }
-        // The map's trip cap applies to a shared map too.
-        let rides = riddenRoutes.rides.filter { ids.contains($0.id) }
-        guard rides.count > MapTripCap.limit else { return rides }
-        return MapTripCap.capped(
-            rides, id: \.id, selectedID: nil,
-            dates: MapTripCap.dates(listTrains))
-    }
+    private var showsMap: Bool { scope == .list || (scope == .journey && !geometry.routes.isEmpty) }
 
-    private var showsMap: Bool { scope != .statistics }
-
-    /// The drawn route's length per journey, for cards opened before the
-    /// statistics have matched a journey's mileage. Only the scope's rides.
-    private var drawnKm: [String: Double] { Self.drawnKm(mapRides) }
-
-    /// Sections drawn from guard-rejected track (`.unproven`, ADR 0007
-    /// option B) are left out, as Stats leaves them out of every km figure.
-    static func drawnKm(_ rides: [RiddenRouteStore.DrawnRide]) -> [String: Double] {
-        Dictionary(rides.map { ride in
-            let unproven = ride.unprovenSegmentIndices
-            return (ride.id, ride.segments.reduce(0) { total, segment in
-                guard !unproven.contains(segment.segmentIndex) else { return total }
-                return zip(segment.coordinates, segment.coordinates.dropFirst()).reduce(total) {
-                    $0 + Self.kilometres($1.0, $1.1)
-                }
-            })
-        }, uniquingKeysWith: { first, _ in first })
-    }
-
-    private static func kilometres(_ a: Coordinate, _ b: Coordinate) -> Double {
-        let r = 6_371.0, d = Double.pi / 180
-        let dLat = (b.lat - a.lat) * d, dLon = (b.lon - a.lon) * d
-        let h = sin(dLat / 2) * sin(dLat / 2)
-            + cos(a.lat * d) * cos(b.lat * d) * sin(dLon / 2) * sin(dLon / 2)
-        return 2 * r * asin(min(1, sqrt(h)))
+    private var journeyMetrics: [Double?] {
+        guard scope == .journey, let id = request.journey?.id else { return [] }
+        return [statistics.passport?.journeyKm[id], statistics.passport?.journeyMinutes[id]]
     }
 
     private var footer: String {
@@ -200,23 +187,20 @@ struct ShareComposer: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if format == .video {
-                    VideoExportOptionsView(
-                        settings: video.settings, sourceRect: video.sourceRect,
-                        displayScale: video.displayScale, seconds: videoSeconds
-                    ) {
-                        let trains = filmedTrains
-                        dismiss()
-                        video.film(trains)
+            imageComposer
+                .background {
+                    ZStack {
+                        if let mapImage {
+                            Image(uiImage: mapImage).resizable().scaledToFill()
+                                .containerRelativeFrame([.horizontal, .vertical])
+                                .clipped()
+                        }
+                        Rectangle().fill(.regularMaterial)
                     }
-                } else {
-                    imageComposer
+                    .ignoresSafeArea()
                 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) { pickers }
             .navigationTitle(localization.text("ios.share.title", fallback: "Share"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .toolbar {
                 RailEditingToolbar(
                     cancelTitle: Text(localization.text("ios.cancel", fallback: "Cancel")),
@@ -224,114 +208,256 @@ struct ShareComposer: View {
                     onCancel: { dismiss() })
             }
         }
+        .tint(RailPalette.accent)
+        .disabled(exporting)
+        .railMenuPresentationBackground()
         .accessibilityIdentifier("shareComposerRoot")
-        .onChange(of: scope) { _, scope in
-            if !scope.offersVideo { format = .image }
-        }
-        .task(id: "\(scope.rawValue)|\(format.rawValue)") {
-            guard format == .video else { return }
-            videoSeconds = video.estimateSeconds(filmedTrains)
-        }
-        .task(id: mapKey) {
-            guard format == .image, showsMap else { mapImage = nil; return }
-            // Let a burst of route publishes settle; a newer key cancels this.
-            try? await Task.sleep(for: .milliseconds(300))
+        .task(id: scope) {
+            guard scope != .journey, regions.contains(.jp) else { return }
+            let isStats = scope == .statistics
+            if (isStats ? statsIndex : listIndex) != nil { return }
+            let index = try? await JapanAreaIndex.build(trains: source)
             guard !Task.isCancelled else { return }
+            if isStats { statsIndex = index } else { listIndex = index }
+        }
+        .task(id: routeKey) {
+            let key = routeKey
+            preparedKey = nil
+            mapImage = nil
+            geometry = StatisticsMapSnapshot.Geometry()
+            if key.scope == .statistics {
+                guard key.region != .all else { return }
+                let result = MileageStatisticsStore()
+                result.selectYear(statistics.selectedYear)
+                await result.load(region: key.region.country, area: nil, trains: key.trains, reload: key.revision)
+                guard !Task.isCancelled else { result.cancelAll(); return }
+                filteredStats = result
+                preparedKey = key
+                return
+            }
+            let result = await StatisticsMapSnapshot.geometry(for: key.trains, poster: key.scope == .list)
+            guard !Task.isCancelled else { return }
+            geometry = result
+            preparedKey = key
+            updateJourney()
+        }
+        .task(id: TimelineKey(routes: routeKey, badges: network.badges, look: look, language: localization.language)) {
+            timeline = nil
+            journeyContent = nil
+            guard scope == .journey, let train = request.journey else { return }
+            let result = await ShareTimeline.prepare(train, badges: network.badges, dark: look == .dark)
+            guard !Task.isCancelled else { return }
+            timeline = result
+            updateJourney()
+        }
+        .onChange(of: journeyMetrics) { updateJourney() }
+        .onChange(of: stopsMode) { updateJourney() }
+        .onChange(of: showLineNames) { updateJourney() }
+        .task(id: previewKey) {
+            let key = previewKey
+            displayedKey = nil
+            mapImage = nil
+            guard showsMap, preparedKey == routeKey else { return }
             let image = await renderMap(scale: displayScale)
             guard !Task.isCancelled else { return }
             mapImage = image
+            displayedKey = key
         }
         .sheet(item: $sharedFile) { file in
             ActivitySheet(items: [file.url, file.text])
         }
     }
 
-    private var mapKey: String {
-        // Only the rides this card draws, not the store's generation: a bulk
-        // load publishes partial routes every ~750 ms, and a key on the whole
-        // store re-rendered the snapshot on each of them.
-        var hasher = Hasher()
-        for ride in mapRides { hasher.combine(ride.id); hasher.combine(ride.geometryDigest) }
-        return "\(scope.rawValue)|\(format.rawValue)|\(aspect.rawValue)|\(look == .dark)|\(hasher.finalize())"
+    private struct PreviewKey: Equatable {
+        let routes: RouteKey?
+        let aspect: ShareCardAspect
+        let look: ColorScheme
+        let network: Bool
+        let language: Localization.Language
+        let badges: RouteBadgeIndex?
+    }
+
+    @State private var displayedKey: PreviewKey?
+    private var previewKey: PreviewKey {
+        PreviewKey(routes: preparedKey, aspect: aspect, look: look,
+                   network: showNetwork && scope == .journey, language: localization.language,
+                   badges: scope == .list ? network.badges : nil)
+    }
+
+    private var poster: JourneyPoster? {
+        guard scope == .list else { return nil }
+        return JourneyPoster(geometry: geometry, badges: network.badges, dark: look == .dark,
+                             localization: localization)
     }
 
     // MARK: image
 
     private var imageComposer: some View {
-        ScrollView {
-            VStack(spacing: RailSpacing.s16) {
-                if let content {
-                    preview(content)
-                } else {
-                    ProgressView(localization.text("ios.stats.calculating"))
-                        .frame(maxWidth: .infinity, minHeight: 240)
+        GeometryReader { proxy in
+            let wide = proxy.size.width >= 760
+            let regionHeight: CGFloat = scope == .journey || regions.isEmpty ? 0 : 58
+            let scopeHeight: CGFloat = scopes.count > 1 ? 56 : 0
+            let ticketHeight: CGFloat = scope == .list ? 117 : 0
+            let stageHeight = max(250, proxy.size.height - (wide ? 48 : 270 + regionHeight + scopeHeight + ticketHeight))
+            let canvas = scope == .list ? JourneyPoster.canvas : aspect.size
+            let ideal = scope == .journey ? 450 : stageHeight * canvas.width / canvas.height
+            let stageWidth = wide ? min(620, max(390, ideal), proxy.size.width - ShareTheme.rail - 92)
+                                  : proxy.size.width - 32
+            if wide {
+                HStack(spacing: 36) {
+                    ScrollView {
+                        stage(width: stageWidth, height: stageHeight)
+                            .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                    }
+                    .frame(width: stageWidth)
+                    VStack(spacing: ShareTheme.padding) {
+                        ViewThatFits(in: .vertical) {
+                            settings(wide: true).fixedSize(horizontal: false, vertical: true)
+                            ScrollView { settings(wide: true) }
+                        }
+                        shareAction
+                    }
+                    .frame(width: ShareTheme.rail, alignment: .leading)
+                    .padding(.vertical, 24)
                 }
-                options
-            }
-            .padding(RailSpacing.s16)
-        }
-        .background(Color(.systemGroupedBackground))
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: RailSpacing.s4) {
-                if exportFailed {
-                    Text(localization.text("ios.journeyShare.failed"))
-                        .railText(.secondary)
-                }
-                Button {
-                    Task { await export() }
-                } label: {
-                    Label(localization.text("ios.share.shareImage", fallback: "Share image"),
-                          systemImage: "square.and.arrow.up")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 0) {
+                    if scopes.count > 1 { pickers.padding(.bottom, 12) }
+                    ScrollView {
+                        VStack(spacing: scope == .list ? 10 : 18) {
+                            if scope == .journey { settings(wide: false) }
+                            stage(width: stageWidth, height: stageHeight)
+                            if scope != .journey { settings(wide: false) }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                         .frame(maxWidth: .infinity)
+                    }
+                    shareAction.padding(.horizontal, 16).padding(.vertical, 10)
                 }
-                .buttonStyle(.railPrimary(fillsWidth: true))
-                .disabled(content == nil || exporting)
-                .accessibilityIdentifier("shareImageButton")
             }
-            .railActionBar()
         }
     }
 
-    /// The card itself, scaled to the width. Not an image of it: what the
-    /// reader sees is the view the export will render.
-    private func preview(_ content: ShareCardContent) -> some View {
-        let size = aspect.size
-        return Color.clear
-            .aspectRatio(size.width / size.height, contentMode: .fit)
-            .frame(maxWidth: 400)
-            .overlay(alignment: .topLeading) {
-                GeometryReader { proxy in
-                    card(content, map: mapImage)
-                        .scaleEffect(proxy.size.width / size.width, anchor: .topLeading)
+    @ViewBuilder private func stage(width: CGFloat, height: CGFloat) -> some View {
+        if (scope == .list && listTrains.isEmpty) || (scope == .statistics && statsRegion != .all && routeKey.trains.isEmpty) {
+            ContentUnavailableView(localization.text("ios.journey.emptyTitle"), systemImage: "tram")
+        } else if scope == .statistics, let failure = activeStatistics?.failureMessage, content == nil {
+            ContentUnavailableView(failure, systemImage: "chart.bar")
+        } else if scope == .list && displayedKey == previewKey && mapImage == nil {
+            ContentUnavailableView(localization.text("ios.journeyShare.failed"), systemImage: "map")
+        } else if let content, scope != .list || (preparedKey == routeKey && displayedKey == previewKey) {
+            let size = poster?.size ?? content.canvas(aspect, showsMap: showsMap)
+            let fit = min(width, height * size.width / size.height)
+            let target = content.isJourney ? min(width, 450) : fit
+            preview(content, size: size, width: max(1, target))
+        } else {
+            ProgressView(localization.text("ios.stats.calculating"))
+                .tint(ShareTheme.action)
+                .frame(width: max(1, width), height: height)
+        }
+    }
+
+    private func settings(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: wide ? ShareTheme.gap : 10) {
+            if wide, scopes.count > 1 { pickers }
+            if let content {
+                VStack(alignment: .leading, spacing: 5) {
+                    if wide {
+                        if let subtitle = content.subtitle {
+                            Text(subtitle).font(.subheadline).foregroundStyle(ShareTheme.muted)
+                        }
+                        Text(content.title).font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
+                    }
+                    let canvas = poster?.size ?? content.canvas(aspect, showsMap: showsMap)
+                    let scale = scope == .list ? JourneyPoster.scale : ShareCardAspect.exportScale
+                    let factor = content.isJourney ? min(scale, 15_360 / canvas.height) : scale
+                    ShareResolution(size: CGSize(width: ceil(canvas.width * factor), height: ceil(canvas.height * factor)))
+                        .padding(.top, wide ? 12 : 0)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: RailRadius.card, style: .continuous))
-            .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
-            .animation(.smooth(duration: 0.25), value: aspect)
+            options(compact: !wide || scope == .list)
+                .padding(.horizontal, ShareTheme.padding)
+                .padding(.vertical, wide ? ShareTheme.padding : 9)
+                .railGlass(in: RoundedRectangle(cornerRadius: ShareTheme.radius))
+        }
+        .frame(maxWidth: 480, alignment: .leading)
+    }
+
+    private var shareAction: some View {
+        VStack(spacing: 8) {
+            if exportFailed {
+                Text(localization.text("ios.journeyShare.failed")).railText(.secondary)
+            }
+            Button {
+                Task { await export() }
+            } label: {
+                if exporting {
+                    ProgressView()
+                } else {
+                    Label(localization.text("ios.share.shareImage", fallback: "Share image"),
+                          systemImage: "square.and.arrow.up")
+                }
+            }
+            .buttonStyle(ShareActionStyle())
+            .disabled(content == nil || exporting || (scope != .statistics && preparedKey != routeKey)
+                      || (scope == .list && (displayedKey != previewKey || mapImage == nil)))
+            .accessibilityIdentifier("shareImageButton")
+        }
+        .frame(maxWidth: 480)
+    }
+
+    /// Scale the export view without reflowing the ticket or the map labels.
+    private func preview(_ content: ShareCardContent, size: CGSize, width: CGFloat) -> some View {
+        card(content, map: mapImage)
+            .scaleEffect(width / size.width, anchor: .topLeading)
+            .frame(width: width, height: width * size.height / size.width, alignment: .topLeading)
+            .clipped()
+            .overlay { if scope != .list { Rectangle().strokeBorder(ShareTheme.rule) } }
+            .railAnimation(RailMotion.card, value: aspect, reduceMotion: reduceMotion)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(localization.text("ios.journeyShare.preview"))
-            .accessibilityValue(content.spokenText)
+            .accessibilityValue(([content.spokenText] + (poster.map { card in
+                geometry.terminals.names.map { card.label(for: $0) }
+            } ?? [])).joined(separator: "\n"))
             .accessibilityIdentifier("sharePreview")
     }
 
-    private func card(_ content: ShareCardContent, map: UIImage?) -> some View {
-        ShareCardView(content: content, aspect: aspect, mapImage: map,
-                      footer: footer, showsMap: showsMap)
-            .environment(\.colorScheme, look)
+    @ViewBuilder private func card(_ content: ShareCardContent, map: UIImage?) -> some View {
+        if let poster {
+            JourneyPosterView(poster: poster, ticket: builder.listTicket(
+                listTrains, region: listRegion, terminals: stationTicket ? geometry.terminals : nil,
+                customTitle: ticketTitle, customScope: ticketNote), image: map)
+                .environment(\.colorScheme, look)
+        } else {
+            ShareCardView(content: content, aspect: aspect, mapImage: map,
+                      footer: content.isJourney ? "" : footer, showsMap: showsMap)
+                .environment(\.colorScheme, look)
+        }
     }
 
-    private var options: some View {
-        VStack(alignment: .leading, spacing: RailSpacing.s16) {
-            optionRow(localization.text("ios.share.shape", fallback: "Shape")) {
-                Picker(localization.text("ios.share.shape", fallback: "Shape"), selection: $aspect) {
-                    ForEach(ShareCardAspect.allCases) { aspect in
-                        Text(localization.text(aspect.localizationKey)).tag(aspect)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("shareAspectPicker")
+    private func options(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 5 : RailSpacing.s16) {
+            if scope != .journey, !regions.isEmpty {
+                ShareRegionPicker(localization: localization, regions: regions,
+                                  index: scope == .statistics ? statsIndex : listIndex,
+                                  selection: scope == .statistics ? $statsRegion : $listRegion)
+                ShareTheme.rule.frame(height: 1)
             }
-            optionRow(localization.text("ios.share.look", fallback: "Look")) {
+            if scope != .list {
+                optionRow(compact: compact, localization.text("ios.share.shape", fallback: "Shape")) {
+                    Picker(localization.text("ios.share.shape", fallback: "Shape"), selection: $aspect) {
+                        ForEach(ShareCardAspect.allCases) { aspect in
+                            Text(localization.text(aspect.localizationKey)).tag(aspect)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("shareAspectPicker")
+                }
+                ShareTheme.rule.frame(height: 1)
+            }
+            optionRow(compact: compact, localization.text("ios.share.look", fallback: "Look")) {
                 Picker(localization.text("ios.share.look", fallback: "Look"), selection: $look) {
                     Text(localization.text("ios.share.look.light", fallback: "Light")).tag(ColorScheme.light)
                     Text(localization.text("ios.share.look.dark", fallback: "Dark")).tag(ColorScheme.dark)
@@ -339,8 +465,25 @@ struct ShareComposer: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("shareLookPicker")
             }
+            if scope == .list {
+                ShareTheme.rule.frame(height: 1)
+                optionRow(compact: compact, localization.text("ios.journeyShare.ticket")) {
+                    Picker(localization.text("ios.journeyShare.ticket"), selection: $stationTicket) {
+                        Text(localization.text("ios.journeyShare.totals")).tag(false)
+                        Text(localization.text("ios.journeyShare.stations")).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("shareTicketPicker")
+                }
+                VStack(spacing: 10) {
+                    ticketField("ios.journeyShare.titleField", text: $ticketTitle)
+                        .accessibilityIdentifier("shareTicketTitle")
+                    ticketField("ios.journeyShare.noteField", text: $ticketNote)
+                        .accessibilityIdentifier("shareTicketNote")
+                }
+            }
             if scope == .journey {
-                optionRow(localization.text("ios.share.stops", fallback: "Stops")) {
+                optionRow(compact: compact, localization.text("ios.share.stops", fallback: "Stops")) {
                     Picker(localization.text("ios.share.stops", fallback: "Stops"), selection: $stopsMode) {
                         ForEach(ShareStopsMode.allCases) { mode in
                             Text(localization.text(mode.localizationKey)).tag(mode)
@@ -349,48 +492,107 @@ struct ShareComposer: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("shareStopsPicker")
                 }
+                Toggle(localization.text("ios.share.lineNames"), isOn: $showLineNames)
+                    .accessibilityIdentifier("shareLineNamesToggle")
+                if showsMap {
+                    Toggle(localization.text("ios.share.network"), isOn: $showNetwork)
+                        .accessibilityIdentifier("shareNetworkToggle")
+                }
             }
         }
         .frame(maxWidth: 400)
     }
 
-    private func optionRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
-        VStack(alignment: .leading, spacing: RailSpacing.s4) {
-            Text(title).railText(.secondary).fontWeight(.semibold)
-            control()
+    private func ticketField(_ key: String, text: Binding<String>) -> some View {
+        TextField(localization.text(key), text: text)
+            .textFieldStyle(.plain)
+            .font(.body)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(.background, in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+    }
+
+    private func optionRow<Control: View>(compact: Bool, _ title: String,
+                                         @ViewBuilder control: () -> Control) -> some View {
+        let label = Text(title).font(.caption.weight(.semibold)).foregroundStyle(ShareTheme.muted)
+        return ViewThatFits(in: .horizontal) {
+            if compact {
+                HStack(spacing: 8) {
+                    label.fixedSize().frame(minWidth: 48, alignment: .leading)
+                    control().frame(minWidth: 220, minHeight: 44)
+                }
+            }
+            VStack(alignment: .leading, spacing: RailSpacing.s4) {
+                label
+                control().frame(minHeight: 44)
+            }
         }
     }
 
     // MARK: export
 
     private func renderMap(scale: CGFloat) async -> UIImage? {
-        let rides = mapRides
-        guard !rides.isEmpty else { return nil }
+        guard !geometry.routes.isEmpty else { return nil }
+        if let poster {
+            let size = CGSize(width: poster.mapSize.width * JourneyPoster.scale,
+                              height: poster.mapSize.height * JourneyPoster.scale)
+            return await StatisticsMapSnapshot.render(geometry: geometry, fallback: nil,
+                colorScheme: look, size: size, minimumSpan: 30_000, poster: poster)
+        }
         let width = aspect.size.width - 44
         return await StatisticsMapSnapshot.render(
-            rides: rides, fallback: nil, colorScheme: look,
+            geometry: geometry, fallback: nil, colorScheme: look,
             size: CGSize(width: width * scale, height: aspect.mapHeight * scale),
-            minimumSpan: 30_000)
+            minimumSpan: 30_000,
+            railRegion: scope == .journey && showNetwork ? request.journey.map { RouteScope($0).code } : nil)
     }
 
-    /// Render once at export scale, write, release. The full-size map and
-    /// bitmap live only for the length of this function.
+    /// Reuse the exact labelled map displayed in the poster preview.
     private func export() async {
         guard let content, !exporting else { return }
         exporting = true
         exportFailed = false
         defer { exporting = false }
-        let map = showsMap ? await renderMap(scale: ShareCardAspect.exportScale) : nil
+        let map = scope == .list ? mapImage : showsMap ? await renderMap(scale: ShareCardAspect.exportScale) : nil
         let renderer = ImageRenderer(content: card(content, map: map ?? mapImage))
-        renderer.scale = ShareCardAspect.exportScale
-        renderer.isOpaque = true
-        guard let image = renderer.uiImage,
+        let canvas = poster?.size ?? content.canvas(aspect, showsMap: showsMap)
+        let image: UIImage?
+        if content.isJourney {
+            image = Self.journeyImage(renderer, canvas: canvas)
+        } else {
+            renderer.scale = scope == .list ? JourneyPoster.scale : ShareCardAspect.exportScale
+            renderer.isOpaque = true
+            image = renderer.uiImage
+        }
+        guard let image,
               let url = await ShareArtifactWriter.writePNG(image, kind: scope == .statistics ? .statistics : .journey)
         else {
             exportFailed = true
             return
         }
         sharedFile = SharedFile(url: url, text: content.spokenText)
+    }
+
+    /// A single bitmap for the whole timeline. Drawing into a Core Graphics
+    /// context avoids ImageRenderer.uiImage's texture limit on tall trips.
+    static func journeyImage<Content: View>(_ renderer: ImageRenderer<Content>, canvas: CGSize) -> UIImage? {
+        let scale = min(ShareCardAspect.exportScale, 15_360 / canvas.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        format.preferredRange = .standard
+        renderer.proposedSize = ProposedViewSize(canvas)
+        var result: UIImage?
+        renderer.render(rasterizationScale: scale) { size, draw in
+            result = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                let cg = context.cgContext
+                cg.translateBy(x: 0, y: size.height)
+                cg.scaleBy(x: 1, y: -1)
+                draw(cg)
+            }
+        }
+        return result
     }
 
     private var pickers: some View {
@@ -404,20 +606,8 @@ struct ShareComposer: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("shareScopePicker")
             }
-            if scope.offersVideo {
-                Picker(localization.text("ios.share.format"), selection: $format) {
-                    ForEach(ShareFormat.allCases) { format in
-                        Label(localization.text(format.localizationKey),
-                              systemImage: format == .image ? "photo" : "video")
-                            .tag(format)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("shareFormatPicker")
-            }
         }
         .padding(.horizontal, RailSpacing.s16)
-        .padding(.vertical, RailSpacing.s8)
-        .background(.bar)
+        .frame(minHeight: 44)
     }
 }

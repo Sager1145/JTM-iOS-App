@@ -17,7 +17,7 @@ public enum StatisticsMembership {
 
         public func includes(_ train: Train) -> Bool {
             (year == nil || StatisticsMembership.year(of: train) == year)
-                && (groupID == nil || train.journeyGroup?.id == groupID)
+                && (groupID.map { train.belongs(to: $0) } ?? true)
                 && (dates.isEmpty || dates.contains(StatisticsMembership.date(of: train)))
         }
     }
@@ -62,8 +62,12 @@ public enum StatisticsMembership {
         let slice = slice(trains: trains, regionCode: regionCode, rule: rule,
                           selection: Selection(groupID: groupID), memberIDs: memberIDs)
         var years = Set(slice.trains.compactMap { year(of: $0) })
-        years.insert(currentYear)
-        if let selectedYear { years.insert(selectedYear) }
+        // All trips keeps the current year shortcut. A group only offers years
+        // that have a ridden member in its visible geographic scope.
+        if groupID == nil {
+            years.insert(currentYear)
+            if let selectedYear { years.insert(selectedYear) }
+        }
         return years.sorted(by: >)
     }
 

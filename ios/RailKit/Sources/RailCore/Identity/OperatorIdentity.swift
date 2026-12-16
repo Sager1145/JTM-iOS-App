@@ -49,10 +49,10 @@ public enum OperatorIdentity {
     private static func registryName(_ name: String) -> String {
         var result = name.precomposedStringWithCompatibilityMapping
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        result = result.replacingOccurrences(of: #"^(?:株式会社|有限会社|\(주\))\s*"#,
+        result = result.replacingOccurrences(of: #"^(?:株式会社|有限会社)\s*"#,
             with: "", options: .regularExpression)
         result = result.replacingOccurrences(
-            of: #"(?:股份有限公司|有限公司|株式会社|有限会社|주식회사|\(株\)|\(주\)|(?<![a-z])(?:incorporated|corporation|limited|company|co\.?\s*,?\s*ltd\.?|coltd|ltd|inc|co)\.?)\s*$"#,
+            of: #"(?:股份有限公司|有限公司|株式会社|有限会社|\(株\)|(?<![a-z])(?:incorporated|corporation|limited|company|co\.?\s*,?\s*ltd\.?|coltd|ltd|inc|co)\.?)\s*$"#,
             with: "", options: [.regularExpression, .caseInsensitive])
         return result
     }

@@ -11,6 +11,9 @@ public enum LocalJourneySearch {
         // It is intentionally absent from the public initializer and interface.
         var allowsAutomaticMaterialization = true
         public let isTruncated: Bool
+        // Used to share one interactive budget across the planner's search passes.
+        var expansions = 0
+        var hitDistanceLimit = false
         /// compact-v1 provides interval order but no audited network junctions
         /// or declaration that every possible physical route is represented.
         public let topologyIsComplete: Bool
@@ -47,9 +50,10 @@ public enum LocalJourneySearch {
         trainType: String? = nil, excludingStationCodes: Set<String> = [],
         requiredStationCodes: [String] = [], stationAliases: [String: String] = [:],
         maximumChoices: Int = 3, maximumExpansions: Int = 50_000,
+        interactiveDistanceKm: Double? = nil,
         continuation: ((_ from: CompactPackage.Line, _ to: CompactPackage.Line, _ stationCode: String) -> Bool)? = nil,
         originLineIDs: Set<String>? = nil, destinationLineIDs: Set<String>? = nil,
-        operatorID: String? = nil,
+        operatorID: String? = nil, serviceName: String = "", serviceDate: String? = nil,
         admissionContext: RailwayRouteChoices.AdmissionContext? = nil
     ) -> Result {
         let packageCodes = Set(package.lines.flatMap { $0.stations.map(\.id) })
@@ -76,12 +80,16 @@ public enum LocalJourneySearch {
               anchors.allSatisfy({ !excludingStationCodes.contains($0) }) else { return result() }
         let limit = min(maximumChoices, 3)
         let budget = min(maximumExpansions, 200_000)
-        let lines = package.lines.filter { RailwayRouteChoices.permits($0, trainType: trainType, admissionContext: admissionContext) }
+        let policy = package.country.lowercased() == "jp"
+            ? JapanRoutePolicy(type: trainType, service: serviceName, date: serviceDate) : nil
+        let lines = package.lines.filter {
+            RailwayRouteChoices.permits($0, trainType: trainType, admissionContext: admissionContext, policy: policy)
+        }
             .sorted { $0.id < $1.id }
         var nodes: [Node] = []
         var edges: [Edge] = []
         var outgoing: [String: [Int]] = [:]
-        guard buildGraph(lines: lines, excludingStationCodes: excludingStationCodes,
+        guard buildGraph(lines: lines, policy: policy, excludingStationCodes: excludingStationCodes,
             nodes: &nodes, edges: &edges, outgoing: &outgoing) else { return result(truncated: true) }
         guard outgoing[originCode] != nil else { return result() }
         // A cheap directed reachability pass avoids searching disconnected
@@ -90,9 +98,12 @@ public enum LocalJourneySearch {
         guard reachable.contains(originCode) else { return result() }
         let settled = settledChoices(originCode: originCode, destinationCode: destinationCode,
             nodes: nodes, edges: edges, lines: lines, anchors: anchors, outgoing: outgoing,
-            reachable: reachable, budget: budget, limit: limit, originLineIDs: originLineIDs,
+            reachable: reachable, budget: budget, limit: limit, interactiveDistanceKm: interactiveDistanceKm, originLineIDs: originLineIDs,
             destinationLineIDs: destinationLineIDs, continuation: continuation)
-        return result(settled.choices, truncated: settled.truncated)
+        var output = result(settled.choices, truncated: settled.truncated)
+        output.expansions = settled.expansions
+        output.hitDistanceLimit = settled.hitDistanceLimit
+        return output
     }
 
     private static func restoreAnchors(
@@ -122,7 +133,7 @@ public enum LocalJourneySearch {
     }
 
     private static func buildGraph(
-        lines: [CompactPackage.Line], excludingStationCodes: Set<String>,
+        lines: [CompactPackage.Line], policy: JapanRoutePolicy?, excludingStationCodes: Set<String>,
         nodes: inout [Node], edges: inout [Edge], outgoing: inout [String: [Int]]
     ) -> Bool {
         for (row, line) in lines.enumerated() {
@@ -131,6 +142,8 @@ public enum LocalJourneySearch {
             nodes += line.stations.map { Node(row: row, station: $0) }
             let intervals = RailIntervalCodes.intervals(for: line)
             for (index, interval) in intervals.enumerated() {
+                if let policy, policy.exceptionLines.contains(line.id),
+                   !policy.exceptions.contains(interval.code) { continue }
                 guard line.segments.indices.contains(index), interval.coordinates.count >= 2,
                       !excludingStationCodes.contains(interval.fromStationCode),
                       !excludingStationCodes.contains(interval.toStationCode) else { continue }
@@ -147,6 +160,68 @@ public enum LocalJourneySearch {
             }
         }
         return true
+    }
+
+    /// Endpoint picker reachability. Work on station occurrences, never on a
+    /// transfer complex. Reversing the edges lets a destination constrain origins.
+    public static func connectedStations(
+        package: CompactPackage, anchor: String?, lineID: String?, backwards: Bool,
+        trainType: String?, service: String, day: String?, admission: RailwayRouteChoices.AdmissionContext?,
+        junctions: TripConnectivity.Junctions, strictFirstEdge: Bool = false
+    ) -> [String: Set<String>] {
+        let jp = package.country.lowercased() == "jp"
+        let policy = jp ? JapanRoutePolicy(type: trainType, service: service, date: day) : nil
+        let lines = package.lines.filter { line in
+            if policy?.network == .highSpeed && !JapanRoutePolicy.isHighSpeed(line) { return false }
+            if trainType == nil && !jp { return admission?.permits(line) ?? line.isTraversableForSearch }
+            return RailwayRouteChoices.permits(line, trainType: trainType, admissionContext: admission, policy: policy)
+        }
+        var nodes: [Node] = []
+        var edges: [Edge] = []
+        var outgoing: [String: [Int]] = [:]
+        guard buildGraph(lines: lines, policy: policy, excludingStationCodes: [],
+                         nodes: &nodes, edges: &edges, outgoing: &outgoing) else { return [:] }
+        var result: [String: Set<String>] = [:]
+        if anchor == nil {
+            for edge in edges {
+                let end = backwards ? edge.from : edge.to
+                result[lines[edge.row].id, default: []].insert(nodes[end].station.id)
+            }
+            return result
+        }
+        if backwards {
+            outgoing.removeAll(keepingCapacity: true)
+            for (index, edge) in edges.enumerated() {
+                outgoing[nodes[edge.to].station.id, default: []].append(index)
+            }
+        }
+        var pending = nodes.indices.filter {
+            nodes[$0].station.id == anchor && (lineID == nil || lines[nodes[$0].row].id == lineID)
+        }
+        var seen = Set(pending)
+        while let node = pending.popLast() {
+            if Task.isCancelled { return [:] }
+            let here = nodes[node]
+            for index in outgoing[here.station.id] ?? [] {
+                let edge = edges[index]
+                let next = backwards ? edge.from : edge.to
+                if seen.contains(next) { continue }
+                if edge.row == here.row {
+                    guard (backwards ? edge.to : edge.from) == node else { continue }
+                } else {
+                    if strictFirstEdge && here.station.id == anchor { continue }
+                    let a = lines[here.row], b = lines[edge.row]
+                    if policy?.network == .unknown && JapanRoutePolicy.isHighSpeed(a) != JapanRoutePolicy.isHighSpeed(b) {
+                        continue
+                    }
+                    guard junctions.join(a.id, b.id, at: here.station.id, on: day) != nil else { continue }
+                }
+                seen.insert(next)
+                pending.append(next)
+                result[lines[edge.row].id, default: []].insert(nodes[next].station.id)
+            }
+        }
+        return result
     }
 
     private static func reachableCodes(
@@ -266,12 +341,21 @@ public enum LocalJourneySearch {
         continuation: ((CompactPackage.Line, CompactPackage.Line, String) -> Bool)?,
         queueBudget: Int, records: inout [Record], heap: inout BinaryMinHeap<Entry>, settled: inout [Int],
         results: inout [RailwayRouteChoices.Choice], seen: inout Set<String>,
-        expansions: inout Int, truncated: inout Bool
+        expansions: inout Int, truncated: inout Bool,
+        interactiveDistanceKm: Double?, hitDistanceLimit: inout Bool
     ) {
+        var radius = interactiveDistanceKm ?? .infinity
         while !heap.isEmpty {
             guard expansions < budget, results.count < limit else { truncated = true; break }
             guard let entry = heap.pop() else { break }
             guard !Task.isCancelled else { truncated = true; return }
+            // The heap is distance ordered and edge weights are nonnegative.
+            // Once the first unvisited path is too long, so is every remaining path.
+            guard entry.distance <= radius else {
+                hitDistanceLimit = true
+                truncated = true
+                break
+            }
             let record = records[entry.id]
             let arrived = edges[record.edge]
             let settledIndex = arrived.to * anchors.count + record.anchorIndex
@@ -283,6 +367,9 @@ public enum LocalJourneySearch {
                destinationLineIDs?.contains(lines[arrived.row].id) ?? true {
                 appendChoice(entryID: entry.id, records: records, edges: edges, nodes: nodes,
                     lines: lines, results: &results, seen: &seen)
+                if interactiveDistanceKm != nil, results.count == 1 {
+                    radius = min(radius, TripRoutePlanner.alternativeRadius(shortestKm: entry.distance))
+                }
                 continue
             }
             expandEdges(entry: entry, record: record, arrived: arrived, code: code,
@@ -296,16 +383,17 @@ public enum LocalJourneySearch {
     private static func settledChoices(
         originCode: String, destinationCode: String, nodes: [Node], edges: [Edge],
         lines: [CompactPackage.Line], anchors: [String], outgoing: [String: [Int]],
-        reachable: Set<String>, budget: Int, limit: Int, originLineIDs: Set<String>?,
+        reachable: Set<String>, budget: Int, limit: Int, interactiveDistanceKm: Double?, originLineIDs: Set<String>?,
         destinationLineIDs: Set<String>?,
         continuation: ((CompactPackage.Line, CompactPackage.Line, String) -> Bool)?
-    ) -> (choices: [RailwayRouteChoices.Choice], truncated: Bool) {
+    ) -> (choices: [RailwayRouteChoices.Choice], truncated: Bool, expansions: Int, hitDistanceLimit: Bool) {
         var records: [Record] = []
         var heap = BinaryMinHeap<Entry>()
         var settled = Array(repeating: 0, count: nodes.count * anchors.count)
         var results: [RailwayRouteChoices.Choice] = []
         var seen: Set<String> = []
         var expansions = 0
+        var hitDistanceLimit = false
         var truncated = false
         // Queue storage also has a hard bound; a large interchange cannot
         // consume unbounded memory before the expansion budget is reached.
@@ -320,8 +408,9 @@ public enum LocalJourneySearch {
             budget: budget, limit: limit,
             destinationLineIDs: destinationLineIDs, continuation: continuation, queueBudget: queueBudget,
             records: &records, heap: &heap, settled: &settled, results: &results, seen: &seen,
-            expansions: &expansions, truncated: &truncated)
-        return (results, truncated)
+            expansions: &expansions, truncated: &truncated,
+            interactiveDistanceKm: interactiveDistanceKm, hitDistanceLimit: &hitDistanceLimit)
+        return (results, truncated, expansions, hitDistanceLimit)
     }
 
     /// Resolve line-instance codes through official station-group identity only.

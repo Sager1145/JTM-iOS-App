@@ -175,6 +175,7 @@ final class ImportFlow {
     private(set) var detectedRegion: Region?
     private var hasPreparedRegion = false
 
+    var destination = JourneyGroupDestination()
     var origin: Origin = .pasted
     var mode: ImportPreflight.Mode = .replaceAll
     private(set) var phase: Phase = .editing
@@ -342,7 +343,10 @@ final class ImportFlow {
         itineraries: ItineraryStore,
         library: RideLibrary
     ) {
-        guard let report, report.isCommittable, let checkedInput,
+        let groups = itineraries.orderedJourneyGroups
+        let target = destination.group(in: groups)
+        guard destination.isValid(in: groups),
+            let report, report.isCommittable, let checkedInput,
             checkedInput.text == text, checkedInput.mode == mode,
             checkedInput.region == region else { return }
         // The working set may have moved since the report was produced — a
@@ -391,7 +395,7 @@ final class ImportFlow {
                 }
                 let summary = try await itineraries.runImport(
                     text: source, region: region, mode: mode,
-                    sourceLabel: label.isEmpty ? "JSON" : label,
+                    sourceLabel: label.isEmpty ? "JSON" : label, destination: target,
                     library: library
                 ) { progress in
                     guard self.reviewRevision == revision, !Task.isCancelled else { return }

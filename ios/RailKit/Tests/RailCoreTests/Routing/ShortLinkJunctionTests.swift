@@ -90,6 +90,17 @@ struct ShortLinkJunctionTests {
         #expect(graph(gap: 20, kind: .zeroLength).rejectedPhysicalJunctionIDs == ["link"])
     }
 
+    @Test("An unsupported region row is rejected")
+    func unsupportedRegionRejected() throws {
+        let endpoint = #"{"identity":{"operatorName":"O","lineName":"L","railwayClassCode":"1"},"coordinate":[139,35]}"#
+        let json = """
+        {"format":"jtm-physical-rail-junctions-v1","junctions":[{"id":"x","region":"cn","from":\(endpoint),"to":\(endpoint),"evidence":[]}]}
+        """
+        #expect(throws: PhysicalRailJunctionRegistry.RegistryError.unsupportedRegion) {
+            _ = try PhysicalRailJunctionRegistry(data: Data(json.utf8))
+        }
+    }
+
     @Test("Real registry loads with no rejected entries")
     func realRegistry() throws {
         let url = URL(fileURLWithPath: #filePath)
@@ -97,11 +108,17 @@ struct ShortLinkJunctionTests {
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("app/data/physical-rail-junctions.json")
-        let registry = try PhysicalRailJunctionRegistry(data: Data(contentsOf: url))
+        // Only supported regions are loaded: the shipped file's JP rows are
+        // the registry under test here, and any unsupported-region row in
+        // the file is rejected by the loader (covered above).
+        var document = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let junctions = try #require(document["junctions"] as? [[String: Any]])
+        document["junctions"] = junctions.filter {
+            ["jp", "tw", "hk", "mo"].contains($0["region"] as? String ?? "")
+        }
+        let registry = try PhysicalRailJunctionRegistry(
+            data: JSONSerialization.data(withJSONObject: document))
         let all = registry.junctions(for: "jp")
-        let cn = registry.junctions(for: "cn")
-        #expect(cn.count == 3721)
-        #expect(cn.filter { $0.kind == .zeroLength }.count == 3719)
         #expect(all.count == 273)
         #expect(all.filter { $0.kind == .zeroLength }.count == 246)
         #expect(all.filter { $0.kind == .shortLink }.count == 6)

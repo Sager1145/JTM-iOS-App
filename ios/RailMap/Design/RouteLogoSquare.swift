@@ -41,8 +41,6 @@ struct RouteLogoSquare: View {
     /// preview installs no store, and a badge that cannot be looked up falls
     /// back to the operator rule rather than to nothing.
     @Environment(RailNetworkStore.self) private var network: RailNetworkStore?
-    @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
-    @Environment(TraversedLineDetector.self) private var traversedLines: TraversedLineDetector?
     @Environment(\.colorScheme) private var colorScheme
 
     init(path: String?, color: Color, systemImage: String? = "tram.fill", side: CGFloat = 52) {
@@ -56,18 +54,17 @@ struct RouteLogoSquare: View {
     init(train: Train, side: CGFloat = 52) {
         self.train = train
         self.color = JourneyBranding.color(of: train)
-        self.systemImage = TrainServiceBranding.isLimitedExpress(train)
-            ? "train.side.front.car" : "tram.fill"
         self.side = side
     }
 
-    private var path: String? {
-        guard let train else { return explicitPath }
-        return JourneyBranding.logoPath(
-            of: train, in: network?.badges,
-            detected: traversedLines?.lines(
-                forTrainID: train.id,
-                pendingConfirmationIDs: itineraries?.pendingConfirmationIDs ?? []) ?? [])
+    private var mark: (path: String?, glyph: String?) {
+        guard let train else { return (explicitPath, systemImage) }
+        if let network {
+            let logo = network.logo(for: train)
+            return (logo.path, logo.glyph)
+        }
+        return (JourneyBranding.logoPath(of: train, in: nil),
+                TrainServiceBranding.isLimitedExpress(train) ? "train.side.front.car" : "tram.fill")
     }
 
     /// The proportion the old 52-point tile used (36 of 52), kept as a ratio
@@ -93,13 +90,9 @@ struct RouteLogoSquare: View {
     /// knocked out — so the exception is exactly these files, and the
     /// company's Shinkansen rows are not among them: those resolve to the
     /// pictogram in `line-logos` and never reach this prefix.
-    private func inkBox(isBlock: Bool) -> CGFloat {
+    private func inkBox(isBlock: Bool, path: String?) -> CGFloat {
         guard isBlock else { return artworkSide }
-        return isJREastConventionalLine ? (side * 0.84).rounded() : side
-    }
-
-    private var isJREastConventionalLine: Bool {
-        path?.hasPrefix("/rail/logos/jp-東日本旅客鉄道-") ?? false
+        return path?.hasPrefix("/rail/logos/jp-東日本旅客鉄道-") == true ? (side * 0.84).rounded() : side
     }
 
     /// One rounded rectangle, at every size a mark is drawn at.
@@ -112,7 +105,7 @@ struct RouteLogoSquare: View {
     /// and the mark changes shape between them.
     ///
     /// 0.2237 is the ratio iOS's own app-icon superellipse uses, which is what
-    /// `.continuous` is drawing anyway; at the list's 52 points it comes to
+    /// `.continuous` is drawing anyway; at 52 points it comes to
     /// 11.6 against the 12 that was already there, so the size the app shows
     /// most is unchanged to the eye and the smaller ones come into line with
     /// it. Deliberately not rounded to whole points: the hero card animates
@@ -125,20 +118,6 @@ struct RouteLogoSquare: View {
     static func shape(side: CGFloat) -> RoundedRectangle {
         RoundedRectangle(cornerRadius: cornerRadius(side: side), style: .continuous)
     }
-
-    /// Derived rather than passed in: `StationDisplay` computes the same
-    /// answer from the same function for its popup rows, and a caller that
-    /// forwarded its own copy would be a second place for the two to disagree.
-    private var needsDarkMatte: Bool { OperatorBranding.logoNeedsDarkMatte(path) }
-
-    /// The gap between a matted mark and the edge of its matte. Zero for the
-    /// marks that need no matte, which is all but three of them.
-    private var matteInset: CGFloat { needsDarkMatte ? artworkSide * 0.11 : 0 }
-
-    /// Whether the artwork is a block that should fill this square rather
-    /// than sit inset on it, and what colour its own edge is — see
-    /// ``OperatorBadge/Shape``.
-    private var artwork: OperatorBadge.Shape { OperatorBadge.shape(path) }
 
     /// The ground a glyph sits on.
     ///
@@ -156,12 +135,13 @@ struct RouteLogoSquare: View {
     }
 
     var body: some View {
+        let (path, fallbackGlyph) = mark
         ZStack {
-            if let image = OperatorBadge.image(path) {
-                // Bound once: two of its fields are read below and each read
-                // is a cache lookup keyed by the path.
-                let mark = artwork
-                let box = inkBox(isBlock: mark.fillsItsBox)
+            if let artwork = OperatorBadge.artwork(path) {
+                let mark = artwork.shape
+                let box = inkBox(isBlock: mark.fillsItsBox, path: path)
+                let needsDarkMatte = OperatorBranding.logoNeedsDarkMatte(path)
+                let matteInset = needsDarkMatte ? artworkSide * 0.11 : 0
 
                 // A mark that fills the tile sits on its own edge colour, so
                 // the bar its aspect leaves on the short axis is invisible; a
@@ -172,7 +152,7 @@ struct RouteLogoSquare: View {
                         : (mark.edgeColor.map(Color.init(uiColor:)) ?? tileFill))
 
                 InkFittedArtwork(
-                    image: image, ink: mark.inkBounds, box: box - 2 * matteInset)
+                    image: artwork.image, ink: mark.inkBounds, box: box - 2 * matteInset)
                     // A few operators' current mark is drawn in white for
                     // their own dark header; `OperatorBadge.matte` is the
                     // ground that keeps that artwork legible in both
@@ -184,7 +164,7 @@ struct RouteLogoSquare: View {
                                 .fill(Color(uiColor: OperatorBadge.matte))
                         }
                     }
-            } else if let systemImage {
+            } else if let systemImage = fallbackGlyph {
                 Self.shape(side: side)
                     .fill(color)
                 Image(systemName: systemImage)

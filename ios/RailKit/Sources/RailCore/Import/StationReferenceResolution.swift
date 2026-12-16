@@ -66,20 +66,6 @@ public enum StationReferenceResolution {
         identity.stations(for: reference)
     }
 
-    /// A bracket group is a qualifier when it names a supported country, a line
-    /// alias in that country, or both. An unknown line, a platform, or `US`/`CA`
-    /// is not a qualifier.
-    static func recognizedQualifier(
-        _ reference: StationReference, in catalogs: [String: EditorCatalog]
-    ) -> Bool {
-        if reference.unsupportedCountry || reference.name.isEmpty { return false }
-        if reference.country == nil && reference.line == nil { return false }
-        if let line = reference.line {
-            return lineAliasKnown(line, country: reference.country, in: catalogs)
-        }
-        return reference.country != nil
-    }
-
     /// One country-unique line label, `name (CC, lineLabel)`, using the catalog name.
     /// `preferredLineID` is the line the rider picked. Otherwise the context line,
     /// or the best-ranked line that no same-name peer already took.
@@ -156,28 +142,6 @@ public enum StationReferenceResolution {
         return hits.count == 1 && hits[0].station.key == station.key
     }
 
-    private static func lineAliasKnown(
-        _ query: String, country: String?, in catalogs: [String: EditorCatalog]
-    ) -> Bool {
-        let needle = fold(query)
-        guard !needle.isEmpty else { return false }
-        let slugs = country.map { [StationReference.slug($0)] } ?? Array(StationReference.regionSlugs)
-        for catalog in catalogs.values {
-            for region in slugs {
-                let labels = StationLabel.lineLabels(in: catalog, regionCode: region)
-                let operators = Dictionary(
-                    catalog.operators(in: region).map { ($0.id, $0) },
-                    uniquingKeysWith: { first, _ in first })
-                for line in catalog.lines(in: region) {
-                    if aliases(of: line, labels: labels, operators: operators).contains(needle) {
-                        return true
-                    }
-                }
-            }
-        }
-        return false
-    }
-
     /// Line aliases: the line name, that name without a leading `N号線`, the
     /// operator-qualified label, the line code, stored aliases, and the
     /// company's short label when it identifies the station.
@@ -189,9 +153,7 @@ public enum StationReferenceResolution {
         guard !needle.isEmpty else { return [] }
         var matched: Set<String> = []
         let labels = StationLabel.lineLabels(in: catalog, regionCode: station.key.regionCode)
-        let operators = Dictionary(
-            catalog.operators(in: station.key.regionCode).map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first })
+        let operators = catalog.operatorsByID(in: station.key.regionCode)
         var seen: Set<String> = []
         for member in catalog.memberships(stationKey: station.key) {
             guard seen.insert(member.lineID).inserted,

@@ -44,7 +44,6 @@ struct StationPlaceLinkTests {
         ("鍾屋村", "钟屋村站"),
         ("十字路", "十字路车站"),
         ("嘉義", "嘉义火车站"),
-        ("서울", "서울역"),
         // An operator's mark, glued to the front by one side and to the back
         // by the other.
         ("金鐘港鐵站", "金钟"),
@@ -199,7 +198,7 @@ struct StationPlaceLinkTests {
     }
 
     /// Nothing at all is a real answer, and the caller depends on it: on the
-    /// China map service every Japanese and Korean query comes back empty.
+    /// China map service every Japanese query comes back empty.
     @Test
     func answersNothingRatherThanGuessing() {
         #expect(StationPlaceLink.best([], for: station("東京", country: "jp")) == nil)
@@ -334,10 +333,9 @@ struct StationPlaceLinkTests {
         #expect(StationPlaceLink.queries(for: station("金鐘", country: "hk")) == ["金鐘", "金鐘站"])
     }
 
-    /// A name that already ends in the word gets one query, not 서울역역.
+    /// A name that already ends in the word gets one query, not the word twice.
     @Test
     func neverDoublesAStationWordThatIsAlreadyThere() {
-        #expect(StationPlaceLink.queries(for: station("서울역", country: "kr")) == ["서울역"])
         #expect(StationPlaceLink.queries(for: station("山鼻站", country: "tw")) == ["山鼻站"])
     }
 
@@ -389,15 +387,6 @@ struct StationPlaceLinkTests {
         #expect(
             StationPlaceLink.queries(for: station(package, latin, country: "tw"))
                 == [package, package + "站", expected])
-    }
-
-    /// Korea's own packages already spell the word into the station's name,
-    /// so a Latin name buys it nothing and it stays at two queries.
-    @Test
-    func keepsKoreaAtTwoQueriesEvenWithALatinName() {
-        #expect(
-            StationPlaceLink.queries(for: station("서울", "Seoul Station", country: "kr"))
-                == ["서울", "서울역"])
     }
 
     // MARK: - Links

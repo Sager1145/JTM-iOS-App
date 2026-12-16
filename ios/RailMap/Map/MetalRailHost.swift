@@ -1,0 +1,1478 @@
+import CryptoKit
+import MapKit
+import Metal
+import MetalKit
+import os
+import QuartzCore
+import RailCore
+import RailMetal
+import TransitCore
+import UIKit
+
+// MetalRailHost.swift (plan step 3: Metal host + network parity).
+//
+// `MetalRailHostView` wraps the map the app already had: the MKMapView
+// `RailMapView.Surface.makeUIView` has always built (ViewportMapView, dimming,
+// delegate/gesture wiring on the Coordinator) filling the container's bounds,
+// with an MTKView sibling above it drawing the demo's network — ribbons and
+// station dots from `RenderCoordinator.frame(camera:now:)` through
+// `MetalRailRenderer` — into its own drawable. The demo
+// (transit-style-test-app MapContainerView) instead draws into MapKit's own
+// drawable via a frame hook; the sibling MTKView is this port's deliberate
+// simplification (no private MapKit hooks), at the cost of one extra
+// composite and the interim stacking caveat below.
+//
+// User trips follow fixed pack centrelines. During a rebuild
+// there is no independent MapKit route underneath the Metal layer.
+//
+// System (bundled sample) trips take this same path: Data Library sample
+// loads fold samples into the user store as ordinary Trains
+// (`SampleTripsView.load` → `ItineraryStore.merge/replaceAll`), and the
+// host is handed PackInputs built directly from those Trains — no legacy
+// solved ride gates trip display — but the Metal trip mesh is built and
+// published in BATCH once at the end of a compile session (one
+// `buildTripMeshBatch` + one main-thread publish), not per trip: the old
+// per-trip partial publishes reconverted and re-tessellated every trip
+// compiled so far after each trip (O(N²) conversions and tessellations,
+// one whole-array GPU upload per trip).
+//
+// Display link: per tick, read the camera by the demo's two-probe method
+// (MapContainerView.swift:326-341 — A = bounds centre, B = A + (100, 0) pt),
+// ask the coordinator for a frame, prepare/upload it, encode it with the
+// CURRENT camera (so lines track a pan before new tiles land), tick the
+// animator, and pause when nothing changed, nothing is animating, the
+// overlay is clean and the coordinator is idle — the demo's pause rule. The
+// demo is its own MKMapViewDelegate and resumes on region callbacks; here the
+// delegate slot belongs to the JTM Coordinator (unchanged), so resume comes
+// from container gesture sensors (which also block pause mid-gesture),
+// KVO on the map's `region`, layout/trait changes, `onWorkFinished`, and
+// label/trip landings. The demo's post-pause 1 s wake is kept only for
+// LD-5 idle prefetch (off by default; see `pause()`).
+//
+// Packs: japan/taiwan/hk/mo .railpack at the bundle root (06-packs.sh), each
+// mapped via `TilePack(url:)` (.mappedIfSafe) on a background queue. The
+// active RenderCoordinator is the pack whose bounds contain the camera
+// centre, falling back to japan. Styles come from `StylePack.shared`, whose
+// candidate list (StylePack.swift:36-55) tries the app bundle (root file, or
+// Style/ subdirectory) BEFORE its repo fallback, so the bundle-root
+// style.pack 06-packs.sh copies is what resolves on device/simulator.
+//
+// Labels (plan step 3 label wiring): `RenderCoordinator.labels` staged on
+// its label queue (≤ every 0.12 s while moving, once when settled — the
+// demo's H-12 cadence, piggybacked on this tick), converted by the host's
+// `LabelSpriteComposer` into sprite quads passed to `encode(labels:)` with
+// the current camera. Station dots come from `StyleFrame.markers` via the
+// renderer's icon pass. Memory warning purges the decoded-tile cache — the
+// one purge the public API exposes (`RenderCoordinator.store.decoded.removeAll()`).
+// The GPU buffer cache has no public purge; absent tiles are released by the
+// next `prepare(_:)`/`encode` buffer update, which the host forces by
+// marking the overlay dirty.
+
+final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
+    private nonisolated static let logger = Logger(subsystem: "RailMap", category: "MetalRailHost")
+
+    /// The map exactly as `makeUIView` configured it, pitch locked (the
+    /// two-probe camera math assumes a flat, unpitched map). Reachable here
+    /// so `updateUIView` can forward to the same Coordinator as before.
+    let mapView: MKMapView
+    let metalView: MTKView
+
+    private let device: MTLDevice?
+    private let renderer: MetalRailRenderer?
+    /// F1 tiering, selected once at init (compact devices get the scaled-down
+    /// caps; large/desktop keep standard) and shared by the renderer and
+    /// every pack coordinator, so all three tile caches follow one tier.
+    private let tileCacheBudgets: TileCacheBudgets
+    /// Demo `OverlayHostView.spriteComposer`: lays out the held
+    /// `LabelLayoutResult` into sprite quads for `encode(labels:)` (a sibling
+    /// of `renderer`, created with the same device in `init`).
+    let spriteComposer: LabelSpriteComposer
+    /// Demo `OverlayHostView.measurer`: zoom-invariant 18 pt CoreText
+    /// measurement for the coordinator's label passes (run on its label queue).
+    let measurer = CoreTextMeasurer()
+    // nonisolated(unsafe): written on main, invalidated from deinit (which is
+    // nonisolated); CADisplayLink invalidation and NotificationCenter removal
+    // are both thread-safe, and no other thread touches these.
+    private nonisolated(unsafe) var link: CADisplayLink?
+
+    /// One mapped pack and its RenderCoordinator, built on first use.
+    private final class PackSlot {
+        let name: String
+        let store: PackTileStore
+        /// Shared region `.trippack` + `PackTripSolver` owned by `RailPackStore.shared`.
+        let tripEntry: RailPackStore.Entry?
+        /// Cached `.railpack` z15 bridge closing physical N02 section breaks along All-Lines tracks.
+        let trackBridge: TripTrackBridge
+        var tripPack: TripPack? { tripEntry?.pack }
+        var renderCoordinator: RenderCoordinator?
+        init(name: String, store: PackTileStore, tripEntry: RailPackStore.Entry?) {
+            self.name = name
+            self.store = store
+            self.tripEntry = tripEntry
+            self.trackBridge = TripTrackBridge(store: store)
+        }
+    }
+
+    private var packSlots: [PackSlot] = []
+    private var packsLoaded = false
+    private var activeSlot: PackSlot?
+    private var styleFrame: StyleFrame?
+    private var lastCamera: CameraState?
+    private var lastTick: CFTimeInterval?
+    private var overlayDirty = true
+    /// Pan/pinch recognizers currently between `.began` and a terminal
+    /// state. While > 0 the display link must not pause: this host draws
+    /// into a sibling MTKView, so a paused link freezes the overlay over
+    /// the still-panning basemap (the demo draws in MapKit's own frames
+    /// and has no equivalent hazard).
+    private var activeGestureCount = 0
+    private var idleWake: UUID?
+    /// Last tick time (`CACurrentMediaTime`) at which the probed camera changed.
+    private var lastCameraChangeTime: CFTimeInterval = 0
+    private var lastZoomChange: CFTimeInterval = -.infinity
+    private var stagedCamera: CameraState?
+    private var lastStylePass: CFTimeInterval = -.infinity
+    /// Settled camera a heartbeat wake was last scheduled for (demo
+    /// `prefetchWake`): at most one wake per settled camera.
+    private var prefetchWake: CameraState?
+    private var isBackgrounded = false
+    private var regionObservation: NSKeyValueObservation?
+    private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var backgroundObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var foregroundObserver: NSObjectProtocol?
+
+    // MARK: - Labels (demo `OverlayHostView` label flow)
+
+    private var labelResult = LabelLayoutResult()
+    private var labelsDirty = true
+    private var labelPassInFlight = false
+    private var labelsLanded = false
+    private var wasAnimatingMarkers = false
+    private var lastLabelTime: CFTimeInterval = 0
+    /// Bumped on pack switch (the demo's generation guard): a label pass
+    /// staged for the previous pack must not land over the new layer.
+    private var labelEpoch: UInt64 = 0
+
+    // MARK: - Metal trips (plan step 4)
+
+    /// Trip mesh cache key. Widths, AA, dashes, and station markers are
+    /// evaluated every 60 Hz frame on the GPU (`TripLine.metal`). User trips
+    /// use fixed, zoom-invariant track & station coordinates (no parallel lane
+    /// displacement, no All-Lines marker snapping, no station merging), so
+    /// the mesh never needs to rebuild on All-Lines tile loads or mid-zoom
+    /// steps — only when the vertex LOD bucket, scale, theme, or trip set
+    /// changes, or when panning exits the padded build rect.
+    private struct TripMeshKey: Equatable {
+        var packName: String
+        var lodBucket: Int
+        var contentScale: Double
+        var dark: Bool
+        var tripRevision: Int
+    }
+
+    /// Called on the main actor whenever packs finish loading or trip
+    /// compilation lands new outcomes, so `RailMapCoordinator` can refresh
+    /// `selectionMapRect` / `fitMapRect` and satisfy any pending Locate/Focus
+    /// request immediately.
+    var onTripsUpdated: (() -> Void)?
+
+    /// Per-train cached display-datum `MKMapRect` keyed by `(trainID, signature)`
+    /// so repeated Locate/selection queries never re-decode sub-polylines on MainActor.
+    private var tripMapRectCache: [String: (signature: String, rect: MKMapRect)] = [:]
+
+#if DEBUG
+    /// Read only on a diagnostics request. Count the held network tiles and
+    /// trip mesh, without publishing per-frame state to SwiftUI.
+    var debugRenderStats: (zoom: Double, visibleLines: Int, overlays: Int, vertices: Int, buildMilliseconds: Double)? {
+        guard let camera = lastCamera else { return nil }
+        let frame = showsNetwork ? styleFrame : nil
+        let trip = renderer?.tripMesh
+        var vertices = trip?.vertices.count ?? 0
+        var lines = Set<LineIndex>()
+        if let frame {
+            for tile in frame.tiles.values {
+                vertices += tile.mesh.vertices.count
+                for row in tile.mesh.rowOf { lines.insert(row.key.line) }
+            }
+        }
+        return (camera.selectionZoom, lines.count, (frame?.tiles.count ?? 0) + (trip == nil ? 0 : 1),
+                vertices, frame?.buildMilliseconds ?? 0)
+    }
+
+    /// Direct DEBUG introspection accessor replacing `Mirror(reflecting:)` in `AppControlIntrospection`.
+    var debugHeldFrame: (frame: StyleFrame, coordinator: RenderCoordinator)? {
+        guard let frame = styleFrame, let coordinator = activeSlot?.renderCoordinator else { return nil }
+        return (frame, coordinator)
+    }
+#endif
+
+    /// Exact display-datum `MKMapRect` for one compiled trip, computed once per
+    /// compiled signature from its rendered sub-polylines (`loCm..hiCm`), gaps,
+    /// and stop fallbacks, center-anchored and lightly padded in Web Mercator space.
+    func tripMapRect(for trainID: String) -> MKMapRect? {
+        guard let entry = compiledCache[trainID],
+              case .trip(let trip)? = entry.outcome else { return nil }
+        if let cached = tripMapRectCache[trainID], cached.signature == entry.signature {
+            return cached.rect
+        }
+        let pack = tripPack(for: trainID)
+        let tight = tightBounds(for: trip, pack: pack)
+        guard let rect = Self.paddedMapRect(fromBounds: [tight]) else { return nil }
+        tripMapRectCache[trainID] = (entry.signature, rect)
+        return rect
+    }
+
+    /// Exact `MKMapRect` for all compiled trips matching a normalized date bucket.
+    func dateMapRect(for date: String) -> MKMapRect? {
+        var boxes: [CompiledBounds] = []
+        for input in tripInputs where Dates.trainDate(input.train) == date {
+            if let entry = compiledCache[input.trainID], case .trip(let trip)? = entry.outcome {
+                let pack = tripPack(for: input.trainID)
+                boxes.append(tightBounds(for: trip, pack: pack))
+            }
+        }
+        return Self.paddedMapRect(fromBounds: boxes)
+    }
+
+    /// Exact `MKMapRect` for the active pack (or Japan fallback) so "fit to network"
+    /// works directly from `.railpack` bounds without Mercator round-trip.
+    func packFitMapRect() -> MKMapRect? {
+        guard let slot = activeSlot
+            ?? packSlots.first(where: { $0.name == "japan" })
+            ?? packSlots.first else { return nil }
+        let b = slot.store.pack.bounds
+        return MKMapRect(x: b.minX, y: b.minY, width: max(b.width, 1), height: max(b.height, 1))
+    }
+
+    private func tripPack(for trainID: String) -> TripPack? {
+        if let input = tripInputs.first(where: { $0.trainID == trainID }),
+           let stem = RailPackStore.stem(for: input.country),
+           let slot = packSlots.first(where: { $0.name == stem }) {
+            return slot.tripPack
+        }
+        return (activeSlot ?? packSlots.first(where: { $0.name == "japan" }) ?? packSlots.first)?.tripPack
+    }
+
+    private func tightBounds(for trip: CompiledTrip, pack: TripPack?) -> CompiledBounds {
+        var minX = Double.infinity, minY = Double.infinity
+        var maxX = -Double.infinity, maxY = -Double.infinity
+        func include(_ x: Double, _ y: Double) {
+            if x < minX { minX = x }
+            if y < minY { minY = y }
+            if x > maxX { maxX = x }
+            if y > maxY { maxY = y }
+        }
+        if let pack {
+            for rf in trip.refs {
+                for p in pack.riddenPolyline(rf, lod: 1) { include(p.x, p.y) }
+            }
+            for gap in trip.gaps {
+                if gap.ax != Int32.min {
+                    let a = pack.displayMapPoint(qx: gap.ax, qy: gap.ay)
+                    include(a.x, a.y)
+                }
+                if gap.bx != Int32.min {
+                    let b = pack.displayMapPoint(qx: gap.bx, qy: gap.by)
+                    include(b.x, b.y)
+                }
+            }
+            for stop in trip.stops where stop.fallbackQx != Int32.min {
+                let p = pack.displayMapPoint(qx: stop.fallbackQx, qy: stop.fallbackQy)
+                include(p.x, p.y)
+            }
+        }
+        if minX.isFinite, maxX >= minX, maxY >= minY {
+            return CompiledBounds(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+        }
+        return trip.bounds
+    }
+
+    private static func paddedMapRect(fromBounds boxes: [CompiledBounds]) -> MKMapRect? {
+        var minX = Double.infinity, minY = Double.infinity
+        var maxX = -Double.infinity, maxY = -Double.infinity
+        for b in boxes where b.maxX >= b.minX && b.maxY >= b.minY {
+            minX = min(minX, Double(b.minX))
+            minY = min(minY, Double(b.minY))
+            maxX = max(maxX, Double(b.maxX))
+            maxY = max(maxY, Double(b.maxY))
+        }
+        guard minX.isFinite, maxX >= minX, maxY >= minY else { return nil }
+        let rawW = maxX - minX
+        let rawH = maxY - minY
+        let minSpan = 10_000.0
+        let w = max(rawW, minSpan)
+        let h = max(rawH, minSpan)
+        let midX = (minX + maxX) * 0.5
+        let midY = (minY + maxY) * 0.5
+        let padX = w * 0.10
+        let padY = h * 0.10
+        let totalW = w + padX * 2
+        let totalH = h + padY * 2
+        let world = MKMapSize.world
+        let x = min(max(0, midX - totalW * 0.5), max(0, world.width - totalW))
+        let y = min(max(0, midY - totalH * 0.5), max(0, world.height - totalH))
+        return MKMapRect(x: x, y: y, width: totalW, height: totalH)
+    }
+
+    /// Pack-native trip hit test at a view point (in `mapView` coordinates):
+    /// fast AABB prefilter on `CompiledTrip.bounds`, then exact point-to-segment
+    /// distance on `TripPack` polylines, sorted nearest-first.
+    func hitTestTrips(at point: CGPoint, tolerancePt: CGFloat = 22) -> [(id: String, segment: Int, distance: Double)] {
+        guard let camera = readCamera() else { return [] }
+        let coord = mapView.convert(point, toCoordinateFrom: mapView)
+        let mp = MKMapPoint(coord)
+        let q = Vec2(mp.x, mp.y)
+        let tolMp = Double(tolerancePt) * camera.mapPointsPerPoint
+        let tol2 = tolMp * tolMp
+        let packByName = Dictionary(uniqueKeysWithValues: packSlots.compactMap { slot in
+            slot.tripPack.map { (slot.name, $0) }
+        })
+
+        var hits: [(id: String, segment: Int, distance: Double)] = []
+        // Stable distance sorting breaks exact ties in favour of the topmost trip.
+        for input in tripInputs.reversed() {
+            guard let entry = compiledCache[input.trainID],
+                  case .trip(let trip)? = entry.outcome else { continue }
+            let b = trip.bounds
+            guard b.maxX >= b.minX, b.maxY >= b.minY,
+                  q.x >= Double(b.minX) - tolMp, q.x <= Double(b.maxX) + tolMp,
+                  q.y >= Double(b.minY) - tolMp, q.y <= Double(b.maxY) + tolMp else { continue }
+            guard let packName = RailPackStore.stem(for: input.country),
+                  let pack = packByName[packName] else { continue }
+            var best2 = Double.infinity
+            var segment = 0
+            for (index, rf) in trip.refs.enumerated() {
+                let poly = pack.riddenPolyline(rf, lod: 1)
+                guard poly.count >= 2 else { continue }
+                for i in 0..<(poly.count - 1) {
+                    let a = poly[i], c = poly[i + 1]
+                    let ab = c - a
+                    let len2 = ab.x * ab.x + ab.y * ab.y
+                    let t = len2 > 0 ? min(1, max(0, ((q.x - a.x) * ab.x + (q.y - a.y) * ab.y) / len2)) : 0
+                    let dx = q.x - (a.x + ab.x * t)
+                    let dy = q.y - (a.y + ab.y * t)
+                    let d2 = dx * dx + dy * dy
+                    if d2 < best2 { best2 = d2; segment = index }
+                }
+            }
+            if best2 <= tol2 {
+                hits.append((input.trainID, segment, sqrt(best2) / camera.mapPointsPerPoint))
+            }
+        }
+        return hits.sorted { $0.distance < $1.distance }
+    }
+
+    private var tripInputs: [RiddenRouteStore.PackInput] = []
+    private var showsNetwork = false
+    private var tripSelectedTrainID: String?
+    private var tripDashDates = Set<String>()
+    /// Last definitive working-set inventory the tombstone diff accepted
+    /// (see `setTripInputs`): nil until the first eligible pass baselines
+    /// it, so a cold launch tombstones nothing.
+    private var previousWorkingSetTrainIDs: Set<String>?
+    /// Train IDs deleted from the working set; checked by detached compile
+    /// tasks before appending to `UserTripTileStore` so an in-flight compile
+    /// can never resurrect a trip after its tombstone has been written.
+    private let deletedTrainIDsLock = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+    private var tripInputsSignature = 0
+    private var tripSetRevision = 0 {
+        didSet { preparedTrips = nil }
+    }
+    // A partial batch is also stable until publication changes tripSetRevision.
+    // Avoid rescanning every trip on each display tick during compilation.
+    private struct PreparedTrips {
+        let packName: String
+        let inputs: [RiddenRouteStore.PackInput]
+        let outcomes: [String: CompiledTripOutcome?]
+        let signature: Int
+        let complete: Bool
+    }
+    private var preparedTrips: PreparedTrips?
+    private var compiledCache: [String: (signature: String, outcome: CompiledTripOutcome?)] = [:]
+    /// Append-only persisted compiled-trip outcomes, loaded once (see
+    /// the seeding in `scheduleTripMesh`).
+    private var userTripStore: UserTripTileStore { UserTripTileStore.shared }
+    private var userTripStoreLoaded = false
+    /// The `CompiledTripSource` built for the last landed compiled set,
+    /// reused read-only across pan/zoom rebuilds of the same set (so each
+    /// trip is converted once per compiled-set version, not per rebuild).
+    /// Keyed by `tripSourceCacheSignature` — a Hasher over the pack
+    /// version and the ordered (trainID, fingerprint) pairs — plus pack
+    /// name; a different set builds a fresh source and replaces the cache
+    /// on landing. A cached source is never appended to: mutation happens
+    /// only on a session-local source before it is published here.
+    private var tripSourceCache: CompiledTripSource?
+    private var tripSourceCacheSignature: Int?
+    private var tripSourceCachePackName: String?
+    private var lastTripMeshKey: TripMeshKey?
+    private var lastTripPaddedRect: Rect2?
+    private var inFlightTripKey: TripMeshKey?
+    /// Dedicated high-priority serial queue for view-dependent `TripScene`
+    /// mesh tessellation (matches demo `TripLayerModel.tripQueue`), keeping
+    /// zoom transitions off Swift's cooperative pool so background work never
+    /// delays a trip-mesh landing.
+    private let tripMeshQueue = DispatchQueue(label: "RailMap.metalTripMesh", qos: .userInteractive)
+    private var tripEpoch: UInt64 = 0
+    /// Thread-safe mirror of `tripEpoch`: the off-main mesh build reads
+    /// this to abandon a superseded view; the main-actor `tripEpoch`
+    /// remains the landing guard.
+    private let tripEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    /// Camera-independent compile epoch: pan/zoom never cancels
+    /// `PackTripSolver` solves. Only a new pack or a superseded stale-set
+    /// compile bumps this.
+    private var tripCompileEpoch: UInt64 = 0
+    private let tripCompileEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    private var compiling = false
+    private(set) var solveCount = 0
+    private(set) var preloadCount = 0
+    var readyForCompile: Bool { packsLoaded }
+    var preparingTripInputs = false
+    var tripsSettled: Bool {
+        packsLoaded && previousWorkingSetTrainIDs != nil && !preparingTripInputs && !compiling
+    }
+
+    #if DEBUG
+    func hasInventory(_ ids: Set<String>) -> Bool { previousWorkingSetTrainIDs == ids }
+    #endif
+
+    func cancelTripCompile() {
+        bumpTripCompileEpoch()
+        compiling = false
+        // A stopped repair must leave the last successful batch on screen.
+        scheduleTripCompileIfNeeded()
+    }
+
+    private func bumpTripEpoch() {
+        tripEpoch &+= 1
+        tripEpochLock.withLock { $0 &+= 1 }
+    }
+
+    private func bumpTripCompileEpoch() {
+        tripCompileEpoch &+= 1
+        tripCompileEpochLock.withLock { $0 &+= 1 }
+    }
+
+    init(mapView: MKMapView) {
+        self.mapView = mapView
+        let device = MTLCreateSystemDefaultDevice()
+        self.device = device
+        let metalView = MTKView(frame: .zero, device: device)
+        self.metalView = metalView
+
+        // sRGB drawable (demo parity, MapContainerView.swift:221): the style
+        // texels are linear bytes, so only an _srgb target converts them on
+        // write. The Catalyst MTKView layer's pixelFormat is non-sRGB here,
+        // which shipped every line colour as raw linear bytes (muted/dark).
+        // Built before super.init: `renderer` is a let, initialized once.
+        metalView.colorPixelFormat = .bgra8Unorm_srgb
+        let pixelFormat: MTLPixelFormat = .bgra8Unorm_srgb
+        let isCompact = ResourceProfile.current.tier == .compact
+        tileCacheBudgets = isCompact ? .compact : .standard
+        let renderer: MetalRailRenderer?
+        if let device {
+            do {
+                renderer = try MetalRailRenderer(device: device, pixelFormat: pixelFormat, sampleCount: 4,
+                                                 tileCacheBudgets: tileCacheBudgets)
+            } catch {
+                Self.logger.error("MetalRailRenderer init failed: \(String(describing: error), privacy: .public)")
+                renderer = nil
+            }
+        } else {
+            Self.logger.error("no Metal device; Metal rail layer disabled")
+            renderer = nil
+        }
+        self.renderer = renderer
+        spriteComposer = LabelSpriteComposer(device: device, compact: isCompact)
+
+        super.init(frame: .zero)
+
+        if renderer == nil { metalView.isHidden = true }
+
+        // Demo `OverlayHostView:125`: sprites rasterise async on the sprite
+        // queue (off-tick), so the link must wake once they land or the first
+        // labels would wait for the next camera move.
+        spriteComposer.onSpritesReady = { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                self?.overlayDirty = true
+                self?.resume()
+            }
+        }
+
+        // Pitch lock: the probe camera is a flat-map model (demo §4.1).
+        mapView.isPitchEnabled = false
+        mapView.frame = bounds
+        addSubview(mapView)
+
+        metalView.isUserInteractionEnabled = false
+        metalView.backgroundColor = .clear
+        metalView.isOpaque = false
+        metalView.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        metalView.enableSetNeedsDisplay = false
+        // Single-sample drawable on purpose: the renderer's 4× MSAA resolves
+        // into it internally (`encodeOverDrawable` in the tick below).
+        metalView.sampleCount = 1
+        addSubview(metalView)
+
+        // Resume sensors on the container: ancestor recognizers see touches
+        // hit on the mapView subview, and with cancellation/delays off they
+        // never consume or delay MapKit's own gestures — they only wake the
+        // link so the first pan/zoom frame is drawn from the live camera.
+        for sensor in [
+            UIPanGestureRecognizer(target: self, action: #selector(resumeFromSensor(_:))),
+            UIPinchGestureRecognizer(target: self, action: #selector(resumeFromSensor(_:))),
+            UITapGestureRecognizer(target: self, action: #selector(resumeFromSensor(_:))),
+        ] as [UIGestureRecognizer] {
+            sensor.delegate = self
+            sensor.cancelsTouchesInView = false
+            sensor.delaysTouchesBegan = false
+            sensor.delaysTouchesEnded = false
+            addGestureRecognizer(sensor)
+        }
+
+        // The delegate slot is the JTM Coordinator's; KVO on `region` is the
+        // passive camera-change signal available without touching it.
+        regionObservation = mapView.observe(\.region, options: [.new]) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.resume() }
+        }
+
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.purgeForMemoryWarning() }
+        }
+        // iOS terminates apps that commit Metal command buffers while in the background.
+        // Pause the display link and drop transient GPU targets on background entry, then
+        // resume cleanly on foreground return.
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isBackgrounded = true
+                self.idleWake = nil
+                self.link?.isPaused = true
+                self.lastTick = nil
+                self.renderer?.purgeMemory()
+            }
+        }
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isBackgrounded = false
+                self.overlayDirty = true
+                self.resume()
+            }
+        }
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: MetalRailHostView, _: UITraitCollection) in
+            view.appearanceChanged()
+        }
+
+        loadPacks()
+    }
+
+    required init?(coder: NSCoder) { fatalError("created in code only") }
+
+    deinit {
+        link?.invalidate()
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
+        }
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
+        regionObservation?.invalidate()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        mapView.frame = bounds
+        metalView.frame = bounds
+        resume()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, link == nil else { return }
+        let displayLink = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        // ProMotion (F2): request 60–120, preferred 120. On iPhone the range
+        // alone still tops out at 60 Hz — CADisableMinimumFrameDurationOnPhone
+        // (INFOPLIST_KEY_ in both app-target configs of project.pbxproj)
+        // lifts the OS display-link cap there. The macOS demo needs no such
+        // key (NSView.displayLink runs at display refresh), which is why
+        // MapContainerView sets no range at all.
+        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        displayLink.isPaused = true   // resumed by layout / pack load / sensors
+        displayLink.add(to: .main, forMode: .common)
+        link = displayLink
+        appearanceChanged()
+    }
+
+    // MARK: - Packs
+
+    /// Map every bundle pack off the main thread; the active coordinator is
+    /// then built lazily for the pack under the camera. A missing/unreadable
+    /// pack is skipped (japan is the fallback; with none loaded the Metal
+    /// layer simply never draws and the MKMapView neighbours carry the UI).
+    private func loadPacks() {
+        let decodedBudget = tileCacheBudgets.decodedBytes
+        let names = ["japan", "taiwan", "hk", "mo"]
+        let tripStore = userTripStore
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var slots: [PackSlot] = []
+            for name in names {
+                guard let url = Bundle.main.url(forResource: name, withExtension: "railpack") else {
+                    Self.logger.error("pack \(name, privacy: .public).railpack missing from bundle")
+                    continue
+                }
+                // Datum seam: the saved AppleMapDatum probe verdict (China-service MapKit
+                // draws TW/HK/MO in GCJ-02; global/WGS84 otherwise) gates both readers.
+                let regionCode = DatumShift.regionCode(filenameStem: name) ?? name
+                let appliesGCJ02Shift = AppleMapDatum.gcj02Countries.contains(regionCode)
+                let tripEntry = RailPackStore.shared.entry(for: name)
+                if tripEntry == nil {
+                    Self.logger.error("pack \(name, privacy: .public).trippack failed to map")
+                }
+                do {
+                    let pack = try TilePack(url: url, appliesGCJ02Shift: appliesGCJ02Shift)
+                    let store = PackTileStore(pack: pack, budget: decodedBudget)
+                    slots.append(PackSlot(name: name, store: store, tripEntry: tripEntry))
+                } catch {
+                    Self.logger.error("pack \(name, privacy: .public) failed to map: \(String(describing: error), privacy: .public)")
+                }
+            }
+            // Preload persisted compiled-trip outcomes off-main alongside pack
+            // mapping so CADisplayLink.tick never blocks on disk I/O or JSON decode.
+            var preloadedCache: [String: (signature: String, outcome: CompiledTripOutcome?)] = [:]
+            do {
+                let persisted = try tripStore.loadIfNeeded()
+                preloadedCache.reserveCapacity(persisted.count)
+                for record in persisted.values {
+                    let outcome: CompiledTripOutcome?
+                    switch record.kind {
+                    case .trip: outcome = record.trip.map(CompiledTripOutcome.trip)
+                    case .diagnostic:
+                        outcome = .diagnostic(CompiledTripDiagnostic(
+                            trainID: record.trainID, reason: record.reason ?? ""))
+                    case .tombstone: outcome = nil
+                    }
+                    if let outcome {
+                        preloadedCache[record.trainID] = (record.fingerprint, outcome)
+                    }
+                }
+                Task.detached(priority: .utility) { try? tripStore.compactIfNeeded() }
+            } catch {
+                Self.logger.error("metal trips: user-trip store preload failed: \(String(describing: error), privacy: .public)")
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if !userTripStoreLoaded {
+                    userTripStoreLoaded = true
+                    preloadCount = preloadedCache.count
+                    for (trainID, entry) in preloadedCache where compiledCache[trainID] == nil {
+                        compiledCache[trainID] = entry
+                    }
+                }
+                packSlots = slots
+                packsLoaded = true
+                if slots.isEmpty { metalView.isHidden = true }
+                scheduleTripCompileIfNeeded()
+                onTripsUpdated?()
+                resume()
+            }
+        }
+    }
+
+    /// The pack whose bounds contain the camera centre (japan fallback), its
+    /// RenderCoordinator built on first use. Switching packs drops the held
+    /// frame/camera so the new coordinator's first frame is prepared fresh.
+    private func renderCoordinator(containing centre: Vec2) -> RenderCoordinator? {
+        guard let slot = packSlots.first(where: { $0.store.pack.bounds.contains(centre) })
+            ?? packSlots.first(where: { $0.name == "japan" })
+            ?? packSlots.first
+        else { return nil }
+        if activeSlot !== slot {
+            activeSlot = slot
+            renderer?.resetZoomTransition()
+            styleFrame = nil
+            lastCamera = nil
+            overlayDirty = true
+            // A trip mesh built for the old pack's ordinals must not draw
+            // over the new pack; stale builds are epoch-discarded.
+            bumpTripEpoch()
+            lastTripMeshKey = nil
+            lastTripPaddedRect = nil
+            inFlightTripKey = nil
+            renderer?.tripMesh = nil
+
+            // Demo generation switch: drop the held labels and any pass
+            // staged for the old pack (its completion is epoch-discarded).
+            labelResult = LabelLayoutResult()
+            labelsDirty = true
+            labelPassInFlight = false
+            labelsLanded = false
+            labelEpoch &+= 1
+        }
+        if let coordinator = slot.renderCoordinator {
+            // Re-apply on return: a trait change while another slot was
+            // active only restyled the then-active coordinator, so a
+            // cached coordinator can carry the wrong period here.
+            // `applyAppearance` early-returns when the period already
+            // matches, so this is a compare on the hot path.
+            applyAppearance(to: coordinator)
+            return coordinator
+        }
+        // F1 tiering: the stored `tileCacheBudgets` (selected once in init)
+        // is the same value the renderer was created with.
+        let coordinator = RenderCoordinator(
+            store: slot.store,
+            retinaLoader: { StylePack.shared.sheet(contentScale: 2) },
+            oneXLoader: { StylePack.shared.sheet(contentScale: 1) },
+            profile: HostLabelProfile(stationDotsOnly: true),
+            catalog: slot.name == "japan" ? JapaneseRailNames.shared.map {
+                LabelNames.Catalog(stations: $0.stations, localizedStations: $0.localizedStations, lines: $0.lines, lineNames: $0.lineNames)
+            } : nil,
+            tileCacheBudgets: tileCacheBudgets)
+        coordinator.onWorkFinished = { [weak self] in
+            DispatchQueue.main.async { self?.resume() }
+        }
+        slot.renderCoordinator = coordinator
+        applyAppearance(to: coordinator)
+        return coordinator
+    }
+
+    /// Dark mode has its own style rows in the pack; follow the container's
+    /// effective interface style (initial apply happens at creation, then on
+    /// trait changes).
+    private func appearanceChanged() {
+        labelsDirty = true   // dark/light restyle changes label styles (demo bindModel)
+        if let activeSlot, let coordinator = activeSlot.renderCoordinator {
+            applyAppearance(to: coordinator)
+        }
+        resume()
+    }
+
+    private var labelLanguage: TransitCore.Language = .automatic
+
+    func setLabelLanguage(_ language: RailCore.Localization.Language?) {
+        let next: TransitCore.Language = switch language {
+        case .en: .english
+        case .ja: .japanese
+        case .zhHant: .traditionalChinese
+        case .zhHans: .simplifiedChinese
+        case nil: .automatic
+        }
+        guard next != labelLanguage else { return }
+        labelLanguage = next
+        labelEpoch &+= 1
+        labelPassInFlight = false
+        labelResult = LabelLayoutResult()
+        appearanceChanged()
+    }
+
+    private func applyAppearance(to coordinator: RenderCoordinator) {
+        let period: Period = traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        // Per-coordinator guard: each pack slot owns a coordinator that starts
+        // in .light, so a host-wide "applied" scalar left every later pack
+        // (and every pack switch back) stuck in the light period rows.
+        guard coordinator.settings.period != period || coordinator.settings.language != labelLanguage else { return }
+        coordinator.update { settings, _ in
+            settings.period = period
+            settings.language = labelLanguage
+        }
+    }
+
+    // MARK: - Metal trips
+
+    func setTripInputs(
+        packInputs: [RiddenRouteStore.PackInput], selectedTrainID: String?, dashDates: Set<String>, routesVisible: Bool,
+        networkVisible: Bool, loading: Bool, workingSetTrainIDs: Set<String>?
+    ) {
+        if showsNetwork != networkVisible {
+            renderer?.resetZoomTransition()
+            showsNetwork = networkVisible
+            labelsDirty = networkVisible
+            overlayDirty = true
+            resume()
+        }
+        guard !loading else { return }
+        // Inventory is independent of layer visibility and date filters.
+        if let workingSetTrainIDs, previousWorkingSetTrainIDs != workingSetTrainIDs {
+            deletedTrainIDsLock.withLock { $0.subtract(workingSetTrainIDs) }
+            if let previous = previousWorkingSetTrainIDs {
+                let removed = previous.subtracting(workingSetTrainIDs).sorted()
+                if !removed.isEmpty {
+                    deletedTrainIDsLock.withLock { $0.formUnion(removed) }
+                    bumpTripCompileEpoch()
+                    compiling = false
+                    tripSetRevision &+= 1
+                    preparedTrips = nil
+                    tripSourceCache = nil
+                    tripSourceCacheSignature = nil
+                    tripSourceCachePackName = nil
+                    for trainID in removed {
+                        compiledCache.removeValue(forKey: trainID)
+                        tripMapRectCache.removeValue(forKey: trainID)
+                    }
+                    let store = userTripStore
+                    let deleted = deletedTrainIDsLock
+                    Task.detached(priority: .utility) {
+                        for trainID in removed {
+                            do {
+                                _ = try store.appendTombstone(trainID: trainID) { deleted.withLock { $0.contains(trainID) } }
+                            } catch {
+                                Self.logger.error("metal trips: tombstone append failed for \(trainID, privacy: .public): \(String(describing: error), privacy: .public)")
+                            }
+                        }
+                    }
+                }
+            }
+            previousWorkingSetTrainIDs = workingSetTrainIDs
+        }
+        guard routesVisible else {
+            if tripInputs.isEmpty, tripInputsSignature == 0, renderer?.tripMesh == nil { return }
+            if renderer?.tripMesh != nil {
+                renderer?.resetZoomTransition()
+                overlayDirty = true
+                resume()
+            }
+            tripInputs = []
+            tripSelectedTrainID = nil
+            tripInputsSignature = 0
+            tripSetRevision &+= 1
+            bumpTripEpoch()
+            lastTripMeshKey = nil
+            inFlightTripKey = nil
+            renderer?.tripMesh = nil
+            return
+        }
+        // Caller-built inputs: visibility, pending-confirmation and
+        // region-enabled filtering and the map trip cap already happened
+        // upstream (workspace → coordinator), replicating what
+        // `visibleRides` + `DrawnRide.packInput` used to apply here.
+        let inputs = packInputs
+        var hasher = Hasher()
+        for input in inputs {
+            hasher.combine(input.trainID)
+            hasher.combine(input.fingerprint)
+        }
+        hasher.combine(selectedTrainID ?? "")
+        let signature = hasher.finalize()
+        // A date-only change repaints the mesh without changing the compiled route or its cache key.
+        if tripDashDates != dashDates {
+            tripDashDates = dashDates
+            if signature == tripInputsSignature {
+                tripSetRevision &+= 1
+                resume()
+                return
+            }
+        }
+        guard signature != tripInputsSignature else {
+            if !compiling && preparedTrips == nil { scheduleTripCompileIfNeeded() }
+            return
+        }
+        if inputs.isEmpty {
+            bumpTripEpoch()
+            inFlightTripKey = nil
+            overlayDirty = true
+        }
+        tripInputsSignature = signature
+        tripInputs = inputs
+        tripSelectedTrainID = selectedTrainID
+        tripSetRevision &+= 1
+        scheduleTripCompileIfNeeded()
+        resume()
+    }
+
+    /// Drops in-memory compiled trip caches and cancels any in-flight compile.
+    /// When `recompile` is true, schedules a fresh background compile pass.
+    func invalidateCompiledCaches(recompile: Bool = true) {
+        bumpTripCompileEpoch()
+        compiling = false
+        compiledCache.removeAll()
+        tripMapRectCache.removeAll()
+        preparedTrips = nil
+        tripSourceCache = nil
+        tripSourceCacheSignature = nil
+        tripSourceCachePackName = nil
+        tripSetRevision &+= 1
+        lastTripMeshKey = nil
+        overlayDirty = true
+        if recompile {
+            scheduleTripCompileIfNeeded()
+        }
+        resume()
+    }
+
+    // Automatic and manual compiles share one publication path. Automatic
+    // updates coalesce during a batch. A forced rebuild supersedes old work.
+    private func scheduleTripCompileIfNeeded() {
+        guard packsLoaded, !compiling, !tripInputs.isEmpty else { return }
+        let stale = tripInputs.filter { input in
+            guard let entry = entry(for: input) else { return false }
+            return compiledCache[input.trainID]?.signature != entry.packFingerprint(trainFingerprint: input.fingerprint)
+        }
+        guard !stale.isEmpty else { return }
+        compiling = true
+        let epoch = tripCompileEpoch
+        Task { [weak self] in
+            guard let self, tripCompileEpoch == epoch else { return }
+            await compile(stale, epoch: epoch, onProgress: nil)
+        }
+    }
+
+    private func entry(for input: RiddenRouteStore.PackInput) -> RailPackStore.Entry? {
+        let stem = RailPackStore.stem(for: input.country)
+        return packSlots.first { $0.name == stem }?.tripEntry
+    }
+
+    func recompileTrips(
+        mode: RiddenRouteStore.ReloadMode, trains: [Train],
+        onProgress: (@MainActor @Sendable (Int, Int) -> Void)? = nil
+    ) async {
+        bumpTripCompileEpoch()
+        compiling = true
+        let epoch = tripCompileEpoch
+        let prepared = await RiddenRouteStore.PackInput.prepare(trains, inDisplayOrder: false)
+        guard tripCompileEpoch == epoch else { return }
+        let inputs = prepared.filter { input in
+            guard let entry = entry(for: input) else { return false }
+            if mode == .repair, let cached = compiledCache[input.trainID],
+               cached.signature == entry.packFingerprint(trainFingerprint: input.fingerprint),
+               case .trip? = cached.outcome { return false }
+            return true
+        }
+        // Force bypasses the solver memo. Keep the previous records and mesh
+        // until the new batch commits, so cancellation never erases usable data.
+        await compile(inputs, epoch: epoch, force: true, onProgress: onProgress)
+    }
+
+    private func compile(
+        _ inputs: [RiddenRouteStore.PackInput], epoch: UInt64, force: Bool = false,
+        onProgress: (@MainActor @Sendable (Int, Int) -> Void)?
+    ) async {
+        defer {
+            if tripCompileEpoch == epoch {
+                compiling = false
+                scheduleTripCompileIfNeeded()
+                onTripsUpdated?()
+            }
+        }
+        let jobs = inputs.compactMap { input in entry(for: input).map { (input, $0) } }
+        let total = jobs.count
+        guard total > 0 else { onProgress?(1, 1); return }
+        let epochLock = tripCompileEpochLock
+        let deleted = deletedTrainIDsLock
+        let store = userTripStore
+        onProgress?(0, total)
+        let outcomes = await Task.detached(priority: .userInitiated) {
+            var results: [String: (signature: String, outcome: CompiledTripOutcome?)] = [:]
+            var batch: [UserTripTileStore.BatchEntry] = []
+            for (index, job) in jobs.enumerated() {
+                guard epochLock.withLock({ $0 == epoch }) else { return results }
+                let (input, entry) = job
+                let id = input.trainID
+                if deleted.withLock({ $0.contains(id) }) { continue }
+                let fingerprint = entry.packFingerprint(trainFingerprint: input.fingerprint)
+                let outcome = entry.compile(train: input.train, force: force)
+                results[id] = (fingerprint, outcome)
+                if id != "__draft_preview__" {
+                    batch.append(entry.batchEntry(trainID: id, fingerprint: fingerprint, outcome: outcome))
+                }
+                let done = index + 1
+                if let onProgress, done % 16 == 0 {
+                    await onProgress(done, total)
+                }
+            }
+            do {
+                // Recheck inside the file lock so a tombstone cannot be
+                // overtaken by an older batch waiting to append.
+                try store.appendBatch(batch, skipUnchanged: !force) { epochLock.withLock { $0 == epoch } }
+            } catch {
+                Self.logger.error("Trip batch write failed: \(String(describing: error), privacy: .public)")
+            }
+            return results
+        }.value
+        guard tripCompileEpoch == epoch else { return }
+        solveCount += outcomes.count
+        for (id, result) in outcomes {
+            compiledCache[id] = result
+            tripMapRectCache.removeValue(forKey: id)
+        }
+        preparedTrips = nil
+        tripSourceCache = nil
+        tripSourceCacheSignature = nil
+        tripSourceCachePackName = nil
+        tripSetRevision &+= 1
+        lastTripMeshKey = nil
+        overlayDirty = true
+        resume()
+        onProgress?(total, total)
+    }
+
+    private func prepareTrips(slot: PackSlot, entry: RailPackStore.Entry) -> PreparedTrips? {
+        if let preparedTrips, preparedTrips.packName == slot.name {
+            return preparedTrips.outcomes.isEmpty ? nil : preparedTrips
+        }
+        let inputs = tripInputs.filter { RailPackStore.stem(for: $0.country) == slot.name }
+        // Build the ordered cache key and snapshot together. A cached nil is
+        // a completed compile, distinct from an absent or stale entry.
+        var setHasher = Hasher()
+        setHasher.combine(entry.packVersionKey)
+        var cachedOutcomes: [String: CompiledTripOutcome?] = [:]
+        cachedOutcomes.reserveCapacity(inputs.count)
+        var hasStale = false
+        for input in inputs {
+            let fingerprint = entry.packFingerprint(trainFingerprint: input.fingerprint)
+            setHasher.combine(input.trainID)
+            setHasher.combine(fingerprint)
+            guard let cached = compiledCache[input.trainID], cached.signature == fingerprint else {
+                hasStale = true
+                setHasher.combine(false)
+                continue
+            }
+            cachedOutcomes.updateValue(cached.outcome, forKey: input.trainID)
+            if case .trip? = cached.outcome { setHasher.combine(true) }
+            else { setHasher.combine(false) }
+        }
+        if hasStale { scheduleTripCompileIfNeeded() }
+        // Wait for the batch compile session when nothing is compiled yet
+        // (preserves batch-publish semantics without building an empty mesh).
+        let batch = PreparedTrips(packName: slot.name, inputs: inputs, outcomes: cachedOutcomes,
+                                  signature: setHasher.finalize(), complete: !hasStale)
+        preparedTrips = batch
+        guard !cachedOutcomes.isEmpty else {
+            if !hasStale, renderer?.tripMesh != nil {
+                renderer?.tripMesh = nil
+                lastTripMeshKey = nil
+                overlayDirty = true
+            }
+            return nil
+        }
+        return batch
+    }
+
+    /// Per-tick trip schedule (after `coordinator.frame`): rebuilds the
+    /// trip mesh only when the compiled set or the view changed (key above
+    /// plus padded-rect coverage, demo `TripLayerModel` simplified). The
+    /// build runs detached over already-compiled outcomes; camera moves
+    /// never cancel or restart `PackTripSolver` compilation.
+    private func scheduleTripMesh(camera: CameraState) {
+        guard let slot = activeSlot, let entry = slot.tripEntry, renderer != nil else { return }
+        let tripPack = entry.pack
+        guard !tripInputs.isEmpty else {
+            lastTripMeshKey = nil
+            if renderer?.tripMesh != nil {
+                renderer?.tripMesh = nil
+                overlayDirty = true
+            }
+            return
+        }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let key = TripMeshKey(
+            packName: slot.name,
+            lodBucket: TripScene.lod(zoom: camera.selectionZoom + log2(camera.contentScale)),
+            contentScale: camera.contentScale,
+            dark: dark, tripRevision: tripSetRevision)
+        let vis = camera.visibleMapRect.insetBy(-28.0 * camera.mapPointsPerPoint)
+        let paddedCoversVis: Bool = {
+            guard let padded = lastTripPaddedRect else { return false }
+            return padded.minX <= vis.minX && padded.maxX >= vis.maxX
+                && padded.minY <= vis.minY && padded.maxY >= vis.maxY
+        }()
+        if key == lastTripMeshKey, paddedCoversVis {
+            // A zoom reversal can restore coverage while a different LOD is still building.
+            if inFlightTripKey != nil {
+                bumpTripEpoch()
+                inFlightTripKey = nil
+            }
+            return
+        }
+        if paddedCoversVis, let held = lastTripMeshKey,
+           held.packName == key.packName, held.tripRevision == key.tripRevision,
+           held.dark == key.dark, held.contentScale == key.contentScale,
+           CACurrentMediaTime() - lastZoomChange < 0.12 { return }
+        guard key != inFlightTripKey else { return }
+        if inFlightTripKey != nil {
+            bumpTripEpoch()
+            inFlightTripKey = nil
+        }
+        // User trips always render on fixed, zoom-invariant compiled track geometry
+        // (no parallel lane displacement, no All-Lines station snapping or merging).
+        guard let batch = prepareTrips(slot: slot, entry: entry) else { return }
+        let inputs = batch.inputs, cachedOutcomes = batch.outcomes
+        let sourceSetSignature = batch.signature
+        let hasStale = !batch.complete
+        let reusableSource: CompiledTripSource? =
+            (!hasStale
+                && tripSourceCachePackName == slot.name
+                && tripSourceCacheSignature == sourceSetSignature) ? tripSourceCache : nil
+        let cacheCompleteSource = !hasStale
+
+        let padFrac = camera.styleZoom < 7.5 ? 0.28 : 0.65
+        let padX = max(vis.width * padFrac, 64.0 * camera.mapPointsPerPoint)
+        let padY = max(vis.height * padFrac, 64.0 * camera.mapPointsPerPoint)
+        let buildRect = Rect2(minX: vis.minX - padX, minY: vis.minY - padY,
+                              maxX: vis.maxX + padX, maxY: vis.maxY + padY)
+
+        bumpTripEpoch()
+        let epoch = tripEpochLock.withLock { $0 }
+        inFlightTripKey = key
+        let selectedTrainID = tripSelectedTrainID
+        let dashDates = tripDashDates
+        let epochLock = tripEpochLock
+        let packName = slot.name
+        let trackBridge = slot.trackBridge
+        tripMeshQueue.async { [weak self] in
+            if epochLock.withLock({ $0 != epoch }) { return }
+            let started = Date()
+            let built = Self.buildTripMeshBatch(
+                inputs: inputs, outcomes: cachedOutcomes, tripPack: tripPack,
+                buildRect: buildRect, camera: camera, dark: dark,
+                selectedTrainID: selectedTrainID, reusedSource: reusableSource,
+                trackBridge: trackBridge, dashDates: dashDates)
+            if epochLock.withLock({ $0 != epoch }) { return }
+            let elapsed = Date().timeIntervalSince(started)
+            let finalEmitted = built.emitted
+            let finalMesh = built.mesh
+            let finalSource = built.source
+            let finalSourceReused = built.reusedSource
+            let finalSourceBuildMs = built.sourceBuildMs
+            let finalMeshBuildMs = built.meshBuildMs
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.tripEpoch == epoch, self.tripSetRevision == key.tripRevision else { return }
+                if self.lastTripMeshKey?.tripRevision != key.tripRevision || self.lastTripMeshKey?.dark != key.dark {
+                    self.renderer?.resetZoomTransition()
+                }
+                self.renderer?.tripMesh = finalMesh
+                self.lastTripMeshKey = key
+                self.lastTripPaddedRect = buildRect
+                self.inFlightTripKey = nil
+                if !finalSourceReused && cacheCompleteSource {
+                    self.tripSourceCache = finalSource
+                    self.tripSourceCacheSignature = sourceSetSignature
+                    self.tripSourceCachePackName = packName
+                }
+
+                self.overlayDirty = true
+                self.resume()
+                Self.logger.info("metal trips compiled: pack=\(packName, privacy: .public) inputs=\(inputs.count, privacy: .public) stale=0 compiled=0 diagnostics=0 emitted=\(finalEmitted, privacy: .public) elapsed=\(String(format: "%.3f", elapsed), privacy: .public)s buildMs=\(String(format: "%.3f", finalMeshBuildMs), privacy: .public) sourceBuildMs=\(String(format: "%.3f", finalSourceBuildMs), privacy: .public) sourceReused=\(finalSourceReused, privacy: .public) vertices=\(finalMesh.vertices.count, privacy: .public) markers=\(finalMesh.markers.count, privacy: .public) publishes=1")
+            }
+        }
+    }
+
+    /// Build one mesh in chronological order with compact, sequential trip IDs.
+    /// When `reusedSource` is non-nil the caller guarantees it already
+    /// holds exactly these emitted trips for the same compiled set (the
+    /// host's source-set signature match), so conversion is skipped and
+    /// only the sequential positions are recomputed for `selected`.
+    ///
+    /// Bounds prefilter: deliberately not applied host-side. `TripScene`
+    /// already culls by widened `tripBounds ∩ buildRect` (widening 32 mp,
+    /// `TripPack.box`) before any tessellation, batching or marker work,
+    /// so a host prefilter on raw `CompiledTrip.bounds` could only skip
+    /// the field-copy conversion of trips that would be culled anyway —
+    /// use the returned `sourceBuildMs` vs `meshBuildMs` split (final
+    /// compile log) to revisit that trade if conversion ever shows up.
+    /// Internal for TripMeshIncrementalTests.
+    nonisolated static func buildTripMeshBatch(
+        inputs: [RiddenRouteStore.PackInput],
+        outcomes: [String: CompiledTripOutcome?],
+        tripPack: TripPack,
+        buildRect: Rect2,
+        camera: CameraState,
+        dark: Bool,
+        selectedTrainID: String?,
+        reusedSource: CompiledTripSource?,
+        trackBridge: TripTrackBridge? = nil, dashDates: Set<String> = []
+    ) -> (mesh: TripMesh, emitted: Int, source: CompiledTripSource,
+          reusedSource: Bool, sourceBuildMs: Double, meshBuildMs: Double) {
+        let sourceStart = Date()
+        let source = reusedSource ?? CompiledTripSource(tables: tripPack)
+        var selectedTripID: Int?
+        var emitted = 0
+        var dashedRefs: [Int: Set<Int>] = [:]
+        if let reusedSource, selectedTrainID == nil, dashDates.isEmpty {
+            emitted = reusedSource.trips.count
+        } else {
+            for input in inputs {
+                guard let outcome = outcomes[input.trainID] ?? nil, case .trip(var trip) = outcome else { continue }
+                emitted += 1
+                if input.trainID == selectedTrainID { selectedTripID = emitted }
+                if !dashDates.isEmpty, trip.kind != 0 {
+                    let refs = MapDateScope.dashedRefs(train: input.train, trip: trip, selected: dashDates)
+                    if !refs.isEmpty { dashedRefs[emitted] = refs }
+                }
+                if reusedSource == nil {
+                    trip.id = Int32(emitted)
+                    source.append(trip)
+                }
+            }
+        }
+        // Reuse builds no source; report 0 rather than the recount loop time.
+        let sourceBuildMs = reusedSource != nil
+            ? 0.0
+            : Date().timeIntervalSince(sourceStart) * 1_000
+        let meshStart = Date()
+        let scene = TripScene(pack: source)
+        let mesh = scene.buildMesh(
+            buildRect: buildRect, camera: camera, dark: dark,
+            selected: selectedTripID, included: nil, middleStations: true,
+            trackBridge: trackBridge, dashedRefs: dashedRefs)
+        let meshBuildMs = Date().timeIntervalSince(meshStart) * 1_000
+        return (mesh, emitted, source, reusedSource != nil, sourceBuildMs, meshBuildMs)
+    }
+
+    // MARK: - Memory warning
+
+    /// Purge what the public API exposes: the decoded-tile cache behind the
+    /// active coordinator. The held StyleFrame stays valid (its GPU buffers
+    /// are already uploaded), so mark the overlay dirty to re-encode it and
+    /// release the GPU cache's absent tiles on the next buffer update.
+    private func purgeForMemoryWarning() {
+        for slot in packSlots {
+            slot.store.decoded.removeAll()
+            slot.trackBridge.purgeBridges()
+        }
+        preparedTrips = nil
+        tripSourceCache = nil
+        tripSourceCacheSignature = nil
+        tripSourceCachePackName = nil
+        tripMapRectCache.removeAll()
+        renderer?.purgeMemory()
+        spriteComposer.purgeMemory()
+        RailPackStore.shared.purgeMemory()
+        overlayDirty = true
+        resume()
+    }
+
+    // MARK: - Display link
+
+    func resume() {
+        idleWake = nil
+        guard packsLoaded, !isBackgrounded, link?.isPaused == true else { return }
+        link?.isPaused = false
+    }
+
+    @objc private func resumeFromSensor(_ recognizer: UIGestureRecognizer) {
+        // Track continuous gestures so `tick` cannot pause mid-gesture on a
+        // tick whose probed camera happens to equal the previous one (the
+        // gesture delta may not have reached MapKit's transform yet, or the
+        // finger momentarily stops). Taps are discrete: they only wake.
+        if recognizer is UIPanGestureRecognizer || recognizer is UIPinchGestureRecognizer {
+            switch recognizer.state {
+            case .began: activeGestureCount += 1
+            case .ended, .cancelled, .failed: activeGestureCount = max(0, activeGestureCount - 1)
+            default: break
+            }
+        }
+        resume()
+    }
+
+    /// Demo pause rule: camera unchanged, no new frame, nothing animating,
+    /// overlay already presented, coordinator idle.
+    ///
+    /// The 1 s wake is demo-gated, not unconditional: it exists only so
+    /// LD-5 idle prefetch can run once after settling (demo
+    /// MapContainerView.pause: `idlePrefetch` + once per settled camera).
+    /// Every camera-driven wake is covered without it — pan/pinch/tap
+    /// sensors, `region` KVO, layout, `onWorkFinished`, label/trip
+    /// landings and sprite readiness all resume the link, and the one
+    /// camera DOF region KVO cannot see (heading) is pinned: pitch is
+    /// locked in `init` and RailMapController forces `heading = 0` on
+    /// every programmatic move, so pan/zoom/fit all change `region`.
+    /// `idlePrefetch` defaults false and this host never enables it, so
+    /// in practice the link now stays fully paused at idle instead of
+    /// ticking at ~1 Hz forever; enabling the debug flag restores the
+    /// once-per-settle wake, as in the demo.
+    /// Arm the paused-state watchdog (idempotent): 30 Hz camera probe in
+    /// common runloop modes; any change resumes the link.
+    private func pause() {
+        guard link?.isPaused == false else { return }
+        link?.isPaused = true
+        lastTick = nil
+        if activeSlot?.renderCoordinator?.debug.idlePrefetch == true,
+           let cam = lastCamera, prefetchWake != cam {
+            prefetchWake = cam
+            let wake = UUID()
+            idleWake = wake
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [weak self] in
+                guard let self, self.idleWake == wake else { return }
+                self.resume()
+            }
+        }
+    }
+
+    /// Two-probe camera (demo MapContainerView.swift:326-341): A = bounds
+    /// centre, B = A + (100, 0) pt in container points; centre is A's map
+    /// point, scale from |mB − mA| / 100, axisX from the probe direction
+    /// (y flipped: view space is y-down, map space y-up). Vertical FOV /
+    /// visibleMapRect are never read — the probe is the only source.
+    private func readCamera() -> CameraState? {
+        let b = bounds
+        guard b.width > 0, b.height > 0 else { return nil }
+        let a = CGPoint(x: b.midX, y: b.midY)
+        let p = CGPoint(x: b.midX + 100, y: b.midY)
+        let mA = MKMapPoint(mapView.convert(a, toCoordinateFrom: self))
+        let mB = MKMapPoint(mapView.convert(p, toCoordinateFrom: self))
+        let dx = mB.x - mA.x, dy = mB.y - mA.y
+        let len = (dx * dx + dy * dy).squareRoot()
+        guard len > 0, len.isFinite else { return nil }
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : UIScreen.main.scale
+        return CameraState(
+            center: Vec2(mA.x, mA.y),
+            mapPointsPerPoint: len / 100,
+            axisX: Vec2(dx, -dy) / len,
+            viewportPt: Vec2(Double(b.width), Double(b.height)),
+            contentScale: Double(scale))
+    }
+
+    @objc private func tick(_ sender: CADisplayLink) {
+        guard !isBackgrounded, UIApplication.shared.applicationState != .background else {
+            link?.isPaused = true
+            lastTick = nil
+            return
+        }
+        guard packsLoaded, let renderer, let camera = readCamera() else { return }
+        guard let coordinator = renderCoordinator(containing: camera.center) else { return }
+        let now = CACurrentMediaTime()
+        let dt = lastTick.map { max(now, $0) - $0 } ?? 0
+        lastTick = now
+
+        let cameraChanged = camera != lastCamera
+        if let prior = lastCamera, abs(camera.selectionZoom - prior.selectionZoom) > 0.0001 {
+            lastZoomChange = now
+        }
+        lastCamera = camera
+        if cameraChanged { lastCameraChangeTime = now }
+
+        // Thermal gate: while serious/critical, skip the label pass and
+        // trip-mesh scheduling below (the expensive staging/compile work);
+        // the held frame still encodes so the map stays live. labelsDirty
+        // is left set, so staging resumes on the first tick back below
+        // serious with no extra wake needed.
+        let thermallyThrottled = ProcessInfo.processInfo.thermalState == .serious
+            || ProcessInfo.processInfo.thermalState == .critical
+
+        var frameChanged = false
+        // Catalyst wheel bursts often arrive without a continuous gesture.
+        // Reproject every tick, but coalesce expensive intermediate style passes.
+        // Bound the work during long sweeps, with faster coverage updates when
+        // zooming out. Always drain the scheduler at the exact settled camera.
+        let zoomDelta = camera.selectionZoom - (stagedCamera?.selectionZoom ?? camera.selectionZoom)
+        let interval = zoomDelta < -0.65 ? 0.12 : 0.20
+        let coalescing = now - lastZoomChange < 0.12 && now - lastStylePass < interval && styleFrame != nil
+        if showsNetwork, !coalescing {
+            lastStylePass = now
+            stagedCamera = camera
+        }
+        // Let outstanding work for the staged viewport land even during a sustained
+        // pinch. Feeding it the live fractional zoom would create a new style request.
+        if showsNetwork, (!coalescing || !coordinator.isIdle),
+           let frame = coordinator.frame(camera: stagedCamera ?? camera, now: now) {
+            styleFrame = frame
+            frameChanged = true
+            overlayDirty = true
+        }
+        // Labels (demo MapContainerView.swift:587-604): dirty on camera/frame
+        // change (contentScale rides in the camera), staged on the
+        // coordinator's serial label queue ≤ every 0.12 s while moving and
+        // once when settled; the result lands on main and the next encode
+        // shows it. The completion also resumes the link (demo parity):
+        // `willPause` keeps the link alive while a pass is in flight, but
+        // resuming on landing closes the race where the landing tick is
+        // the one that would have paused.
+        labelsDirty = showsNetwork && (labelsDirty || cameraChanged || frameChanged)
+        var labelsRan = false
+        if !thermallyThrottled, !coalescing, labelsDirty, !labelPassInFlight, let f = styleFrame, !f.holdingDots,
+           !cameraChanged || now - lastLabelTime >= 0.12 {
+            lastLabelTime = now
+            labelsDirty = false
+            labelPassInFlight = true
+            let epoch = labelEpoch
+            coordinator.labels(frame: f, camera: camera, measurer: measurer) { [weak self] result in
+                guard let self, self.labelEpoch == epoch else { return }
+                self.labelPassInFlight = false
+                guard let result else {
+                    self.labelsDirty = self.showsNetwork
+                    self.resume()
+                    return
+                }
+                self.labelResult = result
+                self.labelsLanded = true
+                self.resume()
+                Self.logger.debug(
+                    "labels landed: stations=\(result.stations.count, privacy: .public) lines=\(result.lineLabels.count, privacy: .public) ghosts=\(result.ghostStations.count + result.ghostLineLabels.count, privacy: .public) candidates=\(result.candidates, privacy: .public) rejected=\(result.rejected, privacy: .public)")
+            }
+        }
+        if labelsLanded {
+            labelsLanded = false
+            labelsRan = true
+        }
+
+        // Demo gate (MapContainerView.tick): the animator only advances
+        // while the network is shown. Ticking it while hidden kept the
+        // link awake for fades nobody can see (markers/labels are filtered
+        // out below); on re-show, `setTripInputs` marks labels/overlay
+        // dirty and the next pass re-applies animator events.
+        let animating = showsNetwork && coordinator.tick(dt: dt, zoom: camera.styleZoom)
+        // tick() returns false on the very tick that reaches the final alpha.
+        if labelsRan || wasAnimatingMarkers { overlayDirty = true }
+        wasAnimatingMarkers = animating
+
+        // Metal trips (step 4): schedule off-main when the compiled set or
+        // the view moved; the held mesh stays bound until the new one lands.
+        if !thermallyThrottled {
+            scheduleTripMesh(camera: camera)
+        }
+
+        let encodeCamera = readCamera() ?? camera
+        let cameraMovedDuringTick = encodeCamera != camera
+        if (cameraChanged || cameraMovedDuringTick || frameChanged || animating || overlayDirty),
+           (!showsNetwork || styleFrame != nil),
+           let drawable = metalView.currentDrawable,
+           let commandBuffer = renderer.commandQueue.makeCommandBuffer() {
+            if showsNetwork {
+                spriteComposer.update(
+                    LabelSpriteComposer.Content(
+                        result: labelResult, camera: encodeCamera,
+                        alpha: { key in coordinator.alpha(key) },
+                        showStations: true, showLines: true),
+                    scale: encodeCamera.contentScale)
+            }
+            if renderer.encodeOverDrawable(
+                    drawable.texture, commandBuffer: commandBuffer,
+                    frame: showsNetwork ? styleFrame : nil, camera: encodeCamera,
+                    markerAlpha: { [weak coordinator] key in coordinator?.alpha(key) ?? 1 },
+                    filter: DrawFilter(ribbons: showsNetwork, markers: showsNetwork),
+                    labels: showsNetwork ? spriteComposer.quads(contentScale: encodeCamera.contentScale) : [],
+                    zoomTime: thermallyThrottled || UIAccessibility.isReduceMotionEnabled ? nil : now,
+                    tripLOD: lastTripMeshKey?.lodBucket) {
+                commandBuffer.present(drawable)
+                commandBuffer.commit()
+                // Include the final unblended frame even after the camera stops.
+                overlayDirty = renderer.isZoomTransitionActive
+            }
+        }
+
+        let willPause = !cameraChanged && !frameChanged && !labelsDirty && !labelPassInFlight
+            && !animating && !overlayDirty && (!showsNetwork || coordinator.isIdle)
+            && activeGestureCount == 0
+            && now - lastCameraChangeTime > 0.3
+        if willPause { pause() }
+    }
+
+    // Sensors must never block MapKit's own recognizers.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool { true }
+}

@@ -50,7 +50,7 @@ extension Ticket {
     /// ISO 4217 minor-unit digits for the currencies a ticket can carry.
     static func minorUnitExponent(_ code: String) -> Int {
         switch code {
-        case "TWD", "HKD", "MOP", "CNY": 2
+        case "TWD", "HKD", "MOP": 2
         default: 0
         }
     }

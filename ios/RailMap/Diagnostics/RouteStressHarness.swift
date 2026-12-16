@@ -76,7 +76,7 @@ final class RouteStressHarness {
             // The first entries are one real route per country; Japanese
             // date changes also use the final source (a different sample day).
             let loaded = store.loaded?.trains ?? []
-            targets = ["jp", "tw", "hk", "mo", "kr"].compactMap { region in
+            targets = ["jp", "tw", "hk", "mo"].compactMap { region in
                 loaded.first { $0.region == region }
             }
             if let first = targets.first,
@@ -106,7 +106,7 @@ final class RouteStressHarness {
             if index % 5 == 4 { await Task.yield() }
         }
         if phase != "failed" {
-            controller.requestAutoFocus(.journey(requestedID), enabled: true, playbackIsActive: false)
+            controller.requestAutoFocus(.journey(requestedID), enabled: true)
         }
         elapsedMilliseconds = (ContinuousClock.now - started).milliseconds
         if phase != "failed" { phase = "added" }
@@ -131,7 +131,7 @@ final class RouteStressHarness {
                 requestedDate = index % 3 == 0 ? Dates.allDates : Dates.trainDate(train)
                 selectDate(requestedDate)
                 store.selectedTrainID = train.id
-                controller.requestAutoFocus(.journey(train.id), enabled: true, playbackIsActive: false)
+                controller.requestAutoFocus(.journey(train.id), enabled: true)
                 completedSwitches += 1
                 // A deliberately faster-than-animation request stream, with
                 // a real SwiftUI/MapKit turn between requests.

@@ -18,14 +18,17 @@ enum BracketedStationText {
         officialName: String,
         regionCode: String,
         qualifier: String,
-        localization: AppLocalization
+        localization: AppLocalization,
+        includeCountryCode: Bool = true
     ) -> String {
+        let shownQualifier = StationLabel.displayQualifier(
+            qualifier, includeCountryCode: includeCountryCode)
         guard let parts = parts(officialName: officialName, regionCode: regionCode),
-              parts.kind == .status else { return qualifier }
+              parts.kind == .status else { return shownQualifier }
         return StationLabel.statusSecondary(
             bracket: parts.bracket,
             statusWord: statusWord(parts.status, localization: localization),
-            qualifier: qualifier)
+            qualifier: shownQualifier)
     }
 
     private static func parts(officialName: String, regionCode: String) -> StationNameRecord? {

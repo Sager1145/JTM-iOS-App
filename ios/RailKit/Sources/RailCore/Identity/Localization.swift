@@ -297,11 +297,11 @@ public struct Localization: Sendable {
     /// The whitelist `setCountry` enforces, and `SUPPORTED_COUNTRIES` in
     /// `app-config.js`. It is the same list in both files and they are not
     /// wired together.
-    public static let supportedCountries = ["jp", "tw", "hk", "mo", "kr", "cn"]
+    public static let supportedCountries = ["jp", "tw", "hk", "mo"]
 
     /// Countries whose readings table localises the base station NAME rather
     /// than annotating a Japanese name with a kana/romaji subline.
-    public static let localizedNameCountries: Set<String> = ["TW", "HK", "MO", "KR", "CN"]
+    public static let localizedNameCountries: Set<String> = ["TW", "HK", "MO"]
 
     /// `I18N.setLang`. An unsupported value is IGNORED — the language does not
     /// change and nothing reports the miss — and the comparison is exact, so
@@ -380,8 +380,7 @@ public struct Localization: Sendable {
     /// two consequences worth knowing before reading a surprising answer:
     ///
     /// - A country that never declared a variant falls back to the Japanese
-    ///   copy rather than to anything neutral. Korea has no `app.title.kr`, so
-    ///   the Korean dataset is titled "N02 特急列車管理".
+    ///   copy rather than to anything neutral.
     /// - Because `"jp"` returns before the suffix is built, `country.jp` —
     ///   which does exist — is unreachable through `tc("country")`, while
     ///   `tc("country")` under Taiwan finds `country.tw` and answers 台灣. The
@@ -508,19 +507,18 @@ public struct Localization: Sendable {
         return nil
     }
 
-    /// `I18N.stationName` — the localised base name, for the countries whose
-    /// readings table carries names rather than pronunciations.
-    ///
-    /// A missing official English or Japanese name deliberately falls back to
-    /// the official Traditional Chinese one; the table itself stores those as
-    /// empty strings, which is why every test here is emptiness rather than
-    /// presence.
+    /// Prefer a published spelling. Only Japanese names have a reading fallback.
     public func stationName(_ name: String?, code: String? = nil, allowNameFallback: Bool = true) -> String {
         guard let name, !name.isEmpty else { return "" }
-        guard Self.localizedNameCountries.contains(stationReadings.country) else {
-            return name
-        }
         guard let row = stationReadingRow(code: code, name: name, allowNameFallback: allowNameFallback) else { return name }
+        if stationReadings.country == "JP" {
+            switch language {
+            case .en: return nonEmpty(row.en) ?? nonEmpty(row.romaji) ?? name
+            case .zhHans: return nonEmpty(row.zhHans) ?? name
+            case .zhHant: return nonEmpty(row.zhHant) ?? name
+            case .ja: return name
+            }
+        }
         switch language {
         case .zhHans: return nonEmpty(row.zhHans) ?? nonEmpty(row.zhHant) ?? name
         case .zhHant: return nonEmpty(row.zhHant) ?? name
@@ -537,13 +535,14 @@ public struct Localization: Sendable {
     /// Swift's `==` would suppress a reading the web app prints.
     public func nameReadingsTyped(_ name: String?, code: String? = nil, allowNameFallback: Bool = true) -> [Reading] {
         guard let name, !name.isEmpty else { return [] }
-        // TW/HK/MO/KR localise the base name itself into the active language.
+        // TW/HK/MO localise the base name itself into the active language.
         // They have no Japanese-style reading subline at all.
         guard !Self.localizedNameCountries.contains(stationReadings.country) else {
             return []
         }
         let prefs = activeReadingPrefs
         let row = stationReadingRow(code: code, name: name, allowNameFallback: allowNameFallback)
+        let base = stationName(name, code: code, allowNameFallback: allowNameFallback)
         var parts: [Reading] = []
         if prefs.kana {
             // `(r && r.kana) || KANA[jp]`: an empty field in the table falls
@@ -557,8 +556,9 @@ public struct Localization: Sendable {
         }
         if prefs.romaji {
             let gloss = allowNameFallback ? Self.romajiGlosses[JSStringKey(name)] : nil
-            if let romaji = nonEmpty(row?.romaji) ?? gloss,
-                !romaji.isEmpty, !utf16Equal(romaji, name)
+            if let romaji = nonEmpty(row?.romaji) ?? (row == nil ? gloss : nil),
+                !romaji.isEmpty, !utf16Equal(romaji, name),
+                !utf16Equal(romaji, base)
             {
                 parts.append(Reading(kind: .romaji, text: romaji))
             }
@@ -570,7 +570,7 @@ public struct Localization: Sendable {
                 language == .zhHans
                 ? nonEmpty(row.zhHans) ?? nonEmpty(row.zhHant)
                 : nonEmpty(row.zhHant) ?? nonEmpty(row.zhHans)
-            if let zh, !zh.isEmpty, !utf16Equal(zh, name) {
+            if let zh, !zh.isEmpty, !utf16Equal(zh, name), !utf16Equal(zh, base) {
                 parts.append(Reading(kind: .zh, text: zh))
             }
         }
@@ -636,11 +636,12 @@ public struct Localization: Sendable {
         if Self.localizedNameCountries.contains(stationReadings.country) {
             return stationName(name, code: code)
         }
+        let base = stationName(name, code: code)
         let readings = nameReadings(name, code: code)
-        if readings.isEmpty { return name }
+        if readings.isEmpty { return base }
         return language == .zhHant || language == .zhHans
-            ? name + "（" + readings + "）"
-            : name + " (" + readings + ")"
+            ? base + "（" + readings + "）"
+            : base + " (" + readings + ")"
     }
 
     /// The same dictionary covers limited-express service names.

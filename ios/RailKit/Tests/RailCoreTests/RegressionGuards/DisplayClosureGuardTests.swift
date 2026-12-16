@@ -4,8 +4,7 @@ import Testing
 
 /// `RailDisplayNetwork.closure` runs on the main thread several times per
 /// `activateDisplayLines` call. It must walk only regions that hold a
-/// selected line; walking every manifest region (the disabled China region's
-/// line list is most of the manifest) cost 40 ms in one window. The
+/// selected line; walking every manifest region cost 40 ms in one window. The
 /// behavioural equality test is `RegressionGuardDisplayClosureBehaviourTests`
 /// in `RailMapTests`.
 @Suite("RegressionGuardDisplayClosure")

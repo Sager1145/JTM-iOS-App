@@ -51,18 +51,27 @@ public enum JourneyLineText {
     /// is how an operator change on one named line disappears.
     public static func folded(
         _ runs: (runs: [RiddenLineSequence.Line], boundaries: [RiddenLineSequence.Boundary]),
-        naming: Naming = defaultNaming
+        preserveOperatorChanges: Bool = false, naming: Naming = defaultNaming
     ) -> [(name: String, line: RiddenLineSequence.Line, boundary: RiddenLineSequence.Boundary?)] {
         var result: [(name: String, line: RiddenLineSequence.Line, boundary: RiddenLineSequence.Boundary?)] = []
         for (offset, line) in runs.runs.enumerated() {
-            let name = naming(line).trimmingCharacters(in: .whitespacesAndNewlines)
+            var seen: Set<String> = []
+            let name = ([line] + line.shared).map {
+                naming($0).trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: " · ")
             guard !name.isEmpty else { continue }
-            if let last = result.last,
-               TrainServiceBranding.canonicalLineName(last.name) == TrainServiceBranding.canonicalLineName(name) {
-                continue
-            }
             let boundary = result.isEmpty || offset == 0 || offset - 1 >= runs.boundaries.count
                 ? nil : runs.boundaries[offset - 1]
+            if let last = result.last {
+                let sameOperatorRun = boundary?.kind == .operatorChange && last.line.shared == line.shared
+                if sameOperatorRun {
+                    if preserveOperatorChanges { result.append((last.name, line, boundary)) }
+                    continue
+                }
+                if TrainServiceBranding.canonicalLineName(last.name) == TrainServiceBranding.canonicalLineName(name) {
+                    continue
+                }
+            }
             result.append((name, line, boundary))
         }
         return result

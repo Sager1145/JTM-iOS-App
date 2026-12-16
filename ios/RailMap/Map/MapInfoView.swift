@@ -20,13 +20,9 @@ import SwiftUI
 ///     names the wrong thing here, so this article is iOS's own — and MapKit
 ///     puts its own attribution on the map, which is why this only names it
 ///     rather than reproducing it.
-///   - **Korea has an article.** The web app has none: `info.krRail*` does not
-///     exist in its catalog, which is a gap there rather than a decision. The
-///     package ships with `kr-2025.sources.md` naming its sources, so the
-///     article is written from that.
 ///   - **Every region is listed at once.** The web app hides the articles that
 ///     do not apply to the active country (`applyCountryVisibility`); with all
-///     five networks drawn, all five apply.
+///     four networks drawn, all four apply.
 struct MapInfoView: View {
     @Environment(AppLocalization.self) private var localization
     @Environment(\.dismiss) private var dismiss
@@ -56,7 +52,7 @@ struct MapInfoView: View {
             }
             .navigationTitle(
                 localization.countryText("info.title", fallback: "Legend and sources"))
-            .navigationBarTitleDisplayMode(.inline)
+            .railInlineNavigation()
             .railSheetClose(
                 Text(localization.text("ios.close", fallback: "Close")),
                 identifier: "mapInfoClose"
@@ -64,7 +60,7 @@ struct MapInfoView: View {
         }
         // §4.2: this sheet is ABOUT the map, so it must not cover all of it —
         // half by default, full when the reader pulls it up. Declared here
-        // rather than at the presenter, the way `VideoExportOptionsView` does.
+        // rather than at the presenter.
         .railSheet(.half)
     }
 
@@ -171,16 +167,6 @@ struct MapInfoView: View {
             bodyKey: "info.moRailBody",
             bodyFallback: "Processed from the Macao LRT's official line and station data.",
             links: [.init(label: "Macao LRT Lines", labelKey: "ios.info.moLrtLines", url: "https://www.mlm.com.mo/en/route.html")]),
-        // Korea's article has no web counterpart — see the type's note.
-        Source(
-            titleKey: "ios.info.krRailTitle", titleFallback: "Korean rail network",
-            bodyKey: "ios.info.krRailBody",
-            bodyFallback:
-                "Processed from data.go.kr's official station records and OpenStreetMap alignments.",
-            links: [
-                .init(label: "data.go.kr", url: "https://www.data.go.kr/"),
-                .init(label: "OpenStreetMap (ODbL)", url: "https://www.openstreetmap.org/copyright"),
-            ]),
         Source(
             titleKey: "info.basemapTitle", titleFallback: "Basemap",
             bodyKey: "ios.info.basemapBody",

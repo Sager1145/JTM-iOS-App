@@ -82,7 +82,6 @@ enum TextRecognizer {
         switch region {
         case .jp: ("ja", ["ja-JP", "en-US"])
         case .tw: ("zh", ["zh-Hant", "en-US"])
-        case .kr: ("ko", ["ko-KR", "en-US"])
         }
     }
 

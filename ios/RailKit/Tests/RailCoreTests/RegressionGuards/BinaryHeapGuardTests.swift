@@ -3,14 +3,14 @@ import RailTestSupport
 import Testing
 @testable import RailCore
 
-/// One shared heap. The four heaps it replaced are kept below VERBATIM (only
+/// One shared heap. The legacy heaps it replaced are kept below VERBATIM (only
 /// renamed with a `Legacy` prefix) and the shared `BinaryMinHeap` must pop the
 /// identical sequence on seeded, tie-heavy random inputs: route answers and
 /// statistics depend on the order equal-priority items pop.
 ///
 /// The shared heap is always filled with the PRODUCTION element types
 /// (`RouteSolver.Item`, `RouteSolver.StationGroupIndex`, `Statistics.CorridorHeapItem`,
-/// `NodeItem`, `LocalJourneySearch.Entry`), so their real `precedes` is what is
+/// `LocalJourneySearch.Entry`), so their real `precedes` is what is
 /// compared against the frozen legacy ordering: an edit to a production comparator
 /// fails here. Never replace them with copies declared in this file.
 @Suite("RegressionGuardBinaryHeap")
@@ -197,99 +197,6 @@ struct RegressionGuardBinaryHeap {
         }
     }
 
-    // MARK: Topology router — verbatim legacy heap
-
-    private struct LegacyNodeHeap {
-        typealias Item = (cost: UInt64, changes: UInt32, key: UInt64, node: UInt32)
-        private var items: [Item] = []
-        var isEmpty: Bool { items.isEmpty }
-
-        @inline(__always)
-        private static func less(_ a: Item, _ b: Item) -> Bool {
-            if a.cost != b.cost { return a.cost < b.cost }
-            if a.changes != b.changes { return a.changes < b.changes }
-            return a.key != b.key ? a.key < b.key : a.node < b.node
-        }
-
-        mutating func push(_ cost: UInt64, _ changes: UInt32, _ key: UInt64, _ node: UInt32) {
-            items.append((cost, changes, key, node))
-            var i = items.count - 1
-            while i > 0 {
-                let parent = (i - 1) / 2
-                guard Self.less(items[i], items[parent]) else { break }
-                items.swapAt(i, parent)
-                i = parent
-            }
-        }
-
-        mutating func pop() -> Item? {
-            guard let top = items.first else { return nil }
-            let last = items.removeLast()
-            if !items.isEmpty {
-                items[0] = last
-                var i = 0
-                while true {
-                    let l = 2 * i + 1, r = l + 1
-                    var smallest = i
-                    if l < items.count, Self.less(items[l], items[smallest]) { smallest = l }
-                    if r < items.count, Self.less(items[r], items[smallest]) { smallest = r }
-                    if smallest == i { break }
-                    items.swapAt(i, smallest)
-                    i = smallest
-                }
-            }
-            return top
-        }
-    }
-
-    /// Why this test has no tie order to pin: `NodeItem.precedes` compares every
-    /// stored field (cost, changes, key, node), so two items that neither precede
-    /// the other are equal in all four fields, that is the same value, and which of
-    /// them pops first cannot be observed. `nodeItemOrderingIsTotal` proves that
-    /// property on the production comparator, so a future field left out of
-    /// `precedes` (which would make real ties possible) fails there and must then
-    /// get a tie-order test here.
-    @Test func nodeHeapPopsIdentically() {
-        for seed in Self.seeds {
-            var g = SplitMix64(state: seed ^ 0x5A5A)
-            var legacy = LegacyNodeHeap()
-            var shared = BinaryMinHeap<NodeItem>()
-            for isPush in Self.script(seed: seed) {
-                if isPush {
-                    // Tiny ranges on every field, including duplicate whole items.
-                    let cost = UInt64(g.below(3)), changes = UInt32(g.below(3))
-                    let key = UInt64(g.below(3)), node = UInt32(g.below(4))
-                    legacy.push(cost, changes, key, node)
-                    shared.push(NodeItem(cost: cost, changes: changes, key: key, node: node))
-                } else {
-                    let a = legacy.pop(), b = shared.pop()
-                    #expect(a != nil && a?.cost == b?.cost && a?.changes == b?.changes
-                            && a?.key == b?.key && a?.node == b?.node,
-                            "seed \(seed): pop diverged")
-                }
-            }
-            #expect(legacy.isEmpty && shared.isEmpty)
-        }
-    }
-
-    /// Every pair of the small field ranges: exactly one of "a pops first",
-    /// "b pops first", "a and b are the same value" holds for the production
-    /// `NodeItem.precedes`, and it agrees with the frozen legacy ordering.
-    @Test func nodeItemOrderingIsTotal() {
-        var all: [NodeItem] = []
-        for cost in 0..<3 { for changes in 0..<3 { for key in 0..<3 { for node in 0..<3 {
-            all.append(NodeItem(cost: UInt64(cost), changes: UInt32(changes), key: UInt64(key), node: UInt32(node)))
-        } } } }
-        for a in all {
-            for b in all {
-                let same = a.cost == b.cost && a.changes == b.changes && a.key == b.key && a.node == b.node
-                let ab = a.precedes(b), ba = b.precedes(a)
-                #expect((ab ? 1 : 0) + (ba ? 1 : 0) + (same ? 1 : 0) == 1, "not a strict total order")
-                let legacy = (a.cost, a.changes, a.key, a.node) < (b.cost, b.changes, b.key, b.node)
-                #expect(ab == legacy, "NodeItem.precedes left the (cost, changes, key, node) order")
-            }
-        }
-    }
 
     // MARK: Local journey search — verbatim legacy heap
 
@@ -392,7 +299,7 @@ struct RegressionGuardBinaryHeap {
 
     @Test func replacedFilesUseTheSharedHeapAndCarryNoSecondOne() {
         let files = ["Routing/RouteSolver.swift", "Statistics/Statistics.swift",
-                     "Topology/RailTopologyRouter.swift", "Routing/LocalJourneySearch.swift"]
+                     "Routing/LocalJourneySearch.swift"]
         for file in files {
             let text = SourceFiles.textRecording(file, relativeTo: SourceFiles.railCoreSources)
             #expect(!text.isEmpty, "\(file) not readable")
@@ -414,12 +321,12 @@ struct RegressionGuardBinaryHeap {
         let conformance = ": " + "HeapOrdered {"
         #expect(!own.contains(conformance), "declare no HeapOrdered type in the guard; use the production ones")
         for type in ["BinaryMinHeap<RouteSolver.Item>", "BinaryMinHeap<RouteSolver.StationGroupIndex>",
-                     "BinaryMinHeap<Statistics.CorridorHeapItem>", "BinaryMinHeap<NodeItem>",
+                     "BinaryMinHeap<Statistics.CorridorHeapItem>",
                      "BinaryMinHeap<LocalJourneySearch.Entry>"] {
             #expect(own.contains(type), "the guard no longer exercises \(type)")
         }
-        // Every HeapOrdered type in RailCore is one of the five exercised above.
-        let known: Set<String> = ["Item", "StationGroupIndex", "CorridorHeapItem", "NodeItem", "Entry"]
+        // Every HeapOrdered type in RailCore is one of the four exercised above.
+        let known: Set<String> = ["Item", "StationGroupIndex", "CorridorHeapItem", "Entry"]
         let root = SourceFiles.railCoreSources
         let files = try #require(FileManager.default.enumerator(atPath: root.path)).compactMap { $0 as? String }
             .filter { $0.hasSuffix(".swift") }

@@ -156,24 +156,4 @@ public enum DisplayLiteralSpans {
         }
         return true
     }
-
-    /// The witnesses must match this exact representation, including its packing/datum.
-    public static func projected(
-        _ spans: [Span], coordinates: [Coordinate], project: (Coordinate) -> ContinuousStroke.Point
-    ) -> [ContinuousStroke.LiteralSpan] {
-        let valid = spans.filter { span in
-            let index = span.edgeIndex
-            return (span.mode == nil || span.mode == "source-corners-v1") && coordinates.count >= 6 && index >= 2 && index < coordinates.count - 3
-                && span.witnesses.count == 4 && uniquelyOwned(span.witnesses, in: [coordinates])
-                && Array(coordinates[(index - 1)...(index + 2)]) == span.witnesses
-                && pairOccurrences(span.witnesses[1], span.witnesses[2], in: [coordinates]) == 1
-        }
-        return valid.enumerated().compactMap { index, span in
-            guard !valid.enumerated().contains(where: { other, candidate in
-                other != index && abs(candidate.edgeIndex - span.edgeIndex) <= 3
-            }) else { return nil }
-            return ContinuousStroke.LiteralSpan(edgeIndex: span.edgeIndex,
-                                                witnesses: span.witnesses.map(project), mode: span.mode)
-        }
-    }
 }

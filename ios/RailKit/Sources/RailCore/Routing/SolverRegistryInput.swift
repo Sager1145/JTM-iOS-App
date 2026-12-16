@@ -17,38 +17,13 @@ public enum SolverRegistryInput {
         return region.isEmpty ? nil : region
     }
 
-    public enum Availability: Sendable {
-        case ready(RegistryIdentity)
-        case pending
-        case unavailable
-    }
-
-    public static func availability(region: String) -> Availability {
-        switch RegistryIdentityLookup.phase(forRegion: region) {
-        case .ready(let identity): return .ready(identity)
-        case .pending: return .pending
-        case .unavailable: return .unavailable
-        }
+    public static func availability(region: String) -> RegistryPhase {
+        RegistryIdentityLookup.phase(forRegion: region)
     }
 
     public static func installedIdentity(region: String) -> RegistryIdentity? {
         if case .ready(let identity) = availability(region: region) { return identity }
         return nil
-    }
-
-    /// Waits for a pending preload, then returns the ready identity. Absent stays nil.
-    public static func awaitReady(region: String) async -> RegistryIdentity? {
-        await RegistryIdentityLookup.waitUntilSettled(region: region)
-        return installedIdentity(region: region)
-    }
-
-    public static func recordedOperatorIDs(operatorID: String?, operatorIDs: [String]) -> [String] {
-        var ids: [String] = []
-        if let operatorID, !operatorID.isEmpty { ids.append(operatorID) }
-        for identifier in operatorIDs where !identifier.isEmpty && !ids.contains(identifier) {
-            ids.append(identifier)
-        }
-        return ids
     }
 
     /// Package names on `edge.operator`. A stored spelling converts to an
@@ -86,39 +61,6 @@ public enum SolverRegistryInput {
         return names
     }
 
-    /// Features whose own source code is one of `codes`. A group-key hit for
-    /// another company's code is not a sibling.
-    public static func featureIndices(owning codes: [String], in stations: Stations.Index) -> [Int] {
-        let wanted = Set(codes.map {
-            StationCodeAliases.canonical($0.trimmingCharacters(in: .whitespacesAndNewlines))
-        }.filter { !$0.isEmpty })
-        guard !wanted.isEmpty else { return [] }
-        var seen = Set<Int>()
-        var indices: [Int] = []
-        for code in wanted {
-            for index in stations.featureIndices(matchingTrimmedCodeOrGroup: code) {
-                guard seen.insert(index).inserted else { continue }
-                let featureCode = Stations.stationCode(stations.features[index]).map {
-                    StationCodeAliases.canonical($0.trimmingCharacters(in: .whitespacesAndNewlines))
-                } ?? ""
-                guard wanted.contains(featureCode) else { continue }
-                indices.append(index)
-            }
-        }
-        return indices.sorted()
-    }
-
-    /// Nil when no lookup is installed. Empty when the id cannot be solved.
-    public static func endpointIndices(
-        stationID: String?, region: String, stations: Stations.Index
-    ) -> [Int]? {
-        guard let identity = installedIdentity(region: region) else { return nil }
-        guard let stationID, !stationID.isEmpty else { return [] }
-        let codes = identity.codes(of: stationID)
-        guard !codes.isEmpty else { return [] }
-        return featureIndices(owning: codes, in: stations)
-    }
-
     public static func solveInputCodes(stops: [Stop], region: String) -> [String] {
         switch availability(region: region) {
         case .pending, .unavailable:
@@ -153,67 +95,6 @@ public enum SolverRegistryInput {
         return stops.reduce(into: 0) { count, stop in
             if let identifier = stop.stationID, !identity.codes(of: identifier).isEmpty { count += 1 }
         }
-    }
-
-    /// Section-walk code. No lookup: `eligibility.stationCode`. Lookup: a code
-    /// in `codes(of:)`, or nil when the id is missing.
-    public static func graphStationCode(
-        stationID: String?, rawCode: String?, region: String,
-        eligibility: StationRouteEligibility?
-    ) -> String? {
-        switch availability(region: region) {
-        case .pending:
-            return nil
-        case .unavailable:
-            guard RegistryIdentityLookup.lookupInstalled else {
-                return eligibility?.stationCode(rawCode)
-            }
-            return nil
-        case .ready(let identity):
-            return graphStationCode(
-                stationID: stationID, rawCode: rawCode, identity: identity, eligibility: eligibility)
-        }
-    }
-
-    private static func graphStationCode(
-        stationID: String?, rawCode: String?, identity: RegistryIdentity,
-        eligibility: StationRouteEligibility?
-    ) -> String? {
-        guard let stationID, !stationID.isEmpty else { return nil }
-        let owned = identity.codes(of: stationID)
-        guard !owned.isEmpty else { return nil }
-        let ownedSet = Set(owned.map { StationCodeAliases.canonical($0) })
-        if let eligibility {
-            for code in owned {
-                guard let translated = eligibility.stationCode(code) else { continue }
-                let canonical = StationCodeAliases.canonical(translated)
-                if ownedSet.contains(canonical) || owned.contains(translated) { return translated }
-            }
-            return nil
-        }
-        return owned.first { ownedSet.contains(StationCodeAliases.canonical($0)) }
-    }
-
-    /// Hint path keeps a raw code when eligibility cannot translate it and no
-    /// lookup is installed. An installed lookup does not.
-    public static func hintedGraphStationCode(
-        stationID: String?, rawCode: String?, region: String,
-        eligibility: StationRouteEligibility?
-    ) -> String? {
-        switch availability(region: region) {
-        case .pending:
-            return nil
-        case .unavailable:
-            guard RegistryIdentityLookup.lookupInstalled else {
-                guard let eligibility else { return rawCode }
-                return eligibility.stationCode(rawCode) ?? rawCode
-            }
-            return nil
-        case .ready:
-            break
-        }
-        return graphStationCode(
-            stationID: stationID, rawCode: rawCode, region: region, eligibility: eligibility)
     }
 
     public static func persistedHopCode(

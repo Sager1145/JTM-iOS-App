@@ -15,91 +15,11 @@ struct RegressionGuardMapLock {
         return source[from.lowerBound..<to.lowerBound]
     }
 
-    @Test func touchDownCancelsPreparationOnlyThroughTheGate() throws {
-        let began = try Self.body(
-            Self.coordinator, from: "case .began:", to: "case .ended, .cancelled, .failed:")
-        #expect(began.contains("GeometryPreparationGate.cancelsOnTouchDown("))
-        let outside = began.replacingOccurrences(
-            of: "GeometryPreparationGate.cancelsOnTouchDown(", with: "")
-        let gateRange = try #require(began.range(of: "cancelsOnTouchDown("))
-        let before = began[began.startIndex..<gateRange.lowerBound]
-        #expect(!before.contains("cancelGeometryPreparation()"))
-        #expect(!outside.isEmpty)
-    }
-
     @Test func cameraMovesNeverCancelAPreparation() throws {
         let handler = try Self.body(
             Self.coordinator, from: "func mapViewDidChangeVisibleRegion(",
             to: "scheduleCameraRebuild(on: mapView)")
         #expect(!handler.contains("cancelGeometryPreparation()"))
-        let prepare = try Self.body(
-            Self.coordinator, from: "let temporalContext = networkTemporalContext",
-            to: "geometryPreparation = Task")
-        // Round 7: the one cancel is the gate's, for an in-flight preparation
-        // whose rect no longer covers the view (never for a camera move alone).
-        #expect(prepare.components(separatedBy: "cancelGeometryPreparation()").count - 1 == 1)
-        #expect(prepare.contains("if gate.cancelInFlight { cancelGeometryPreparation() }"))
-    }
-
-    @Test func ridesOnlyPublishUpdatesTheOverlayProbe() throws {
-        let publish = try Self.body(
-            Self.coordinator, from: "private func publishRidesOnlyUpdate(",
-            to: "DispatchQueue.main.async { [onRender] in onRender(stats) }")
-        #expect(publish.contains("MapRenderProbe.rideOverlays = rideOverlays"))
-    }
-
-    @Test func cameraChangeLoadsAndSwapsWhileMoving() throws {
-        let handler = try Self.body(
-            Self.coordinator, from: "cancelNeighbourPrebuildIfWantedSetMoved(zoom: zoom)",
-            to: "scheduleCameraRebuild(on: mapView)")
-        #expect(handler.contains("swapGeometryDuringGestureIfReady("))
-        #expect(handler.contains("runMovingLoadPass("))
-    }
-
-    @Test func heldJointsAreResolvedWhileMovingAndRefreshedOnSettle() throws {
-        #expect(Self.coordinator.contains("strokeStability.resolve(current:"))
-        #expect(Self.coordinator.contains("moving: isManipulating"))
-        let settle = try Self.body(
-            Self.coordinator, from: "if !self.heldJointLineIDs.isEmpty {",
-            to: "invalidateGeometry()")
-        #expect(settle.contains("refreshLineInputs()"))
-    }
-
-    @Test func refreshingLineInputsCancelsTheNeighbourPrebuild() throws {
-        let refresh = try Self.body(
-            Self.coordinator, from: "private func refreshLineInputs(",
-            to: "var trueGenerations")
-        #expect(refresh.contains("cancelNeighbourPrebuild()"))
-    }
-
-    @Test func aPrebuildOfTheRequestedFrameIsAdoptedAndInstalledOnLanding() throws {
-        // The wanted-set check keeps the level the camera reached.
-        let moved = try Self.body(
-            Self.coordinator, from: "private func cancelNeighbourPrebuildIfWantedSetMoved(",
-            to: "/// While idle, builds ONE neighbour")
-        #expect(moved.contains("GeometryZoomLevels.keepsNeighbourPrebuild("))
-        // The foreground request adopts instead of cancelling, and returns
-        // before the unconditional cancel.
-        let prepare = try Self.body(
-            Self.coordinator, from: "let gate = GeometryPreparationGate.decide(",
-            to: "guard gate.start else { return false }")
-        let adopt = try #require(prepare.range(of: "if gate.adoptPrebuild {"))
-        let cancel = try #require(prepare.range(of: "cancelNeighbourPrebuild()"))
-        #expect(adopt.lowerBound < cancel.lowerBound)
-        #expect(prepare.contains("prebuildKey: neighbourPrebuildKey"))
-        // The prebuild's landing rebuilds, only behind the adoption check.
-        let landing = try Self.body(
-            Self.coordinator, from: "_ = self.networkGeometry.storePrepared(prepared, key: key)",
-            to: "private func prepareNetworkGeometry(")
-        let check = try #require(landing.range(of: "self.adoptedPrebuildKey == key"))
-        let rebuild = try #require(landing.range(of: "self.rebuild(on: mapView)"))
-        #expect(check.lowerBound < rebuild.lowerBound)
-        // Every exit releases an adoption.
-        let task = try Self.body(
-            Self.coordinator, from: "neighbourPrebuild = Task { @MainActor",
-            to: "for level in target.levels {")
-        #expect(task.contains("defer {"))
-        #expect(task.contains("releaseAdoptedPrebuild()"))
     }
 
     @Test func matchingSignpostsSeparateWaitingFromWorkAndApply() throws {
@@ -112,44 +32,6 @@ struct RegressionGuardMapLock {
         #expect(work.contains("RailSignpost.map.end(\"map.matching.work\""))
         #expect(Self.coordinator.contains("RailSignpost.map.begin(\"map.matching.apply\")"))
         #expect(Self.coordinator.contains("RailSignpost.map.end(\"map.matching.apply\""))
-    }
-
-    @Test func theIdlePrebuildUsesTheRectTheNextLevelWillUse() throws {
-        let prebuild = try Self.body(
-            Self.coordinator, from: "private func scheduleNeighbourPrebuild(",
-            to: "neighbourPrebuild = Task")
-        #expect(prebuild.contains("GeometryZoomLevels.prebuildVisibleRect("))
-        #expect(prebuild.contains(".union(networkBuildState.builtRect)"))
-    }
-
-    @Test func theLineSetSwapRunsOffTheMainActorAndInstallsInOneTurn() throws {
-        // No junction index work on the coordinator any more; the worker does it.
-        #expect(!Self.coordinator.contains("junctionIndex.update("))
-        #expect(Self.coordinator.contains("\"map.lineSwap.compute\""))
-        let compute = try Self.body(
-            Self.coordinator, from: "private static func computeLineSwap(",
-            to: "private func swapInput(")
-        #expect(compute.contains("input.state.advanced(to: junctionLines)"))
-        #expect(compute.contains("Task.isCancelled"))
-        // Installing is one turn: no suspension point anywhere in it.
-        let apply = try Self.body(
-            Self.coordinator, from: "private func applyLineSwap(",
-            to: "/// Revalidate only the inputs a line build actually reads.")
-        #expect(!apply.contains("await "))
-        #expect(!apply.contains("Task {"))
-        let order = ["lines = result.lines", "junctionState = result.state",
-                     "linesGeneration += 1", "retainDisplayChains(", "invalidateNetworkTemporalGeometry(",
-                     "refreshLineInputs(newTruth: result.inputs)"]
-        var cursor = apply.startIndex
-        for needle in order {
-            let found = try #require(apply.range(of: needle, range: cursor..<apply.endIndex), "\(needle)")
-            cursor = found.upperBound
-        }
-        // A landed result is held during a gesture and installed when it ends.
-        #expect(Self.coordinator.contains("duringGesture: isManipulating"))
-        let settle = try Self.body(
-            Self.coordinator, from: "private func scheduleCameraRebuild(", to: "var preservesCameraDuringResize")
-        #expect(settle.contains("self.applyHeldLineSwap()"))
     }
 
     @Test func theCameraSettleDefersMarkersToTheNextRunLoopTurn() throws {
@@ -191,47 +73,19 @@ struct RegressionGuardMapLock {
             .contains("stationCodeRegions.value(for: code)"))
     }
 
-    @Test func updateStagesLineSetsInsteadOfInstallingThemExceptOnAnEraChange() throws {
+    @Test func updateAppliesLineSetsDirectlyAndReportsOnlyOnFilterChange() throws {
         let update = try Self.body(
             Self.coordinator, from: "let swapChanged = linesChanged || stationsChanged",
             to: "let selectedRide = rides.first")
         #expect(update.contains("let appliesSwapNow = swapChanged && networkFilterChanged"))
-        #expect(update.contains("lineSwapSchedule.appliedSynchronously()"))
-        #expect(update.contains("stageLineSwap(lines: lines, stations: stations)"))
-        #expect(!update.contains("self.lines = lines"))
-        // The plan reports line changes only when they were installed here.
+        #expect(update.contains("applyDirectLineSet(lines: lines, stations: stations)"))
+        // The plan reports line changes only on the filter-change pass.
         #expect(Self.coordinator.contains("linesChanged: linesChanged && appliesSwapNow"))
-        // Incoming data is compared against the newest staged set.
-        #expect(Self.coordinator.contains("pendingLineSwap?.lines ?? self.lines"))
-    }
-
-    @Test func reviewFixesStayInPlace() throws {
-        // A running or adopted prebuild is not restarted by the camera moving.
-        let prebuild = try Self.body(
-            Self.coordinator, from: "private func scheduleNeighbourPrebuild(", to: "neighbourPrebuild = Task")
-        #expect(prebuild.contains("guard adoptedPrebuildKey == nil else { return }"))
-        #expect(prebuild.contains("GeometryZoomLevels.prebuildStillCovers("))
-        // A swap held during a gesture is applied by the settle rebuild.
-        let landing = try Self.body(
-            Self.coordinator, from: "private func landLineSwap(", to: "private func applyHeldLineSwap(")
-        let hold = try #require(landing.range(of: "case .hold:"))
-        #expect(landing[hold.upperBound...].contains("rebuildDeferredByGesture = true"))
-        // Arriving chains are admitted before the worker joins them.
-        let start = try Self.body(
-            Self.coordinator, from: "private func startLineSwap(", to: "private func landLineSwap(")
-        #expect(start.contains("admitDisplayChains("))
-        // Tear-down makes an in-flight result stale.
-        let tear = try Self.body(
-            Self.coordinator, from: "lineSwapTask?.cancel()\n                lineSwapTask = nil\n                heldLineSwap = nil",
-            to: "memoryReliefTask?.cancel()")
-        #expect(tear.contains("lineSwapSchedule.appliedSynchronously()"))
     }
 
     @Test func overlaysDrawReportAndSwapWaitsForDraw() {
         #expect(Self.coordinator.contains("DrawReportingMultiPolylineRenderer("))
         #expect(Self.rendering.contains("hasDrawn(forKey:"))
-        #expect(Self.rendering.contains("AddOnlyBatchLedger<PolylineItem>"))
-        #expect(Self.rendering.contains("buildRect: area"))
     }
 
     @Test func replacedNetworkOverlaysHandOffAsOneGroup() throws {
@@ -249,13 +103,7 @@ struct RegressionGuardMapLock {
         #expect(!Self.rendering.contains("frameCapacity"))
     }
 
-    @Test func idlePrebuildBuildsOneNeighbourUnderTheCapAndMemoryWarningDropsFrames() throws {
-        let prebuild = try Self.body(
-            Self.coordinator, from: "private func scheduleNeighbourPrebuild(",
-            to: "neighbourPrebuild = Task")
-        #expect(prebuild.contains("networkGeometry.hasRoomToPrebuild"))
-        #expect(prebuild.contains("GeometryZoomLevels.prebuildNeighbour("))
-        #expect(!prebuild.contains("neighbourLevels(of: installed)"))
+    @Test func memoryWarningDropsFrames() {
         #expect(Self.coordinator.contains("didReceiveMemoryWarningNotification"))
         #expect(Self.coordinator.contains("networkGeometry.dropNonCurrentFrames()"))
     }
@@ -283,19 +131,18 @@ struct RegressionGuardMapLock {
         #expect(settle.contains("fullPass: true"))
         let build = try Self.body(
             Self.coordinator, from: "private func buildMarkers(",
-            to: "private static let allRideStationsID")
+            to: "/// A rect that contains every record the marker cull below can keep:")
         #expect(build.contains("if !isLabelPass { markerPassDebt.noteFullPassRan() }"))
     }
 
     @Test func markerPassesQueryTheVisibleRectThroughGrids() throws {
         let build = try Self.body(
             Self.coordinator, from: "private func buildMarkers(",
-            to: "private static let allRideStationsID")
+            to: "/// A rect that contains every record the marker cull below can keep:")
         #expect(build.contains("deckRecords.grid.indices("))
-        #expect(build.contains("setup.stationGrid.indices("))
         #expect(!build.contains("stations.compactMap"))
         #expect(!build.contains("for item in drawn {"))
-        let setup = SourceFiles.textRecording("RailMap/Map/RideIncrementalUpdate.swift")
+        let setup = SourceFiles.textRecording("RailMap/Map/MapRideMarkers.swift")
         #expect(setup.contains("SpatialGrid("))
     }
 
@@ -306,25 +153,9 @@ struct RegressionGuardMapLock {
         #expect(labels.contains("func invalidateGeometry(forRides"))
     }
 
-    @Test func missingGeometryWorkReusesTheLinesByIDMap() throws {
-        let work = try Self.body(
-            Self.coordinator, from: "private func missingGeometryWork(",
-            to: "private func linesByID()")
-        #expect(work.contains("linesByID()"))
-        #expect(!work.contains("Dictionary(lines.map"))
-    }
-
-    @Test func touchDownCancelOwesARebuild() throws {
-        let began = try Self.body(
-            Self.coordinator, from: "case .began:", to: "case .ended, .cancelled, .failed:")
-        let cancel = try #require(began.range(of: "cancelGeometryPreparation()"))
-        let before = began[began.startIndex..<cancel.lowerBound]
-        #expect(before.contains("rebuildDeferredByGesture = true"))
-    }
-
     @Test func matchingCompletionNeverRebuildsUnconditionally() throws {
         let completion = try Self.body(
-            Self.coordinator, from: "self.pendingStrokeRefs = (revision, results, inputs)",
+            Self.coordinator, from: "self.pendingStrokeRefs = (revision, results)",
             to: "self.runOwedStrokeMatching()\n                }\n            }")
         #expect(completion.contains("applyMatchesIncrementally(on:"))
         #expect(!completion.contains("invalidateZoomBucket()"))
@@ -333,18 +164,11 @@ struct RegressionGuardMapLock {
             .contains("if !self.applyMatchesIncrementally"))
     }
 
-    @Test func newRidesWithMissingLinesNeverFallBackToAFullRebuild() throws {
-        let update = try Self.body(
-            Self.coordinator, from: "private func updateRides(", to: "private func prepareArrivalStrokes(")
-        #expect(update.contains("prepareArrivalStrokes("))
-        #expect(!update.contains("Polylines are built on a worker only from a full"))
-    }
-
     private static var interaction: String { SourceFiles.textRecording("RailMap/Map/MapInteractionCoordinator.swift") }
 
     @Test func tapSnapshotNeverDoesGeometryMathsOnMain() throws {
         let strokes = try Self.body(
-            Self.coordinator, from: "private func drawnStrokes(", to: "private func retainRidePolylines(")
+            Self.coordinator, from: "private func drawnStrokes(", to: "private func applyDirectLineSet(")
         #expect(!strokes.contains("parallelLaneCoordinates"))
         #expect(!strokes.contains("builtStrokeCoordinates"))
         #expect(!strokes.contains("drawnCoordinates("))
@@ -369,30 +193,10 @@ struct RegressionGuardMapLock {
         #expect(install.contains("interaction.invalidateRideGeometry()"))
     }
 
-    @Test func arrivalStrokesRecordEmptyResultsAgainstTheirFrame() throws {
-        let arrival = try Self.body(
-            Self.coordinator, from: "private func prepareArrivalStrokes(",
-            to: "private var arrivalStrokePreparation:")
-        #expect(arrival.contains("rideStrokeEmptyFrameKey = strokeFrame.key"))
-        #expect(arrival.contains("arrivalStrokePreparationID == requestID"))
-        let reset = try Self.body(
-            Self.coordinator, from: "private func resetRideStrokeCaches()", to: "/// The worker requests")
-        #expect(reset.contains("arrivalStrokePreparationID = UUID()"))
-    }
-
     @Test func tripDotsStayAnnotationsWhileVoiceOverRuns() {
         #expect(Self.coordinator.contains("!hasSelection && !UIAccessibility.isVoiceOverRunning"))
         #expect(Self.coordinator.contains("UIAccessibility.voiceOverStatusDidChangeNotification"))
         #expect(!Self.coordinator.contains("drawsInOverlay: !hasSelection"))
-    }
-
-    @Test func onlyTheLevelSwapDefersTheMarkerPass() throws {
-        let swap = try Self.body(
-            Self.coordinator, from: "noteRebuildTrigger(.levelSwapped)", to: "private var lastGestureSwapAttempt")
-        #expect(swap.contains("deferMarkers: true"))
-        let extend = try Self.body(
-            Self.coordinator, from: "noteRebuildTrigger(.movingExtended)", to: "// MARK: neighbour prebuild")
-        #expect(!extend.contains("deferMarkers: true"))
     }
 
     @Test func theDebtPassRestylesBeforeTheFullLabelPass() throws {
@@ -404,7 +208,7 @@ struct RegressionGuardMapLock {
     }
 
     @Test func stallAttributionSignpostsExist() throws {
-        for name in ["map.markers.phase", "map.restyle", "map.lineSwap.apply", "map.geometry.request",
+        for name in ["map.markers.phase", "map.restyle",
                      "map.regionTick", "map.cameraSettled"] {
             #expect(Self.coordinator.contains("\"\(name)\""), "\(name)")
         }

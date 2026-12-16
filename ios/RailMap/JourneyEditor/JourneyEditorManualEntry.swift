@@ -25,37 +25,61 @@ struct MissingTripDetails: Equatable {
     var platformCount: Int { (departurePlatform ? 1 : 0) + (arrivalPlatform ? 1 : 0) + otherPlatforms }
 }
 
-/// A platform badge that opens a number pad in place: one tap to open,
-/// one tap to choose. No screen per stop.
+/// Platform entry uses the same navigation column as station selection.
 struct PlatformEntryBadge: View {
     @Environment(AppLocalization.self) private var localization
     @Binding var platform: Int?
     let identifier: String
-    @State private var showsPad = false
+    @Environment(\.platformEntry) private var openPlatform
 
     var body: some View {
         Button {
-            showsPad = true
+            openPlatform?($platform)
         } label: {
             Text(platform.map { localization.text(
                 "ios.detail.platformValue", params: ["number": .number(Double($0))]) }
                 ?? localization.text("ios.newTrip.platformAdd", fallback: "+ Platform"))
                 .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(platform == nil ? Color.accentColor : Color.primary)
+                .foregroundStyle(platform == nil ? RailPalette.accent : Color.primary)
                 .padding(.horizontal, RailSpacing.s8)
                 .padding(.vertical, RailSpacing.s4)
                 .background(
-                    platform == nil ? Color.accentColor.opacity(0.12) : Color(.tertiarySystemFill),
+                    platform == nil ? RailPalette.accent.opacity(0.12) : RailPalette.control,
                     in: Capsule())
                 .frame(minHeight: RailSize.touch)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .accessibilityIdentifier(identifier)
-        .popover(isPresented: $showsPad) {
-            PlatformPad(platform: $platform) { showsPad = false }
-                .presentationCompactAdaptation(.popover)
-        }
+    }
+}
+
+private struct PlatformEntryKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (Binding<Int?>) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var platformEntry: (@MainActor @Sendable (Binding<Int?>) -> Void)? {
+        get { self[PlatformEntryKey.self] }
+        set { self[PlatformEntryKey.self] = newValue }
+    }
+}
+
+struct PlatformEntryNavigation: ViewModifier {
+    @Environment(AppLocalization.self) private var localization
+    @State private var target: Binding<Int?>?
+    func body(content: Content) -> some View {
+        content
+            .environment(\.platformEntry, { target = $0 })
+            .navigationDestination(isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } })) {
+                if let target {
+                    ScrollView {
+                        PlatformPad(platform: target) { self.target = nil }.frame(maxWidth: .infinity)
+                    }
+                    .navigationTitle(localization.text("ios.newTrip.platforms"))
+                    .railInlineNavigation()
+                }
+            }
     }
 }
 
@@ -87,11 +111,11 @@ private struct PlatformPad: View {
                             .font(.body.monospacedDigit())
                             .frame(minWidth: RailSize.touch, minHeight: RailSize.touch)
                             .background(
-                                platform == number ? Color.accentColor : Color(.tertiarySystemFill),
+                                platform == number ? RailPalette.accent : RailPalette.control,
                                 in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
                             .foregroundStyle(platform == number ? Color.white : Color.primary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RailPressStyle())
                     .accessibilityIdentifier("platformPadKey-\(number)")
                 }
             }
@@ -168,7 +192,7 @@ struct VehiclePickerView: View {
             }
         }
         .navigationTitle(localization.text("ios.editor.vehicleType"))
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
         .onAppear { typed = vehicleType ?? "" }
     }
 

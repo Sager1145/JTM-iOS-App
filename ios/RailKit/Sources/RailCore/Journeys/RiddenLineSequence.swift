@@ -19,6 +19,17 @@ public struct RiddenLineSequence: Equatable, Sendable {
         public var lineID: String?
         public var name: String
         public var operatorName: String?
+        public var shared: [Line] = []
+
+        static func resolved(_ id: String, shared: [String], databaseName: (String) -> String?) -> Line {
+            func member(_ key: String) -> Line {
+                let parts = PackTextSimilarity.parseLineKey(key)
+                return Line(lineID: key, name: databaseName(key) ?? parts.name, operatorName: parts.operatorToken)
+            }
+            var primary = member(id)
+            primary.shared = shared.map(member)
+            return primary
+        }
 
         public init(lineID: String?, name: String, operatorName: String?) {
             self.lineID = lineID
@@ -122,11 +133,10 @@ public struct RiddenLineSequence: Equatable, Sendable {
     public init(
         train: Train,
         sections: [RouteSection]? = nil,
-        selections: [Int: RideRouteResolution.PhysicalRouteSelection] = [:],
         drawnSections: Set<Int> = [],
-        gaps: [RideRouteResolution.PhysicalGap] = [],
         geometryLines: [Int: [Statistics.TraversedLine]] = [:],
         solveSettled: Bool = false,
+        solvedPieces: [Int: [(line: Line, startStation: String?)]] = [:],
         continuations: Continuations? = RiddenLineSequence.bundledContinuations,
         stationName: ((String) -> String?)? = nil
     ) {
@@ -187,49 +197,9 @@ public struct RiddenLineSequence: Equatable, Sendable {
                         startStation: nil)
             }
         }
-        func selectedPieces(_ selection: RideRouteResolution.PhysicalRouteSelection)
-            -> [(line: Line, startStation: String?)] {
-            func line(_ id: String) -> Line {
-                if let known = selection.lines.first(where: { $0.lineID == id }) {
-                    return Line(lineID: id, name: known.name, operatorName: known.operatorName)
-                }
-                return Line(lineID: id, name: id, operatorName: nil)
-            }
-            guard !selection.intervals.isEmpty else {
-                return selection.lines.map { (line: line($0.lineID), startStation: nil) }
-            }
-            var pieces: [(line: Line, startStation: String?)] = []
-            var current: String? = selection.fromStationCode
-            var previousPair: (String, String)?
-            for interval in selection.intervals {
-                let id = interval.lineID.isEmpty
-                    ? RailIntervalCodes.lineID(ofIntervalCode: interval.code) ?? interval.code : interval.lineID
-                let pair = RailIntervalCodes.stationCodes(ofIntervalCode: interval.code)
-                // The shared station of the previous and this interval; the
-                // walked position settles a two-station loop.
-                var start: String?
-                if let pair, let previousPair {
-                    let shared = Set([pair.0, pair.1]).intersection([previousPair.0, previousPair.1])
-                    if shared.count == 1 { start = shared.first }
-                    else if let current, shared.contains(current) { start = current }
-                } else {
-                    start = current
-                }
-                if pieces.last?.line.lineID != id { pieces.append((line: line(id), startStation: start)) }
-                if let pair {
-                    let from = start ?? current
-                    current = from == pair.0 ? pair.1 : from == pair.1 ? pair.0 : nil
-                } else {
-                    current = nil
-                }
-                previousPair = pair
-            }
-            return pieces
-        }
 
-        let unproven = Set(gaps.lazy.filter(\.isUnproven).map(\.segmentIndex))
-        let uncertified = RideRouteResolution.PhysicalGap.uncertifiedSections(gaps)
-        let ordinaryService = !TrainServiceBranding.usesDetectedLines(train)
+        let ordinaryService = !drawnSections.isEmpty && !geometryLines.isEmpty
+            && !TrainServiceBranding.usesDetectedLines(train)
         let fallbackStatus: Status = solveSettled ? .unresolved : .pending
 
         var built: [Section] = routeSections.enumerated().map { index, route in
@@ -248,14 +218,10 @@ public struct RiddenLineSequence: Equatable, Sendable {
             if train.requiresRouteConfirmation {
                 section.status = .pending
                 return section
-            } else if unproven.contains(index) {
-                section.status = .unproven
-                encoded = encode(recorded)
-                section.source = encoded.runs.isEmpty ? .none : .recorded
-            } else if let selection = selections[index] {
-                section.status = .resolved(certified: !uncertified.contains(index))
+            } else if let pieces = solvedPieces[index], !pieces.isEmpty {
+                section.status = .resolved(certified: true)
                 section.source = .solved
-                encoded = encode(selectedPieces(selection))
+                encoded = encode(pieces)
             } else if drawnSections.contains(index), let lines = geometryLines[index], !lines.isEmpty {
                 section.status = .resolved(certified: false)
                 if ordinaryService && !recorded.isEmpty {
@@ -302,7 +268,7 @@ public struct RiddenLineSequence: Equatable, Sendable {
             let adjacent = built[position].sectionIndex == built[earlier].sectionIndex + 1
             let index = built[earlier].sectionIndex
             let route = routeSections.indices.contains(index) ? routeSections[index] : nil
-            let station = adjacent ? (selections[index]?.toStationCode ?? route?.toN02StationCode) : nil
+            let station = adjacent ? route?.toN02StationCode : nil
             var ending = last
             ending.lineID = built[earlier].tailLineID ?? last.lineID
             joins[built[position].sectionIndex] = boundary(
@@ -317,6 +283,7 @@ public struct RiddenLineSequence: Equatable, Sendable {
     /// Adjacent runs continue on the same line id, or on the same canonical
     /// name under the same operator.
     public static func continues(_ a: Line, _ b: Line) -> Bool {
+        guard a.shared == b.shared else { return false }
         if let left = a.lineID, let right = b.lineID, left == right { return true }
         return canonical(a.name) == canonical(b.name) && a.operatorName == b.operatorName
     }
@@ -351,40 +318,6 @@ public struct RiddenLineSequence: Equatable, Sendable {
             boundaries += section.boundaries
         }
         return (runs, boundaries)
-    }
-
-    // MARK: - Physical selections from drawn parts
-
-    /// One selection per section from drawn parts in part order: the first
-    /// part's selection, or the parts' distinct selections joined in order.
-    public static func selections(
-        _ parts: [(segmentIndex: Int, selection: RideRouteResolution.PhysicalRouteSelection?)]
-    ) -> [Int: RideRouteResolution.PhysicalRouteSelection] {
-        var distinct: [Int: [RideRouteResolution.PhysicalRouteSelection]] = [:]
-        for part in parts {
-            guard let selection = part.selection else { continue }
-            if !(distinct[part.segmentIndex] ?? []).contains(selection) {
-                distinct[part.segmentIndex, default: []].append(selection)
-            }
-        }
-        return distinct.compactMapValues { list in
-            guard let first = list.first, let last = list.last else { return nil }
-            guard list.count > 1 else { return first }
-            var lines: [ResolvedRailLine] = []
-            for line in list.flatMap(\.lines) {
-                if let index = lines.firstIndex(where: { $0.lineID == line.lineID }) {
-                    let previous = lines[index]
-                    lines[index] = ResolvedRailLine(lineID: previous.lineID, name: previous.name,
-                                                    operatorName: previous.operatorName, km: previous.km + line.km)
-                } else {
-                    lines.append(line)
-                }
-            }
-            return RideRouteResolution.PhysicalRouteSelection(
-                fromStationCode: first.fromStationCode, toStationCode: last.toStationCode,
-                intervals: list.flatMap(\.intervals), lines: lines, provenance: first.provenance,
-                databaseProvenance: first.databaseProvenance)
-        }
     }
 
     // MARK: - Through-service catalog
@@ -424,5 +357,132 @@ public struct RiddenLineSequence: Equatable, Sendable {
         }
         if lowered.hasPrefix("en") { return names["en"] }
         return names["ja"]
+    }
+}
+
+extension RiddenLineSequence {
+    /// Fill gaps in recorded line metadata without writing inferred constraints
+    /// back to the journey. Ref indices are local to this exact compiled trip.
+    public static func detected(
+        train: Train, trip: CompiledTrip?, lineIDs: [Int32: String],
+        stationName: ((String) -> String?)? = nil,
+        databaseName: (String) -> String? = { _ in nil }
+    ) -> Self {
+        let stops = train.stops
+        guard !train.requiresRouteConfirmation, stops.count >= 2 else { return Self(train: train) }
+        var sections = train.routeSections ?? []
+        if sections.isEmpty {
+            sections = zip(stops, stops.dropFirst()).map {
+                RouteSection(from: $0.name, to: $1.name, fromN02StationCode: $0.n02StationCode,
+                             toN02StationCode: $1.n02StationCode)
+            }
+        }
+        let mapping = RecordedRouteMapping(stops: stops, sections: sections)
+        // Retain physical boundaries even when the user hid the intermediate
+        // stations. The origin fixes direction for reversed and repeated walks.
+        if let legs = trip?.routeLegs {
+            var solved: [Int: [(line: Line, startStation: String?)]] = [:]
+            for leg in legs where leg.status == "ok" && leg.reason == nil && !leg.codes.isEmpty {
+                let start = leg.fromStopIndex, end = leg.toStopIndex
+                guard stops.indices.contains(start), stops.indices.contains(end), start < end,
+                      var current = leg.originCode ?? stops[start].n02StationCode else { continue }
+                let range = mapping?.sectionRange(fromStopIndex: start, toStopIndex: end) ?? start..<end
+                guard !range.isEmpty, range.upperBound <= sections.count else { continue }
+                var section = range.lowerBound
+                var walk: [Int: [(line: Line, startStation: String?)]] = [:]
+                for code in leg.codes {
+                    guard let id = RailIntervalCodes.lineID(ofIntervalCode: code),
+                          let (a, b) = RailIntervalCodes.stationCodes(ofIntervalCode: code),
+                          current == a || current == b else { walk.removeAll(); break }
+                    let line = Line.resolved(id, shared: leg.sharedLines?[code] ?? [], databaseName: databaseName)
+                    walk[section, default: []].append((line, current))
+                    current = current == a ? b : a
+                    if section + 1 < range.upperBound,
+                       current == (sections[section].toN02StationCode ?? sections[section + 1].fromN02StationCode) {
+                        section += 1
+                    }
+                }
+                guard walk.count == range.count else { continue }
+                solved.merge(walk) { _, new in new }
+            }
+            return Self(train: train, sections: sections, solveSettled: true,
+                        solvedPieces: solved, stationName: stationName)
+        }
+        let calls = stops.indices.filter { stops[$0].stopType != "pass_through" }
+        var byInterval: [Int: [String]] = [:]
+        if let trip, calls.count == trip.stops.count {
+            // The compiler can omit unlocated passes. Only pair them by
+            // ordinal when every pass between calls has a record.
+            let complete = calls.count + trip.passes.count == stops.count && calls.first == 0
+            for i in calls.indices.dropLast() {
+                let from = calls[i], to = calls[i + 1]
+                let first = Int(trip.stops[i].legOutRef), last = Int(trip.stops[i + 1].legInRef)
+                guard first >= 0, first <= last, last < trip.refs.count else { continue }
+                var start = first, interval = from
+                func assign(through end: Int) {
+                    guard start <= end else { return }
+                    var ids: [String] = []
+                    for ref in trip.refs[start...end] {
+                        if let id = lineIDs[ref.n02Line], ids.last != id { ids.append(id) }
+                    }
+                    byInterval[interval] = ids
+                }
+                if complete {
+                    for j in (from + 1)..<to {
+                        let pass = trip.passes[j - i - 1]
+                        guard pass.sec >= 0, start <= last, let k = (start...last).first(where: {
+                            let ref = trip.refs[$0]
+                            return ref.sec == pass.sec && ref.n02Line == pass.n02Line
+                                && (min(ref.startCm, ref.endCm)...max(ref.startCm, ref.endCm)).contains(pass.cm)
+                        }) else { continue }
+                        let ref = trip.refs[k]
+                        assign(through: pass.cm == ref.startCm ? k - 1 : k)
+                        start = pass.cm == ref.endCm ? k + 1 : k
+                        interval = j
+                    }
+                }
+                assign(through: last)
+                if interval == from, let ids = byInterval[from], ids.count == 1 {
+                    for j in (from + 1)..<to { byInterval[j] = ids }
+                }
+            }
+        }
+
+        let valid = Set(lineIDs.values)
+        var geometry: [Int: [Statistics.TraversedLine]] = [:]
+        for (index, section) in sections.enumerated() {
+            let interval = mapping?.stopInterval(forSectionIndex: index)
+                ?? (sections.count == stops.count - 1 ? index : nil)
+            let explicit = (section.lineIDs ?? []).filter { !$0.isEmpty }
+            let coded = (section.sectionCodes ?? []).compactMap(RailIntervalCodes.lineID(ofIntervalCode:))
+            var ids = interval.flatMap { byInterval[$0] } ?? []
+            if !explicit.isEmpty {
+                // Saved IDs are a set. Prefer the traversal order when known.
+                let ordered = ids.filter { explicit.contains($0) }
+                ids = Set(ordered) == Set(explicit) ? ordered : explicit
+            } else if !coded.isEmpty && coded.allSatisfy(valid.contains) {
+                ids = coded
+            } else if let interval, let mapping,
+                      mapping.stopSectionBoundaries[interval + 1] - mapping.stopSectionBoundaries[interval] > 1,
+                      ids.count > 1 {
+                // A call-to-call solution cannot locate an unnamed sub-section.
+                continue
+            }
+            let lines = ids.compactMap { id -> Statistics.TraversedLine? in
+                let parts = PackTextSimilarity.parseLineKey(id)
+                guard let name = databaseName(id) ?? (valid.contains(id) ? parts.name : nil),
+                      !name.isEmpty else { return nil }
+                return .init(name: name, operatorName: parts.operatorToken, km: 0, selectedLineID: id)
+            }
+            let names = (section.lineNames ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if names.isEmpty {
+                geometry[index] = lines
+            } else if explicit.isEmpty, names.count == 1, lines.count == 1, names.first == lines.first?.name {
+                sections[index].lineIDs = ids
+            }
+        }
+        return Self(train: train, sections: sections, drawnSections: Set(geometry.keys),
+                    geometryLines: geometry, solveSettled: true)
     }
 }

@@ -10,7 +10,6 @@ import UIKit
 @MainActor
 struct AppControlCameraRun {
     let controller: RailMapController
-    let renderStats: () -> RailMapView.RenderStats?
 
     /// The map has to be quiet this long (same camera, same rebuild count) to end a run.
     private static let quietMilliseconds = 400
@@ -77,7 +76,7 @@ struct AppControlCameraRun {
         let end = Self.cameraState(mapView)
         let after = Self.counters(statusText: AppControlHost.renderStatusText())
         let footprintAfter = DevPerfSampler.footprintMB()
-        let stats = renderStats()
+        let stats = (mapView.superview as? MetalRailHostView)?.debugRenderStats
         func round(_ value: Double, _ places: Double = 10) -> AppControlJSON {
             .number((value * places).rounded() / places)
         }

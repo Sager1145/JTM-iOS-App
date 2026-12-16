@@ -10,6 +10,30 @@ import SwiftUI
 /// same journey, and a reader who taps a row must not find a different mark
 /// (or no mark) on the screen it opens. One lookup, three surfaces.
 enum JourneyBranding {
+    /// Replacing a train or its badge source replaces the entry. An older
+    /// lookup can only finish into its own entry, never a newer row's.
+    @MainActor @Observable final class Logo {
+        let train: Train
+        let generation: UInt64
+        private(set) var path: String?
+        private(set) var glyph: String?
+
+        init(train: Train, badges: RouteBadgeIndex, generation: UInt64) {
+            self.train = train
+            self.generation = generation
+            Task { [weak self] in
+                guard self != nil else { return }
+                let result = await Task.detached(priority: .userInitiated) {
+                    let path = JourneyBranding.logoPath(of: train, in: badges)
+                    let glyph = TrainServiceBranding.isLimitedExpress(train) ? "train.side.front.car" : "tram.fill"
+                    return (path, glyph)
+                }.value
+                self?.path = result.0
+                self?.glyph = result.1
+            }
+        }
+    }
+
 
     private static func detectedApplies(_ train: Train, detected: [Statistics.TraversedLine]) -> Bool {
         JourneyRouteIdentity.detectedApplies(train, detected: detected)
@@ -53,7 +77,9 @@ enum JourneyBranding {
         let name = line.name.isEmpty || line.name == line.lineID
             ? line.lineID.flatMap { badges?.lineName(lineID: $0) } ?? line.name
             : line.name
-        return badges?.passengerName(region: region, operatorName: line.operatorName, lineName: name) ?? name
+        let native = badges?.passengerName(region: region, operatorName: line.operatorName, lineName: name) ?? name
+        guard region == "jp", OperatorIdentity.displayLanguage == "en" else { return native }
+        return JapaneseRailNames.shared?.line(id: line.lineID, name: native) ?? native
     }
 
     /// The operators this journey ran under, spelled the way the source

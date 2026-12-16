@@ -1,4 +1,5 @@
 import RailCore
+import RailPresentation
 import SwiftUI
 
 struct StopEditorLabel: View {
@@ -58,22 +59,21 @@ struct StopEditorLabel: View {
     }
 
     private func displayTime(_ raw: String) -> String {
-        guard let journeyDate,
-              case .valid(_, let clock) = EditorTime.parseTime(raw),
-              clock.dayOffset > 0,
-              let date = Dates.addDays(journeyDate, clock.dayOffset)
-        else { return raw }
-        return "\(date) " + String(format: "%02d:%02d", clock.hour, clock.minute)
+        let value = JourneyTimeText(raw)
+        guard value.dayOffset > 0, let date = Dates.addDays(journeyDate, value.dayOffset)
+        else { return JourneyTimeText.compact(raw) }
+        return "\(date) " + value.clock
     }
 }
 
 struct StopEditorView: View {
     @Environment(AppLocalization.self) private var localization
+    @Environment(DisplaySettings.self) private var displaySettings: DisplaySettings?
     @Binding var stop: Stop
     @Binding var journeyDate: String?
     let index: Int
     /// The ride's region, so the picker offers that network's stations rather
-    /// than all 14,000 across five countries — where 中央駅 and 中央站 would
+    /// than all 14,000 across four countries — where 中央駅 and 中央站 would
     /// sit next to each other and picking the wrong one is a route that will
     /// never solve.
     let region: Region
@@ -177,22 +177,13 @@ struct StopEditorView: View {
                         qualifierByCode = qualifiers
                     })
                 if let qualifier = confirmedQualifier {
-                    StationQualifierCaption(text: qualifier)
+                    StationQualifierCaption(text: StationLabel.displayQualifier(
+                        qualifier, includeCountryCode: displaySettings?.showStationCountryCode ?? false))
                         .accessibilityLabel(StationQualifierCopy.spoken(
                             name: stop.name, countryCode: region.code.uppercased(),
                             qualifier: qualifier, localization: localization))
                         .contextMenu {
-                            let full = confirmedCopyText(qualifier: qualifier)
-                            Button {
-                                StationQualifierCopy.copy(full)
-                            } label: {
-                                Label(localization.text("ios.editor.copyStation", fallback: "Copy"),
-                                      systemImage: "doc.on.doc")
-                            }
-                            ShareLink(item: full) {
-                                Label(localization.text("ios.share", fallback: "Share"),
-                                      systemImage: "square.and.arrow.up")
-                            }
+                            StationCopyShareMenuItems(confirmedCopyText(qualifier: qualifier))
                         }
                 }
                 if stop.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -359,7 +350,7 @@ struct StopEditorView: View {
                 ? localization.text("ios.editor.stopIndex", params: ["index": .number(Double(index + 1))])
                 : stop.name
         )
-        .navigationBarTitleDisplayMode(.inline)
+        .railInlineNavigation()
     }
 
     private func optionalText(_ keyPath: WritableKeyPath<Stop, String?>) -> Binding<String> {

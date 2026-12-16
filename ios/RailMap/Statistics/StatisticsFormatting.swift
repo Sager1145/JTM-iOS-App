@@ -179,8 +179,6 @@ extension StatisticsFormat {
         case .tw: "🇹🇼"
         case .hk: "🇭🇰"
         case .mo: "🇲🇴"
-        case .kr: "🇰🇷"
-        case .cn: "🇨🇳"
         }
     }
 
@@ -208,9 +206,11 @@ extension StatisticsFormat {
             "to": .string(TripDateLabel.label(last, .compact, language: localization.language))])
     }
 
-    static func ticketScope(trains: [Train], groupID: String?, scopeName: String?,
+    static func ticketScope(groups: [JourneyGroup], groupID: String?, scopeName: String?,
                             region: Region?, localization: AppLocalization) -> String {
-        let groupName = trains.first { $0.journeyGroup?.id == groupID && $0.journeyGroup != nil }?.journeyGroup?.name
+        let groupName = groupID.flatMap { id in
+            groups.first { $0.id == id }?.name
+        }
         return groupName ?? scopeName ?? region.map { regionName($0, localization: localization) }
             ?? localization.text("ios.region.all", fallback: "All regions")
     }

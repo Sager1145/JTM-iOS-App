@@ -6,7 +6,7 @@ import RailCore
 /// notes draws nothing at all.
 ///
 /// Called on every `updateUIView`, which a sheet drag makes every frame, so
-/// ``render(_:rides:selectedTrainID:routesDrawn:playbackActive:dateScope:language:text:reconciler:on:)``
+/// ``render(_:rides:selectedTrainID:routesDrawn:dateScope:language:text:reconciler:on:)``
 /// returns before any geometry work unless one of its inputs moved. The ride
 /// array is compared by buffer identity (the coordinator replaces it only when
 /// the deck changed), never element by element.
@@ -26,7 +26,6 @@ final class MapTripNoteLayer {
         var snapshot: TripNoteMapSnapshot
         var selectedTrainID: String?
         var routesDrawn: Bool
-        var playbackActive: Bool
         var dateScope: MapDateScope.Scope
         var language: String?
     }
@@ -39,18 +38,17 @@ final class MapTripNoteLayer {
 
     func render(
         _ snapshot: TripNoteMapSnapshot, rides: [RiddenRouteStore.DrawnRide], selectedTrainID: String?,
-        routesDrawn: Bool, playbackActive: Bool, dateScope: MapDateScope.Scope, language: String?,
+        routesDrawn: Bool, dateScope: MapDateScope.Scope, language: String?,
         text: () -> Text, reconciler: MapAnnotationReconciler, on mapView: MKMapView
     ) {
         let key = Key(snapshot: snapshot, selectedTrainID: selectedTrainID, routesDrawn: routesDrawn,
-                      playbackActive: playbackActive, dateScope: dateScope, language: language)
+                      dateScope: dateScope, language: language)
         let ridesChanged = !ArrayGeneration.same(rides, lastRides)
         guard ridesChanged || key != lastKey else { return }
         lastKey = key
         lastRides = rides
         let desired = Self.annotations(
             snapshot, rides: rides, selectedTrainID: selectedTrainID, routesDrawn: routesDrawn,
-            playbackActive: playbackActive,
             isInScope: { MapDateScope.inScope($0.daySpan, dateScope) },
             badgeCoordinate: badgeCoordinate(of:), text: text())
         annotations = reconciler.reconcile(desired, replacing: annotations, on: mapView)
@@ -66,12 +64,12 @@ final class MapTripNoteLayer {
     /// The annotations the map should show. Pure, for tests.
     static func annotations(
         _ snapshot: TripNoteMapSnapshot, rides: [RiddenRouteStore.DrawnRide], selectedTrainID: String?,
-        routesDrawn: Bool, playbackActive: Bool,
+        routesDrawn: Bool,
         isInScope: (RiddenRouteStore.DrawnRide) -> Bool = { _ in true },
         badgeCoordinate: (RiddenRouteStore.DrawnRide) -> Coordinate? = TripNoteGeometry.badgeCoordinate(of:),
         text: Text = Text()
     ) -> [MKAnnotation] {
-        guard routesDrawn, !playbackActive else { return [] }
+        guard routesDrawn else { return [] }
         if let selectedTrainID {
             // Any selection hides every badge; only the selected trip's own
             // notes are drawn, and only once the snapshot is about it.

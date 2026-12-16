@@ -27,9 +27,12 @@ struct EditorLineSearchView: View {
     @State private var searchIndex: SearchIndex?
     /// Set when the shared index failed to build; the simple name filter stays in use.
     @State private var indexError: String?
+    @State private var candidates: [CatalogLine] = []
+    @State private var stationLineIDs: Set<String>?
+    @State private var searchTask: Task<Void, Never>?
     @State private var languageTask: Task<Void, Never>?
 
-    private struct OperatorLineGroup: Identifiable {
+    private struct OperatorLineGroup: Identifiable, Sendable {
         var id: String
         var name: String
         var lines: [CatalogLine]
@@ -42,10 +45,8 @@ struct EditorLineSearchView: View {
         var hasMatches = false
     }
 
-    /// Publish the station constraint, selection and query result together.
-    /// Rebuild on an input change, rather than during each body evaluation.
-    private func refreshSnapshot() {
-        guard let catalog else { snapshot = SearchSnapshot(); return }
+    private func refreshScope() {
+        guard let catalog else { return }
         var resolvedStation = false
         var stationLineIDs = Set<String>()
         for code in Set(stationCodes) where !code.isEmpty {
@@ -54,41 +55,65 @@ struct EditorLineSearchView: View {
             resolvedStation = true
             stationLineIDs.formUnion(catalog.memberships(stationKey: key).map(\.lineID))
         }
-        let candidates = resolvedStation
-            ? regionLines.filter { stationLineIDs.contains($0.id) } : regionLines
+        self.stationLineIDs = resolvedStation ? stationLineIDs : nil
+        candidates = resolvedStation ? regionLines.filter { stationLineIDs.contains($0.id) } : regionLines
+        refreshSelection()
+        refreshMatches()
+    }
+
+    private func refreshSelection() {
+        let selected = selectedIDs.compactMap { catalog?.line(id: $0, regionCode: region.code) }
+            .sorted { $0.name == $1.name ? $0.id < $1.id : $0.name < $1.name }
+        snapshot.selectedLines = selected
+        snapshot.conflictingSelectedLines = stationLineIDs.map { allowed in
+            selected.filter { !allowed.contains($0.id) }
+        } ?? []
+    }
+
+    private func refreshMatches(debounce: Bool = false) {
+        searchTask?.cancel()
+        guard catalog != nil else { return }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches: [CatalogLine]
-        if needle.isEmpty {
-            matches = candidates
-        } else if let searchIndex {
-            let response = searchIndex.query(
-                needle, scope: .lines,
-                context: SearchContext(
-                    regionCode: region.code, lineIDs: resolvedStation ? stationLineIDs : [], limit: 100_000))
-            let ids = Set(response.results.filter { $0.entity.kind == .line }.map(\.entity.id))
-            matches = candidates.filter { ids.contains($0.id) }
-        } else {
-            // The index is loading or failed to build: filter by name, alias and operator.
-            let prepared = SearchFold.PreparedQuery(needle)
-            matches = candidates.filter { line in
-                let operatorFields = line.operatorIDs.compactMap { operatorNameByID[$0] }
-                return prepared.matches(fields: [line.name] + line.aliases + operatorFields)
+        let regionCode = region.code
+        let allowed = stationLineIDs ?? []
+        let fallback = localization.countryText("field.company", fallback: "Operator")
+        searchTask = Task { [searchIndex, candidates, operatorNameByID] in
+            if debounce && !needle.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .userInitiated) { () -> [OperatorLineGroup] in
+                let matches: [CatalogLine]
+                if needle.isEmpty {
+                    matches = candidates
+                } else if let searchIndex {
+                    let response = searchIndex.query(needle, scope: .lines,
+                        context: SearchContext(regionCode: regionCode, lineIDs: allowed, limit: 100_000))
+                    let ids = Set(response.results.lazy.filter { $0.entity.kind == .line }.map(\.entity.id))
+                    matches = candidates.filter { ids.contains($0.id) }
+                } else {
+                    let prepared = SearchFold.PreparedQuery(needle)
+                    matches = candidates.filter { line in
+                        guard !Task.isCancelled else { return false }
+                        let operators = line.operatorIDs.compactMap { operatorNameByID[$0] }
+                        return prepared.matches(fields: [line.name] + line.aliases + operators)
+                    }
+                }
+                guard !Task.isCancelled else { return [] }
+                return Dictionary(grouping: matches) { $0.operatorIDs.first ?? "" }
+                    .map { id, lines in
+                        OperatorLineGroup(id: id, name: operatorNameByID[id].map(JourneyBranding.companyText)
+                            ?? fallback, lines: lines)
+                    }.sorted {
+                        if $0.name != $1.name { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                        return $0.id < $1.id
+                    }
             }
+            let groups = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            snapshot.matchGroups = groups
+            snapshot.hasMatches = !groups.isEmpty
         }
-        let selected = regionLines.filter { selectedIDs.contains($0.id) }
-        let conflicts = resolvedStation ? selected.filter { !stationLineIDs.contains($0.id) } : []
-        let groups = Dictionary(grouping: matches) { $0.operatorIDs.first ?? "" }
-            .map { operatorID, lines in
-                OperatorLineGroup(id: operatorID,
-                    name: operatorNameByID[operatorID].map(JourneyBranding.companyText)
-                        ?? localization.countryText("field.company", fallback: "Operator"),
-                    lines: lines)
-            }.sorted {
-                if $0.name != $1.name { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                return $0.id < $1.id
-            }
-        snapshot = SearchSnapshot(selectedLines: selected, conflictingSelectedLines: conflicts,
-                                  matchGroups: groups, hasMatches: !matches.isEmpty)
     }
 
     var body: some View {
@@ -152,9 +177,10 @@ struct EditorLineSearchView: View {
                 }
             }
         }
+        .tripEntryForm()
         .navigationTitle(localization.text("ios.editor.searchLines"))
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always),
+        .railInlineNavigation()
+        .railPageSearch(text: $query, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: Text(localization.text("ios.editor.lineSearchPrompt")))
         .task {
             let region = region
@@ -174,31 +200,33 @@ struct EditorLineSearchView: View {
                     unresolvedNames = matched.unresolvedNames
                     didInitialize = true
                 }
-                operatorNameByID = Dictionary(
-                    uniqueKeysWithValues: loaded.operators(in: region.code).map { ($0.id, $0.name) })
+                operatorNameByID = loaded.operatorNames(in: region.code)
                 regionLines = loaded.lines(in: region.code)
                 catalog = loaded
-                refreshSnapshot()
+                refreshScope()
                 await loadSearchIndex()
-                refreshSnapshot()
+                if !Task.isCancelled, !query.isEmpty { refreshMatches() }
             } catch {
                 guard !Task.isCancelled else { return }
                 loadError = error.localizedDescription
             }
         }
-        .onChange(of: query) { _, _ in refreshSnapshot() }
-        .onChange(of: stationCodes) { _, _ in refreshSnapshot() }
+        .onChange(of: query) { _, _ in refreshMatches(debounce: true) }
+        .onChange(of: stationCodes) { _, _ in refreshScope() }
         .onChange(of: localization.language) { _, _ in
-            refreshSnapshot()
+            searchTask?.cancel()
             languageTask?.cancel()
             languageTask = Task {
                 await loadSearchIndex()
                 guard !Task.isCancelled else { return }
-                refreshSnapshot()
+                refreshMatches()
             }
         }
-        .onDisappear { languageTask?.cancel() }
-        .onDisappear { commit() }
+        .onDisappear {
+            searchTask?.cancel()
+            languageTask?.cancel()
+            commit()
+        }
         .toolbar {
             RailEditingToolbar(
                 confirmTitle: Text(localization.text("ios.done", fallback: "Done")),
@@ -242,7 +270,7 @@ struct EditorLineSearchView: View {
         let operatorName = line.operatorIDs.compactMap { operatorNameByID[$0] }.first { !$0.isEmpty }
         return Button {
             if selected { selectedIDs.remove(lineID) } else { selectedIDs.insert(lineID) }
-            refreshSnapshot()
+            refreshSelection()
             userEdited = true
             isSearching = false
         } label: {

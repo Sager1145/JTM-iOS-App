@@ -10,12 +10,12 @@ import RailCore
 ///
 /// **This is not a port**, for the reason ``RegionClock`` is not one: the web
 /// app has a region switch and one active country, so it never has to ask
-/// which of seven packages a ride belongs to. This app draws all seven at
+/// which packages a ride belongs to. This app draws every package at
 /// once, and the question is per journey.
 ///
 /// It lives one tier down from the app's `Region` catalog for the reason
 /// `RegionClock` does — the app target has no test target under it, and
-/// "which two packages does the *Adirondack* need?" is exactly the kind of
+/// "which packages does this journey need?" is exactly the kind of
 /// claim that has to be checked rather than reviewed. The catalog keeps what
 /// only it can know (the enum, the localisation keys, the bounding boxes, the
 /// `Bundle` lookups) and delegates the string rule to this.
@@ -59,8 +59,8 @@ public struct RegionScopeRule: Sendable {
     public let numericCodeRegion: String?
 
     /// How many digits such a code has. Six, and written down rather than
-    /// "any length" so that a Korean or American code that happens to be all
-    /// digits cannot be read as Japanese.
+    /// "any length" so that a code that happens to be all digits cannot be
+    /// read as Japanese.
     public let numericCodeLength: Int
 
     /// The region a journey that names none belongs to.
@@ -116,11 +116,9 @@ public struct RegionScopeRule: Sendable {
         }
         guard let dash = code.firstIndex(of: "-") else { return nil }
         let head = String(code[code.startIndex..<dash]).lowercased()
-        // `kr-official-busan` names Korea; `KR-GYEONGBUSEON-BUSAN` is an
-        // operator code that merely starts with the same two letters, and it
-        // happens to name Korea too. Both are accepted, and no region's
-        // operator codes begin with another region's code, so this cannot
-        // claim a region that is wrong.
+        // `tw-official-…` names Taiwan because its head is a catalog
+        // region. An operator code whose head is not a catalog region
+        // answers nil instead.
         return regionCodes.contains(head) ? head : nil
     }
 

@@ -14,6 +14,32 @@ import Foundation
 /// through service); a whole-trip corridor for that exact route keeps its own
 /// junctions.
 extension TripRoutePlanner {
+    public struct Fork: Sendable, Equatable {
+        public var junction: String
+        public var branches: [String]
+    }
+
+    /// One decision at a time. Group identical exits, even when those
+    /// candidates diverge again later. A common station beyond the junction
+    /// would not constrain the search, so never offer it as a branch.
+    public static func firstFork(_ paths: [[String]]) -> Fork? {
+        guard let first = paths.first, let end = first.last, paths.count > 1,
+              paths.allSatisfy({ $0.first == first.first && $0.last == end }) else { return nil }
+        var split = 0
+        while split < first.count, paths.allSatisfy({ $0.indices.contains(split) && $0[split] == first[split] }) {
+            split += 1
+        }
+        guard split > 0, paths.allSatisfy({ $0.indices.contains(split) }) else { return nil }
+        let exits = paths.map { $0[split] }
+        let prefix = Set(first.prefix(split))
+        var branches: [String] = []
+        for code in exits where code != end && !prefix.contains(code) && !branches.contains(code) {
+            guard !paths.contains(where: { $0[split] != code && $0.dropFirst(split).contains(code) }) else { continue }
+            branches.append(code)
+        }
+        return branches.isEmpty ? nil : Fork(junction: first[split - 1], branches: branches)
+    }
+
     /// The trip's sections in travel order: one request per pair of
     /// consecutive waypoints. Only the first section keeps the origin line
     /// and only the last keeps the destination line.
@@ -58,7 +84,7 @@ extension TripRoutePlanner {
     /// ``TripConnectivity`` on `rideDate` with the bundled through-service
     /// catalog and physical junctions of `region`; a `.none` change makes the
     /// result `.disconnected` unless unverified connections are allowed. A route
-    /// that passes a station twice is `.noRoute`.
+    /// with repeated visits requires a verified occurrence or reversal.
     /// `stationAliases` folds per-line codes of one interchange together, so
     /// sections that meet at a station with a code per line still join.
     public static func joining(
@@ -71,6 +97,7 @@ extension TripRoutePlanner {
             sections, wholeTrip: wholeTrip, allowUnverifiedConnections: allowUnverifiedConnections,
             stationAliases: stationAliases, rideDate: rideDate,
             patterns: catalog?.patterns ?? [], connectors: catalog?.connectors ?? [],
+            requirePhysicalJoin: region?.lowercased() == "jp",
             junctions: region.map { TripConnectivity.Junctions.bundled(region: $0) } ?? .empty,
             lineName: lineName)
     }
@@ -79,7 +106,7 @@ extension TripRoutePlanner {
         _ sections: [Corridor], wholeTrip: [Corridor] = [], allowUnverifiedConnections: Bool,
         stationAliases: [String: String] = [:], rideDate: String?,
         patterns: [JapanThroughServices.Pattern], connectors: [JapanThroughServices.Connector],
-        junctions: TripConnectivity.Junctions, lineName: (String) -> String?
+        requirePhysicalJoin: Bool = false, junctions: TripConnectivity.Junctions, lineName: (String) -> String?
     ) -> Outcome {
         let through = JapanThroughServices.ContinuationIndex(
             patterns: patterns, connectors: connectors, on: rideDate)
@@ -88,12 +115,28 @@ extension TripRoutePlanner {
                                   through: through, junctions: junctions)
         }
         guard var route = sections.first else { return .noRoute }
+        let provenSequence = sections.flatMap { $0.choice.sectionCodes }
+        let witnessed = !provenSequence.isEmpty && wholeTrip.contains {
+            $0.choice.sectionCodes == provenSequence
+        }
         for next in sections.dropFirst() {
-            guard let joined = joined(route, next, aliases: stationAliases, link: link, lineName: lineName)
+            guard let joined = joined(route, next, aliases: stationAliases, witnessed: witnessed,
+                junctionRegistry: junctions, date: rideDate, link: link, lineName: lineName)
             else { return .noRoute }
             route = joined
         }
-        if let proven = wholeTrip.first(where: { $0.id == route.id }) { return .corridors([proven]) }
+        if requirePhysicalJoin {
+            let missing = route.junctions.filter {
+                $0.fromLineID != $0.toLineID &&
+                    junctions.join($0.fromLineID, $0.toLineID, at: $0.stationCode, on: rideDate) == nil
+            }
+            if !missing.isEmpty { return .disconnected(missing) }
+        }
+        if var proven = wholeTrip.first(where: { $0.id == route.id }),
+           proven.choice.sectionCodes == route.choice.sectionCodes {
+            proven.choice.routeSections = route.choice.routeSections
+            return .corridors([proven])
+        }
         let refused = route.junctions.filter { $0.link == .none }
         if !refused.isEmpty, !allowUnverifiedConnections { return .disconnected(refused) }
         return .corridors([route])
@@ -113,14 +156,26 @@ extension TripRoutePlanner {
     /// Nil when the legs do not meet at one station or the result revisits a station.
     private static func joined(
         _ head: Corridor, _ tail: Corridor, aliases: [String: String] = [:],
+        witnessed: Bool, junctionRegistry: TripConnectivity.Junctions, date: String?,
         link: (String, String, String) -> TripConnectivity.Link, lineName: (String) -> String?
     ) -> Corridor? {
         func fold(_ code: String) -> String { aliases[code] ?? code }
         guard let meeting = head.choice.stations.last, let start = tail.choice.stations.first,
               fold(meeting.code) == fold(start.code) else { return nil }
-        // A via is a pass-through point. Doubling back over it is a different trip.
-        let codes = (head.choice.stations.map(\.code) + tail.choice.stations.dropFirst().map(\.code)).map(fold)
-        guard Set(codes).count == codes.count else { return nil }
+        // Each solved section already honours directional occurrences. Only
+        // repeats introduced across this join need a new explanation. A train
+        // may reverse onto a different physical row at a reviewed junction.
+        let before = head.choice.stations.map { fold($0.code) }
+        let after = tail.choice.stations.dropFirst().map { fold($0.code) }
+        let shared = Set(before).intersection(after)
+        if !shared.isEmpty && !witnessed {
+            guard let left = head.choice.lineIDs.last, let right = tail.choice.lineIDs.first,
+                  left != right, junctionRegistry.join(left, right, at: meeting.code, on: date) != nil,
+                  !after.contains(before.first ?? ""), !shared.contains(after.last ?? ""),
+                  Set(before).count == before.count, Set(after).count == after.count,
+                  Array(before.dropLast().reversed().prefix(shared.count)) == Array(after.prefix(shared.count))
+            else { return nil }
+        }
         var choice = head.choice
         choice.stations += tail.choice.stations.dropFirst()
         choice.sectionCodes += tail.choice.sectionCodes

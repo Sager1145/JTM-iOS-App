@@ -144,8 +144,11 @@ base map's own labelling — road names, expressway shields — is drawn between
 `.aboveRoads` and `.aboveLabels`, so a railway at the lower level is a railway
 a motorway badge can be printed on top of. The web app stacks its rail layers
 above the whole OpenFreeMap style, labels included; this is that order. The
-basemap is rendered directly without a dark overlay, so camera movement cannot
-shift a dimming mask across the map.
+one overlay below them is `BaseMapDimming`: a world-sized 15 % wash at
+`.aboveRoads` (black in dark mode, white in light mode) that quiets Apple's
+roads, land and its own rail lines while leaving its labels and our railway
+untouched. It is fixed to the map, not the screen, so camera movement cannot
+shift it.
 
 The cost is that the S tier does not port as data. MapLibre style JSON would
 have been read by both renderers; MapKit has no style spec, so the design
@@ -153,6 +156,19 @@ tokens have to become renderer parameters instead. That is a real loss and it
 is worth being explicit about it.
 
 ## The interface
+
+### SwiftUI design references
+
+Use [Stringers](https://github.com/komako-workshop/stringers/tree/3d00b5b1a5b7fa57a1fcadd166fe948af12f7a1a) as a visual reference for new and revised SwiftUI screens. The local checkout is at `../../../stringers` relative to this directory. The links below pin the reviewed edition. The app builds independently of that checkout.
+
+| Surface | Reference | How to apply it in RailMap |
+|---|---|---|
+| Map and navigation | [Apple](https://github.com/komako-workshop/stringers/blob/3d00b5b1a5b7fa57a1fcadd166fe948af12f7a1a/design-md/apple/DESIGN.md) | Use `railGlass` for floating controls over the map. Keep journey rows and station labels legible on a single panel surface. |
+| Journeys and stop lists | [Flighty](https://github.com/komako-workshop/stringers/blob/3d00b5b1a5b7fa57a1fcadd166fe948af12f7a1a/design-md/flighty/DESIGN.md) | Give the next or selected journey the most space. In `JourneyListRow`, align times with monospaced digits and let long station names wrap before shrinking type. In `RideDetailView`, put day changes and status beside the relevant stop. |
+| Route detail | [Uber](https://github.com/komako-workshop/stringers/blob/3d00b5b1a5b7fa57a1fcadd166fe948af12f7a1a/design-md/uber/DESIGN.md) | Keep the route visible above the docked panel. Group origin, destination and duration together and give Locate route one clear action. |
+| Statistics | [Strava](https://github.com/komako-workshop/stringers/blob/3d00b5b1a5b7fa57a1fcadd166fe948af12f7a1a/design-md/strava/DESIGN.md) | In `StatisticsDashboardContent`, pair a prominent distance with its unit and date range. Use quieter labels for supporting counts. Keep railway colours meaningful across the map and charts. |
+
+Use [RailType](RailMap/Design/RailType.swift), [RailSpacing](RailMap/Design/RailSpacing.swift) and [ControlSizing](RailMap/Design/ControlSizing.swift) for the actual dimensions. Check long Japanese and English names, light and dark appearance, and both ends of the supported Dynamic Type range. Use [RailMotion](RailMap/Design/RailMotion.swift) for transitions and respect Reduce Motion.
 
 ### Workspace and map responsibilities
 
@@ -383,7 +399,7 @@ python3 ios/tools/audit-zoom-chords.py \
   --json /tmp/jtm-zoom-chords.json --fail-on-candidates
 ```
 
-The tool loads all five supported regional display models, compiles the actual
+The tool loads all four supported regional display models, compiles the actual
 Swift stroke/LOD/simplifier code, and checks the follow, offset, fillet and final
 simplification stages at app zooms 10–16. Each is a cold build; camera-history
 hysteresis is exercised by the simulator tests instead. Findings are geometric
@@ -433,7 +449,10 @@ from coordinates, `MKMapPoint`s, an `MKPolyline` or an `MKRoute`, and there is
 no batch form — one polyline is always one overlay.
 
 So the map moved to `MKMapView` behind `UIViewRepresentable`, where
-`MKMultiPolyline` exists. Three changes, in order of how much they bought:
+`MKMultiPolyline` exists. (Superseded decision: the batched
+`MKMultiPolyline` shipping path is replaced by the Apple-rail Metal plan —
+see ADR 0006 stub and `docs/apple-rail-rendering-plan.md`; retained below as
+performance history.) Three changes, in order of how much they bought:
 
 1. **Batching.** Every line sharing a colour becomes one `MKMultiPolyline`
    drawn by one `MKMultiPolylineRenderer`.
@@ -469,8 +488,8 @@ JavaScript to check it against and mixing a policy of our own into the ported
 tier would make the parity fixtures meaningless.
 
 1. **High-speed backbones remain at the widest MapKit view.** Japan's nine
-   Shinkansen entries (including short branches), Taiwan HSR, Korea's three
-   high-speed lines and the US rank-0 lines stay eligible at globe scale.
+   Shinkansen entries (including short branches) and Taiwan HSR stay eligible
+   at globe scale.
    Ordinary lines retain complete-group length/rank floors: 300/120/50/20 km
    at app zoom 4/5/6/7, all lines eligible at zoom 8. Stations still wait for
    their own density floor and their line. `NetworkVisibilityPolicy` owns the
@@ -583,14 +602,12 @@ Xcode's own derived data is already outside the repository and is unaffected.
 **First launch shows no basemap.** MapKit's tile requests time out on a fresh
 simulator (`ActiveTileGroup.pbd` missing, then `NSURLErrorTimedOut`) and the
 map draws only its graticule. Relaunching once fixes it. The region here is
-`zh_TW`, so MapKit resolves to Apple's China tile host and attributes to
+`zh_TW`, so MapKit resolves to Apple's GCJ-02 tile host and attributes to
 高德地图. The tile request's `vertical_datum=wgs84` is an elevation datum and
 does not describe the horizontal coordinate system. Direct `MKLocalSearch`
 checks against geographically distributed station anchors show that Taiwan,
 Hong Kong and Macao are exposed in GCJ-02 on this service (median residuals
-fall from 504/596/615 m to 37/30/7 m). Real-device comparison shows the same
-systematic displacement in Korea; its 1,412 station anchors require a
-420–569 m forward shift (476 m median). These four WGS84 packages are converted
+fall from 504/596/615 m to 37/30/7 m). These three WGS84 packages are converted
 only at the MapKit presentation boundary; the WebUI, route cache, statistics
 and Japan coordinates remain WGS84.
 
@@ -602,16 +619,15 @@ validation and localization have production implementations. The app also
 implements persistence, import, journey editing, playback and video export.
 Their existence does not establish complete acceptance.
 
-The 2026-10-03 refactor ledger records native gates, app/Catalyst builds,
-package tests, actual UI flows and their limits separately. The latest full
-service-catalog run has 105 issues; the frozen phone UI suite has 126 registered
-cases, 77 passed, 36 failed and 13 skipped. Later targeted repairs do not rewrite
-that suite's result. Full-viewport basemap dimming remains NO-GO, and comparable
-cold/warm device performance acceptance is still outstanding. See
-the execution ledger (`docs/reports/integration/refactor-execution-2026-10-03.md`, 外部证据盘) and
-the responsibility matrix (`docs/reports/integration/refactor-feature-matrix.md`, 外部证据盘) for current evidence.
+Removed: dated acceptance-suite results and automatic verification stages were
+retired 2026-10-10; see `VERIFICATION.md` and
+`docs/requirements-satisfaction.md` (in this directory's docs). Full-viewport
+basemap dimming remains NO-GO, and comparable cold/warm device performance
+acceptance is still outstanding. See the execution ledger
+(`docs/reports/integration/refactor-execution-2026-10-03.md`, 外部证据盘) and
+the responsibility matrix (`docs/reports/integration/refactor-feature-matrix.md`, 外部证据盘) for recorded evidence.
 
-The app supports jp/tw/hk/mo/kr. North America resources remain offline under
+The app supports jp/tw/hk/mo. North America resources remain offline under
 `backups/north-america/2026-10-03/` and are never app inputs. iPhone is portrait
 only; iPad retains four orientations. Through-service display stays independent
 of physical route proof, and unresolved railway paths remain pending rather

@@ -35,34 +35,13 @@ struct DraftMapSnapshotTests {
         #expect(snap.pins[0].longitude == snap.pins[1].longitude)
     }
 
-    @Test("A time-text edit is an update, not a remove plus insert")
-    func updateTimeTextEmitsUpdate() {
-        let id = UUID()
-        let old = DraftMapSnapshot(revision: 1, pins: [pin(id, timeText: "")])
-        let edited = pin(id, timeText: "10:15")
-        let new = DraftMapSnapshot(revision: 2, pins: [edited])
-        #expect(DraftMapPins.diff(from: old, to: new) == [.update(edited)])
-    }
-
-    @Test("Deleting a stop emits remove for that occurrence")
-    func deleteEmitsRemove() {
-        let kept = UUID()
-        let dropped = UUID()
-        let old = DraftMapSnapshot(revision: 1, pins: [pin(kept), pin(dropped, name: "Shinagawa")])
-        let new = DraftMapSnapshot(revision: 2, pins: [pin(kept)])
-        #expect(DraftMapPins.diff(from: old, to: new) == [.remove(dropped)])
-    }
-
     @Test("Reordering keeps every occurrence id")
     func reorderDoesNotDropIDs() {
         let first = UUID()
         let second = UUID()
         let alpha = pin(first, name: "A")
         let beta = pin(second, name: "B")
-        let old = DraftMapSnapshot(revision: 1, pins: [alpha, beta])
         let new = DraftMapSnapshot(revision: 2, pins: [beta, alpha])
-        let changes = DraftMapPins.diff(from: old, to: new)
-        #expect(changes.isEmpty)
         #expect(new.pins.map(\.occurrenceID) == [second, first])
     }
 
@@ -73,36 +52,5 @@ struct DraftMapSnapshotTests {
         let snap = DraftMapSnapshot(revision: 3, pins: [unplaced])
         #expect(snap.pins == [unplaced])
         #expect(snap.pins[0].timeText.isEmpty)
-    }
-
-    @Test("Diff order is removes, then updates, then inserts")
-    func diffOrderIsRemovesUpdatesInserts() {
-        let removedFirst = UUID()
-        let removedSecond = UUID()
-        let updatedLater = UUID()
-        let updatedEarlier = UUID()
-        let inserted = UUID()
-        let stable = pin(updatedEarlier, name: "B", timeText: "08:00")
-        let old = DraftMapSnapshot(
-            revision: 1,
-            pins: [
-                pin(removedFirst, name: "A"),
-                stable,
-                pin(removedSecond, name: "C"),
-                pin(updatedLater, name: "D", timeText: "11:00"),
-            ])
-        let updatedLaterPin = pin(updatedLater, name: "D", timeText: "11:30")
-        let updatedEarlierPin = pin(updatedEarlier, name: "B", timeText: "08:05")
-        let insertedPin = pin(inserted, name: "E", timeText: "")
-        let new = DraftMapSnapshot(
-            revision: 2,
-            pins: [updatedLaterPin, insertedPin, updatedEarlierPin])
-        #expect(DraftMapPins.diff(from: old, to: new) == [
-            .remove(removedFirst),
-            .remove(removedSecond),
-            .update(updatedLaterPin),
-            .update(updatedEarlierPin),
-            .insert(insertedPin),
-        ])
     }
 }

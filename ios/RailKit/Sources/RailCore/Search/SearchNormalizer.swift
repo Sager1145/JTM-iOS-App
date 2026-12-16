@@ -345,15 +345,12 @@ enum SearchNormalizer {
     enum Profile: UInt8, Sendable {
         /// Hepburn (traditional/modified), Kunrei/Nihon-shiki, wāpuro.
         case japanese
-        /// Revised Romanization and McCune–Reischauer.
-        case korean
         /// Hanyu Pinyin (with or without tones), Wade–Giles, HK government/Jyutping/Yale basics.
         case chinese
 
         init(regionCode: String) {
             switch regionCode.lowercased() {
-            case "kr": self = .korean
-            case "cn", "tw", "hk", "mo": self = .chinese
+            case "tw", "hk", "mo": self = .chinese
             default: self = .japanese
             }
         }
@@ -361,18 +358,16 @@ enum SearchNormalizer {
 
     /// Loose key under a region's romanization profile.
     /// - japanese: Latin, digits and kana (kana → Hepburn first).
-    /// - korean: Latin, digits and Hangul jamo (jamo → Revised Romanization first).
     /// - chinese: Latin, digits and Han (Han → toneless pinyin first).
     /// Nil when the key has another script or no letters.
     static func loose(fromCanonical key: [UInt16], profile: Profile) -> [UInt16]? {
         switch profile {
         case .japanese: return loose(fromCanonical: key)
-        case .korean: return foreignLoose(key, profile: .korean)
-        case .chinese: return foreignLoose(key, profile: .chinese)
+        case .chinese: return foreignLoose(key)
         }
     }
 
-    private static func foreignLoose(_ key: [UInt16], profile: Profile) -> [UInt16]? {
+    private static func foreignLoose(_ key: [UInt16]) -> [UInt16]? {
         guard !key.isEmpty else { return nil }
         var ascii: [UInt8] = []
         ascii.reserveCapacity(key.count * 3)
@@ -382,17 +377,13 @@ enum SearchNormalizer {
             let unit = key[index]
             if isLatinOrDigit(unit) {
                 // Tone numbers after a pinyin syllable ("tai2bei3") are dropped.
-                if profile == .chinese, (0x31...0x35).contains(unit), let last = ascii.last, last >= 0x61 {
+                if (0x31...0x35).contains(unit), let last = ascii.last, last >= 0x61 {
                     index += 1
                     continue
                 }
                 if unit >= 0x61 { hasLetter = true }
                 ascii.append(UInt8(unit))
-            } else if profile == .korean, isJamo(unit) {
-                hasLetter = true
-                let next = index + 1 < key.count ? key[index + 1] : 0
-                ascii.append(contentsOf: jamoRoman(unit, beforeVowel: (0x1161...0x1175).contains(next)))
-            } else if profile == .chinese, isHan(unit) {
+            } else if isHan(unit) {
                 hasLetter = true
                 ascii.append(contentsOf: pinyin(unit))
             } else {
@@ -401,25 +392,7 @@ enum SearchNormalizer {
             index += 1
         }
         guard hasLetter else { return nil }
-        return applyRules(ascii, profile == .korean ? koreanRules : chineseRules).map { UInt16($0) }
-    }
-
-    /// Revised Romanization of one conjoining jamo. A consonant not followed by
-    /// a vowel is a final (ㅇ → ng, ㄱ → k, ㄹ → l).
-    private static func jamoRoman(_ unit: UInt16, beforeVowel: Bool) -> [UInt8] {
-        let initials = ["g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h"]
-        let finals = ["k", "k", "n", "t", "t", "l", "m", "p", "p", "t", "t", "ng", "t", "t", "t", "k", "t", "p", "t"]
-        let vowels = ["a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo", "we",
-                      "wi", "yu", "eu", "ui", "i"]
-        switch unit {
-        case 0x1100...0x1112:
-            let i = Int(unit - 0x1100)
-            return Array((beforeVowel ? initials[i] : finals[i]).utf8)
-        case 0x1161...0x1175:
-            return Array(vowels[Int(unit - 0x1161)].utf8)
-        default:
-            return []
-        }
+        return applyRules(ascii, chineseRules).map { UInt16($0) }
     }
 
     /// Loose romaji key of a canonical key made only of Latin letters, digits
@@ -517,13 +490,6 @@ enum SearchNormalizer {
             LooseRule(from: Array(pair.0.utf8), to: Array(pair.1.utf8), collapseAfter: collapseBefore.contains(pair.0))
         }
     }
-
-    /// RR ↔ McCune–Reischauer: voicing (b/p, d/t, g/k, j/ch) is not written
-    /// consistently between them, ŏ/eo and ŭ/eu differ, shi/si.
-    private static let koreanRules = rules([
-        ("eo", "o"), ("eu", "u"), ("sh", "s"), ("tch", "c"), ("ch", "c"), ("j", "c"),
-        ("ng", "{"), ("b", "p"), ("d", "t"), ("g", "k"), ("{", "ng"), ("r", "l"),
-    ])
 
     /// Pinyin ↔ Wade–Giles (hs/x, ch/zh/j/q, ts/z/c, voicing, -ih, -ung) and the
     /// common HK government / Jyutping / Yale spellings (ts/z, eoi/eui/ui).

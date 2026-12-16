@@ -75,19 +75,6 @@ public enum PairedTracks {
             pairs.first { $0.pairedLineID == rowID }
         }
 
-        /// The confirmed pair joined at a seam: the last interval of one part is
-        /// on the parent and the first interval of the next on its own paired
-        /// row (either order), at one of the pair's two shared stations. An
-        /// unclear pair never splices.
-        public func isSeam(fromLineID: String, toLineID: String, stationCode: String) -> Pair? {
-            pairs.first { pair in
-                pair.pairStatus == .confirmed
-                    && (stationCode == pair.from.code || stationCode == pair.to.code)
-                    && ((fromLineID == pair.parentLineID && toLineID == pair.pairedLineID)
-                        || (fromLineID == pair.pairedLineID && toLineID == pair.parentLineID))
-            }
-        }
-
         public func track(for direction: Direction, pair: Pair) -> String? {
             direction == .up ? pair.upTrack : pair.downTrack
         }

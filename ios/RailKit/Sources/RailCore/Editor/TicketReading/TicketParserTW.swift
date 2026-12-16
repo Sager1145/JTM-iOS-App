@@ -94,52 +94,14 @@ enum TicketParserTW {
 
     private static func date(in text: String) -> (value: TicketDate, strength: Double)? {
         let strength = TicketText.matches("發售|有效|列印|售票|購票", in: text) ? 0.4 : 1.0
-        // (pattern, year offset: 0 Gregorian, 1911 Republic era)
-        for (pattern, offset) in [
-            ("(?<!\\d)(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", 0),
-            ("(?<!\\d)(\\d{4})[/.\\-](\\d{1,2})[/.\\-](\\d{1,2})(?!\\d)", 0),
-            ("民國\\s*(\\d{2,3})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", 1911),
-            ("(?<!\\d)(\\d{3})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", 1911),
-            ("(?<!\\d)(\\d{3})[/.\\-](\\d{1,2})[/.\\-](\\d{1,2})(?!\\d)", 1911),
-        ] {
-            if let g = TicketText.groups(pattern, in: text), let year = Int(g[1]),
-                let month = Int(g[2]), let day = Int(g[3]),
-                let value = TicketText.validDate(year: year + offset, month: month, day: day)
-            {
-                return (value, strength)
-            }
-        }
-        if let g = TicketText.groups("(?<!\\d)(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日", in: text),
-            let month = Int(g[1]), let day = Int(g[2]),
-            let value = TicketText.validDate(year: nil, month: month, day: day)
-        {
-            return (value, strength * 0.9)
-        }
-        return nil
+        return TicketText.date(in: text, strength: strength, taiwan: true)
     }
 
     private static func departure(in text: String) -> (value: ServiceClockTime, strength: Double)? {
-        for pattern in [
+        TicketText.departure(in: text, markers: [
             "(?:開車|出發|發車)(?:時間)?\\s*[:：]?\\s*(\\d{1,2}):(\\d{2})",
             "(\\d{1,2}):(\\d{2})\\s*(?:開|發|出發)",
-        ] {
-            if let g = TicketText.groups(pattern, in: text),
-                let time = TicketText.clock(hour: g[1], minute: g[2])
-            {
-                return (time, 1.0)
-            }
-        }
-        if let parts = TicketText.splitRoute(text),
-            let g = TicketText.groups("(\\d{1,2}):(\\d{2})", in: parts.left),
-            let time = TicketText.clock(hour: g[1], minute: g[2])
-        {
-            return (time, 0.8)
-        }
-        guard !TicketText.matches("到達|抵達|迄|有效|發售|列印", in: text),
-            let g = TicketText.groups("(?<!\\d)(\\d{1,2}):(\\d{2})(?!\\d)", in: text),
-            let time = TicketText.clock(hour: g[1], minute: g[2])
-        else { return nil }
-        return (time, 0.5)
+        ], excluding: "到達|抵達|迄|有效|發售|列印")
     }
 
     // MARK: service, car, seat, class

@@ -18,6 +18,23 @@ struct TrainServiceBrandingTests {
             stops: [Stop(name: "A"), Stop(name: "B")], region: region)
     }
 
+    @Test func editedCaptionsDoNotReuseTheOldClassification() {
+        var train = Self.train(number: "123M")
+        #expect(!TrainServiceBranding.isLimitedExpress(train))
+        train.numberEn = "Haruka 38"
+        #expect(TrainServiceBranding.service(for: train)?.id == "haruka")
+        train.region = "tw"
+        #expect(TrainServiceBranding.service(for: train) == nil)
+        train.numberEn = nil
+        train.trainType = "特急"
+        #expect(TrainServiceBranding.isLimitedExpress(train))
+        train.trainType = "普通"
+        #expect(!TrainServiceBranding.isLimitedExpress(train))
+        train.region = "jp"
+        train.number = "はるか38号"
+        #expect(TrainServiceBranding.service(for: train)?.id == "haruka")
+    }
+
     @Test("the bundled catalog has stable unique identities")
     func catalogLoads() {
         let services = TrainServiceBranding.services

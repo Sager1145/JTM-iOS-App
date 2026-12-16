@@ -25,11 +25,10 @@ final class RailMapController {
     private(set) var autoFocusRequest: MapCameraPolicy.FocusRequest?
 
     func requestAutoFocus(
-        _ target: MapCameraPolicy.FocusTarget, enabled: Bool, playbackIsActive: Bool
+        _ target: MapCameraPolicy.FocusTarget, enabled: Bool
     ) {
         let olderFitRunning = cameraPolicy.focusFitRunning
-        autoFocusRequest = cameraPolicy.requestFocus(
-            target, enabled: enabled, playbackIsActive: playbackIsActive)
+        autoFocusRequest = cameraPolicy.requestFocus(target, enabled: enabled)
         // A disabled request (nil) leaves the older animation to finish:
         // stopping it would freeze the camera mid-flight for nothing.
         if olderFitRunning, autoFocusRequest != nil { stopFocusFit() }
@@ -90,11 +89,41 @@ final class RailMapController {
     /// reader's own rides buries the thing the app is for. A first launch is
     /// not blank without it — the basemap is still there, exactly as it is in
     /// the browser.
-    var showsNetwork = false
+    private var networkRequested = false
+
+    // A temporary map starts with the network off. Keep its switch independent
+    // so leaving the map restores the original choice, including an off state.
+    private var temporaryNetwork: Bool?
+
+    var showsNetwork: Bool {
+        get { temporaryNetwork ?? networkRequested }
+        set {
+            if temporaryNetwork != nil {
+                temporaryNetwork = newValue
+            } else {
+                networkRequested = newValue
+            }
+        }
+    }
+
+    func useTemporaryNetworkSetting(_ active: Bool) {
+        guard active != (temporaryNetwork != nil) else { return }
+        temporaryNetwork = active ? false : nil
+    }
+
+    // The first map update can precede the workspace's onChange callback.
+    func networkVisible(temporary: Bool) -> Bool {
+        temporary ? (temporaryNetwork ?? false) : networkRequested
+    }
 
     /// Pins for the journey being edited. Empty when the editor is not up.
     /// The map reads this; the editor does not solve a route from it.
     var draftMap = DraftMapSnapshot(revision: 0, pins: [])
+
+    /// Live draft preview train pushed from `JourneyEditorView` straight onto
+    /// the main `MetalRailHostView` base map (solved via `PackTripSolver` in ~5 ms),
+    /// replacing the legacy duplicate `TripMapView`.
+    var draftPreviewTrain: Train?
 
     /// A tap on a draft bubble. Not a station-sheet opener.
     @ObservationIgnored var onDraftPin: ((UUID) -> Void)?
@@ -387,10 +416,6 @@ final class RailMapController {
         if cameraPolicy.claimCamera() { stopFocusFit() }
     }
 
-    func playbackWillMoveCamera() {
-        if replacementCamera != nil { claimCamera() }
-    }
-
     // MARK: - commands
 
     /// One zoom step. MapKit has no notion of a zoom level, so a step is a
@@ -457,15 +482,19 @@ final class RailMapController {
 
     /// Frame the drawn railway — the native reading of the web app's 定位.
     func fitToNetwork() {
-        guard let region = fitRegion else { return }
-        fit(MapProjection.mapRect(of: region))
+        if let rect = fitMapRect, !rect.isNull {
+            fit(rect)
+        }
     }
 
     /// Frame the selected ridden route, falling back to the complete network
     /// when no route geometry is available for the current selection.
     func fitToSelection() {
-        guard let region = selectionRegion ?? fitRegion else { return }
-        fit(region)
+        if let rect = selectionMapRect, !rect.isNull {
+            fit(rect)
+        } else if let rect = fitMapRect, !rect.isNull {
+            fit(rect)
+        }
     }
 
     /// Frame a region, clear of the resident sheet.
@@ -534,8 +563,11 @@ final class RailMapController {
     /// Automatic focus leaves an already visible subject and the user's zoom
     /// alone. Explicit locate commands continue to frame its complete extent.
     func fitIfNeeded(_ region: MKCoordinateRegion) {
-        guard let mapView else { return }
-        let rect = MapProjection.mapRect(of: region)
+        fitIfNeeded(MapProjection.mapRect(of: region))
+    }
+
+    func fitIfNeeded(_ rect: MKMapRect) {
+        guard let mapView, !rect.isNull else { return }
         let available = mapView.bounds.inset(by: framingInsets)
         let corners = [
             MKMapPoint(x: rect.minX, y: rect.minY),
@@ -570,18 +602,6 @@ final class RailMapController {
             bottom: max(40, (journeyMenuBottomObstruction ?? bottomObstruction) + 20),
             right: max(40, trailingObstruction + 20))
     }
-
-    /// The same rectangle, for the playback chase to centre its train in.
-    ///
-    /// Exposed because the transport frames the map from two places and they
-    /// have to agree about where the middle is. The bracketing moves — the
-    /// opening overview, the ease onto the first journey, the closing panorama
-    /// — come through ``fit(_:animated:)`` and are therefore clear of the
-    /// panel; the per-frame chase wrote `setRegion` directly and centred on the
-    /// raw view, so the instant the clock started the map jumped by half the
-    /// sheet's height and the train then rode the panel's top edge for the
-    /// whole run.
-    var playbackFramingInsets: UIEdgeInsets { framingInsets }
 
     // MARK: - opening camera
 
@@ -757,8 +777,8 @@ final class RailMapController {
 
     /// Supplied by the map each time it rebuilds, so the button frames what is
     /// actually drawn rather than a remembered extent.
-    @ObservationIgnored var fitRegion: MKCoordinateRegion?
-    @ObservationIgnored var selectionRegion: MKCoordinateRegion?
+    @ObservationIgnored var fitMapRect: MKMapRect?
+    @ObservationIgnored var selectionMapRect: MKMapRect?
 
     // MARK: - the device's own position
 
@@ -810,8 +830,7 @@ final class RailMapController {
     ///
     /// `@Observable`'s generated setter does not compare — it calls
     /// `withMutation` whatever it is handed — and the map reports a region
-    /// change on every frame of a playback chase, because the chase writes the
-    /// visible rect on every display-link tick. Writing the same heading and
+    /// change on every frame while it moves. Writing the same heading and
     /// the same tracking mode sixty times a second therefore invalidated every
     /// view that read either of them sixty times a second, `MapControlBar`
     /// among them, for two values that change when the reader rotates the map

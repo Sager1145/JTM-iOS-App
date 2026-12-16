@@ -52,7 +52,7 @@ struct StationNamePartsTests {
         #expect(bundle.bracketedNames.isEmpty)
         #expect(bundle.baseNameCounts.isEmpty)
         let directory = StationNameDirectory(bundle: RegistryBundle(
-            region: "cn", run: 1,
+            region: "tw", run: 1,
             bracketedNames: ["洞噶（预留）": StationNameRecord(
                 base: "洞噶", bracket: "预留", kind: .status, status: .reserved, position: .suffix)],
             baseNameCounts: ["洞噶": 1]))

@@ -1,8 +1,10 @@
+import CryptoKit
 import Foundation
 import Observation
+import os
 import RailCore
-import RailApplication
 import RailPresentation
+import TransitCore
 
 /// Owner of the 里程統計 numbers.
 ///
@@ -108,9 +110,6 @@ final class MileageStatisticsStore {
     /// computed once per load and left alone by ``selectDate(_:)``.
     private(set) var passport: PassportStatistics?
     private(set) var progress: Progress?
-    /// The caller-provided identity of the inputs that produced the currently
-    /// published view/passport pair.
-    private(set) var publishedInputsKey: String?
     /// Changes whenever a view or passport answer is published.
     private(set) var publishGeneration = 0
 
@@ -131,16 +130,6 @@ final class MileageStatisticsStore {
     private(set) var dateSelection = StatisticsDateSelection()
     private(set) var selectedJourneyGroupID: String?
 
-    /// Starts an independent statistics surface from another surface's scope.
-    func adoptSelection(from other: MileageStatisticsStore) {
-        selectedYear = other.selectedYear
-        classification = other.classification
-        dateSelection = other.dateSelection
-        selectedDate = other.selectedDate
-        selectedJourneyGroupID = other.selectedJourneyGroupID
-        invalidateScope()
-    }
-
     func selectClassification(_ mode: Classification) {
         guard mode != classification else { return }
         classification = mode
@@ -157,14 +146,6 @@ final class MileageStatisticsStore {
         dateSelection.clear()
         selectedDate = Dates.allDates
         invalidateScope()
-    }
-
-    func includesJourneyGroup(_ train: Train) -> Bool {
-        StatisticsMembership.Selection(groupID: selectedJourneyGroupID).includes(train)
-    }
-
-    func includesDate(_ train: Train) -> Bool {
-        StatisticsMembership.Selection(dates: dateSelection).includes(train)
     }
 
     func tapDate(_ date: String, availableDates: Set<String>) {
@@ -187,13 +168,6 @@ final class MileageStatisticsStore {
         invalidateScope()
     }
 
-    /// Independent card dates can cross years while preserving their current range.
-    func removeYearRestriction() {
-        guard selectedYear != nil else { return }
-        selectedYear = nil
-        invalidateScope()
-    }
-
     func selectYear(_ year: Int?) {
         guard year != selectedYear || !dateSelection.isEmpty || selectedDate != Dates.allDates else { return }
         selectedYear = year
@@ -202,27 +176,29 @@ final class MileageStatisticsStore {
         invalidateScope()
     }
 
-    private func invalidateScope() {
-        task?.cancel()
-        passportTask?.cancel()
-        scopeTask?.cancel()
-        servedFingerprint = nil
+    // SwiftUI may coalesce multiple selections back to the same values.
+    // The previous work has already been cancelled, so every invalidation
+    // from the picker must change the shell's load identity.
+    private(set) var requestRevision = 0
+
+    func retryLoad() {
+        invalidateScope()
+    }
+
+    private func invalidateScope(requestLoad: Bool = true) {
+        if requestLoad { requestRevision &+= 1 }
+        cancelAll()
         context = nil
         contextFingerprint = nil
         availableDates = []
         view = nil
         passport = nil
-        publishedInputsKey = nil
         progress = Progress(stage: .aggregating)
         state = .loading
     }
 
     static func year(of train: Train) -> Int? {
         StatisticsMembership.year(of: train)
-    }
-
-    func includesYear(_ train: Train) -> Bool {
-        StatisticsMembership.Selection(year: selectedYear).includes(train)
     }
 
     /// The date buckets the loaded rides actually occupy, in date-bar order.
@@ -249,15 +225,10 @@ final class MileageStatisticsStore {
         task = nil
         passportTask = nil
         scopeTask = nil
+        // A cancelled request cannot satisfy a subsequent identical load.
+        servedFingerprint = nil
         progress = nil
-    }
-
-    // Identical inputs may acquire a new caller key while the calculation is running.
-    private var latestInputsKey: String?
-
-    private func markPublished(inputsKey: String?) {
-        publishedInputsKey = inputsKey
-        publishGeneration &+= 1
+        if case .loading = state { state = .idle }
     }
 
     /// The fingerprint the published figures answer for, or `nil` when they
@@ -301,52 +272,63 @@ final class MileageStatisticsStore {
     private static let passportNotComputable =
         "Passport statistics are not computable for these records."
 
-    /// Load the numbers for one region, or for all of them at once.
-    ///
-    /// `countries` is a list because §5.3.1's scope now has an 全部 entry. One
-    /// entry behaves exactly as this method always did; several are read as a
-    /// single network — see `EdgeIndexCache.merged`, and `categoryCountry`
-    /// for which vocabulary the rows are then named in.
-    ///
-    /// Returns immediately, having changed nothing, when the fingerprint of
-    /// what it was handed matches the one on screen. That is the ordinary case
-    /// now: the shell re-keys this load on the whole record of every journey,
-    /// so an edit to a colour, a name, a note or a visibility flag arrives
-    /// here as a call with identical inputs. See ``Fingerprint``.
-    ///
-    /// An empty journey list is answered synchronously without reading a rail
-    /// package. The screen already has a dedicated empty state, so there is no
-    /// numerator to match and no coverage denominator to build. Keeping this
-    /// guard here (rather than only in the shell) also makes every caller obey
-    /// the same no-work contract and lets an empty reload cancel an older
-    /// calculation that may still be running.
-    func load(scope: StatisticsScope, trains: [Train], rides: [RiddenRouteStore.DrawnRide]) {
-        RailSignpost.jobs.mark("stats.load.request", trains.count)
-        let members = Set(scope.filter(trains, rides: rides).map(\.id))
-        let selected = StatisticsMembership.slice(
-            trains: trains, regionCode: nil, rule: Region.scopeRule,
-            selection: .init(year: selectedYear, groupID: selectedJourneyGroupID,
-                             dates: dateSelection), memberIDs: members).trains
-        let ids = Set(selected.map(\.id))
-        load(countries: scope.countries, japanLeaves: scope.japanLeavesForIndex,
-             trains: selected, rides: rides.filter { ids.contains($0.id) })
+    /// Prepared only for a Japanese sub-region. Date and group changes
+    /// reuse the same index. Changing the source trips or rebuilding their
+    /// routes invalidates it.
+    private var areaIndex: JapanAreaIndex?
+    @ObservationIgnored private var indexedTrains: [Train]?
+    @ObservationIgnored private var indexedReload = -1
+
+    var hasAreaIndex: Bool { areaIndex != nil }
+
+    func areaMemberIDs(_ area: StatisticsArea?) -> Set<String>? {
+        guard let area else { return nil }
+        return areaIndex?.members(in: area) ?? []
     }
 
-    func load(countries: [String], japanLeaves: Set<JapanAreaLeaf>? = nil,
-        trains: [Train], rides: [RiddenRouteStore.DrawnRide], inputsKey: String? = nil
-    ) {
-        latestInputsKey = inputsKey
-        let leavesKey = japanLeaves.map { $0.map(\.rawValue).sorted().joined(separator: ",") } ?? "*"
-        let fingerprint = Self.fingerprint(
-            countries: countries, japanLeavesKey: leavesKey, trains: trains, rides: rides)
-        guard fingerprint != servedFingerprint else {
-            if case .loaded = state, publishedInputsKey != inputsKey {
-                markPublished(inputsKey: inputsKey)
-            }
-            return
+    func load(region: Region?, area: StatisticsArea?, trains: [Train], reload: Int) async {
+        guard !Task.isCancelled else { return }
+        let revision = requestRevision
+        RailSignpost.jobs.mark("stats.load.request", trains.count)
+        if let source = indexedTrains, !ArrayGeneration.same(source, trains) || reload != indexedReload {
+            indexedTrains = nil
+            areaIndex = nil
         }
+        let japanArea = region == .jp ? area : nil
+        if japanArea != nil, areaIndex == nil {
+            invalidateScope(requestLoad: false)
+            do {
+                let index = try await JapanAreaIndex.build(trains: trains)
+                try Task.checkCancellation()
+                guard revision == requestRevision else { return }
+                indexedTrains = trains
+                indexedReload = reload
+                areaIndex = index
+            } catch {
+                guard !Task.isCancelled, revision == requestRevision else { return }
+                progress = nil
+                state = .failed(error.localizedDescription)
+                return
+            }
+        }
+        let countries = region.map { [$0.code] } ?? Region.enabledOrdered.map(\.code)
+        if let current = servedFingerprint, current.area != japanArea || current.countries != countries {
+            invalidateScope(requestLoad: false)
+        }
+        let selection = StatisticsMembership.Selection(
+            year: selectedYear, groupID: selectedJourneyGroupID, dates: dateSelection)
+        let (selected, fingerprint) = await Self.prepare(
+            trains: trains, region: region, area: japanArea, countries: countries, reload: reload,
+            selection: selection, memberIDs: areaMemberIDs(japanArea))
+        guard !Task.isCancelled, revision == requestRevision else { return }
+        load(trains: selected, fingerprint: fingerprint)
+    }
+
+    private func load(trains: [Train], fingerprint: Fingerprint) {
+        let countries = fingerprint.countries
+        guard fingerprint != servedFingerprint else { return }
         guard !trains.isEmpty else {
-            clearForEmpty(fingerprint: fingerprint, inputsKey: inputsKey)
+            clearForEmpty(fingerprint: fingerprint)
             return
         }
         // The entries this load would produce, journey for journey, are
@@ -363,8 +345,7 @@ final class MileageStatisticsStore {
             Self.differsOnlyInPassport(previous, fingerprint)
         {
             reloadPassportOnly(
-                fingerprint: fingerprint, trains: trains, entries: context.entries,
-                inputsKey: inputsKey)
+                fingerprint: fingerprint, trains: trains, entries: context.entries)
             return
         }
         servedFingerprint = fingerprint
@@ -372,24 +353,9 @@ final class MileageStatisticsStore {
         passportTask?.cancel()
         scopeTask?.cancel()
         state = .loading
+        progress = Progress(stage: .aggregating)
         let total = trains.count
         let country = Self.categoryCountry(for: countries)
-        // Only the regions these rides can reach need their edges; the rest
-        // contribute their unchanged denominators without decoding a package.
-        // Every region a journey is solved across (`RouteScope.regions`), not
-        // only the home region a ride is filed under.
-        var matchable: Set<String>? = EdgeIndexCache.matchableCountries(
-            rideCountries: rides.map(\.country)
-                + trains.flatMap { Region.regionsTouched($0).map(\.code) })
-#if DEBUG
-        // A/B measurement only: every region decoded in full, as before.
-        if ProcessInfo.processInfo.environment["RAILMAP_DEBUG_STATS_FULL_INDEX"] == "1" {
-            matchable = nil
-        }
-#endif
-        let matchableKey = matchable.map {
-            countries.filter($0.contains).sorted().joined(separator: ",")
-        } ?? "*"
         task = Task { [weak self] in
             guard let self else { return }
             let interval = RailSignpost.jobs.begin("stats.load")
@@ -399,59 +365,22 @@ final class MileageStatisticsStore {
             let peakAtStart = Self.peakFootprintMB()
 #endif
             do {
-                self.progress = Progress(stage: .readingNetwork)
-                let index = try await Self.readNetwork(
-                    countries: countries, japanLeaves: japanLeaves, matchable: matchable)
-                try Task.checkCancellation()
-#if DEBUG
-                let indexed = ContinuousClock.now
-#endif
-
-                self.progress = Progress(stage: .matchingRides, completed: 0, total: total)
-                // The entry cache is only valid against the index it was
-                // matched on — its edge ids are indices into that index's
-                // arrays — so a change of scope starts from nothing.
-                // `attribution-policy-v2` is part of that identity: in-place
-                // retirement stays in the reference-geometry denominator, and
-                // a country-only key would reuse entries matched under the
-                // previous attribution. No history or package revision is in
-                // scope here, so the key does not carry one.
-                // The matchable countries decide which regions carry edges, so
-                // they are part of the index identity: a first ride in a new
-                // region rebuilds its edges and shifts the merged edge ids.
-                let indexKey = countries.joined(separator: ",") + "|" + leavesKey
-                    + "|" + matchableKey + "|attribution-policy-v2"
-                if self.entryCacheIndexKey != indexKey {
-                    self.entryCache = [:]
-                    self.entryCacheIndexKey = indexKey
-                }
-                let prepared = try await Self.matchRides(
-                    trains: trains, journeys: fingerprint.journeys, rides: rides, index: index,
-                    cache: self.entryCache,
-                    report: { [weak self] done in
-                        Task { @MainActor in
-                            guard let self, self.servedFingerprint == fingerprint,
-                                self.progress?.stage == .matchingRides else { return }
-                            self.progress = Progress(
-                                stage: .matchingRides, completed: done, total: total)
-                        }
-                    })
+                let built = try await PackStatisticsEngine.build(countries: countries, trains: trains)
                 try Task.checkCancellation()
 #if DEBUG
                 let matched = ContinuousClock.now
 #endif
-
-                self.progress = Progress(stage: .aggregating)
+                let index = built.index
                 let context = Context(
                     country: country, index: index,
-                    trains: prepared.trains, entries: prepared.entries)
+                    trains: built.trains, entries: built.entries)
 
                 // A scope that no longer names a real day cannot be answered.
                 // Falling back to the combined view rather than to the first
                 // remaining day keeps the reset visible: the screen says 全部
                 // and reads `--`, instead of quietly reporting a day nobody
                 // asked about.
-                let dates = Dates.availableDates(prepared.trains)
+                let dates = Dates.availableDates(built.trains)
                 if self.selectedDate != Dates.allDates,
                     !dates.contains(self.selectedDate)
                 {
@@ -461,31 +390,21 @@ final class MileageStatisticsStore {
 
                 let result = try await Self.aggregate(context: context, selectedDate: scope)
                 try Task.checkCancellation()
-                // Grouped from the entries that were just matched, off the
-                // main actor for the same reason the aggregate is: it is a
-                // pass over every stop of every journey, and the panel it
-                // lands in is a scroll view the reader may already be moving.
-                let grouped = await Self.group(trains: trains, entries: prepared.entries)
+                let grouped = await Self.group(trains: trains, entries: built.entries)
                 try Task.checkCancellation()
 #if DEBUG
                 let finished = ContinuousClock.now
-                NSLog("[stats.timing] regions=%@ rides=%d edges=%d peakMB=%.0f->%.0f read=%@ match=%@ aggregate=%@ total=%@",
+                NSLog("[stats.timing] pack-native regions=%@ rides=%d edges=%d peakMB=%.0f->%.0f packBuild=%@ aggregate=%@ total=%@",
                     countries.joined(separator: ","), total, index.km.count,
                     peakAtStart, Self.peakFootprintMB(),
-                    String(describing: started.duration(to: indexed)),
-                    String(describing: indexed.duration(to: matched)),
+                    String(describing: started.duration(to: matched)),
                     String(describing: matched.duration(to: finished)),
                     String(describing: started.duration(to: finished)))
 #endif
-                // A date or region load that was superseded during `group`
-                // can still be the one running here. It must not publish over
-                // the fingerprint now being served. Same check as the progress
-                // updates and the failure path.
                 guard !Task.isCancelled, self.servedFingerprint == fingerprint else { return }
 
                 self.context = context
                 self.contextFingerprint = fingerprint
-                self.entryCache = prepared.cache
                 self.availableDates = dates
                 self.view = result
                 self.publishCoverage(of: index)
@@ -497,18 +416,12 @@ final class MileageStatisticsStore {
                 self.passportFailure = grouped == nil ? Self.passportNotComputable : nil
                 self.progress = nil
                 self.state = .loaded
-                self.markPublished(inputsKey: self.latestInputsKey)
-                // The scope can be moved while the load is still running; the
-                // answer just computed is then for the wrong day.
+                self.publishGeneration &+= 1
                 if self.selectedDate != scope { self.rescope() }
             } catch is CancellationError {
                 return
             } catch {
-                // Only if these figures are still ours to clear. A load that
-                // was superseded can reach here between two cancellation
-                // checkpoints, and it must not take down the answer the load
-                // that replaced it is producing.
-                guard self.servedFingerprint == fingerprint else { return }
+                guard !Task.isCancelled, self.servedFingerprint == fingerprint else { return }
                 self.servedFingerprint = nil
                 self.context = nil
                 self.contextFingerprint = nil
@@ -516,7 +429,6 @@ final class MileageStatisticsStore {
                 self.passport = nil
                 self.passportFailure = nil
                 self.clearCoverage()
-                self.publishedInputsKey = nil
                 self.availableDates = []
                 self.lineTotals = []
                 self.lineOperators = [:]
@@ -539,7 +451,7 @@ final class MileageStatisticsStore {
     /// ``reloadPassportOnly(fingerprint:trains:entries:)`` pair the new
     /// `trains` against the old `entries` positionally.
     private nonisolated static func sameMileageInputs(_ a: Fingerprint, _ b: Fingerprint) -> Bool {
-        guard a.countries == b.countries, a.japanLeavesKey == b.japanLeavesKey,
+        guard a.countries == b.countries, a.area == b.area, a.reload == b.reload,
               a.journeys.count == b.journeys.count else { return false }
         for (x, y) in zip(a.journeys, b.journeys) {
             guard x.id == y.id, x.trainType == y.trainType, x.date == y.date, x.entry == y.entry
@@ -585,8 +497,7 @@ final class MileageStatisticsStore {
     /// one. `scopeTask` is left running: `context` is unchanged by this path,
     /// so a rescope already under way is still computing the right answer.
     private func reloadPassportOnly(
-        fingerprint: Fingerprint, trains: [Train], entries: [Statistics.TrainEntry],
-        inputsKey: String?
+        fingerprint: Fingerprint, trains: [Train], entries: [Statistics.TrainEntry]
     ) {
         servedFingerprint = fingerprint
         passportTask?.cancel()
@@ -598,7 +509,7 @@ final class MileageStatisticsStore {
             guard !Task.isCancelled, self.servedFingerprint == fingerprint else { return }
             self.passport = grouped
             self.passportFailure = grouped == nil ? Self.passportNotComputable : nil
-            self.markPublished(inputsKey: self.latestInputsKey)
+            self.publishGeneration &+= 1
         }
     }
 
@@ -608,7 +519,7 @@ final class MileageStatisticsStore {
     /// particular, retaining `context` would let a later date selection
     /// aggregate the deleted journeys again, while retaining `progress` would
     /// leave the empty card claiming that a calculation was still underway.
-    private func clearForEmpty(fingerprint: Fingerprint, inputsKey: String?) {
+    private func clearForEmpty(fingerprint: Fingerprint) {
         task?.cancel()
         passportTask?.cancel()
         scopeTask?.cancel()
@@ -626,10 +537,8 @@ final class MileageStatisticsStore {
         passportFailure = nil
         progress = nil
         availableDates = []
-        entryCache = [:]
-        entryCacheIndexKey = ""
         state = .loaded
-        markPublished(inputsKey: inputsKey)
+        publishGeneration &+= 1
     }
 
     /// Move the statistics screen's own date scope.
@@ -663,10 +572,10 @@ final class MileageStatisticsStore {
         let owningFingerprint = contextFingerprint
         scopeTask?.cancel()
         let scope = selectedDate
+        progress = Progress(stage: .scopingDay)
         scopeTask = Task { [weak self] in
             guard let self else { return }
             do {
-                self.progress = Progress(stage: .scopingDay)
                 let result = try await Self.aggregate(context: context, selectedDate: scope)
                 try Task.checkCancellation()
                 guard self.contextFingerprint == owningFingerprint else { return }
@@ -712,24 +621,6 @@ final class MileageStatisticsStore {
 
     // MARK: - the phases
 
-    /// The region's edge index, from the cache that owns it.
-    ///
-    /// This used to read and index `rail-sections*.json` itself, once per
-    /// load. The numbers now reload on every edit rather than only on an add
-    /// or a delete, and the network is the same file every time — see
-    /// ``EdgeIndexCache``, which is also what the map's ridden-line category
-    /// filter classifies against.
-    private nonisolated static func readNetwork(
-        countries: [String], japanLeaves: Set<JapanAreaLeaf>?, matchable: Set<String>?
-    ) async throws -> Statistics.EdgeIndex {
-        let interval = RailSignpost.jobs.begin("stats.readNetwork")
-        defer { RailSignpost.jobs.end("stats.readNetwork", interval) }
-        let index = try await EdgeIndexCache.shared.scoped(
-            countries: countries, japanLeaves: japanLeaves, matchable: matchable)
-        try Task.checkCancellation()
-        return index
-    }
-
     /// Whose vocabulary the category rows are named in.
     ///
     /// One region answers for itself. Several have no single answer, and the
@@ -740,86 +631,6 @@ final class MileageStatisticsStore {
     /// other four need.
     private nonisolated static func categoryCountry(for countries: [String]) -> String {
         countries.count == 1 ? countries[0] : Region.jp.code
-    }
-
-    /// One journey's matched entry, with the digest of everything it was
-    /// computed from.
-    ///
-    /// `collectTrainStatsEntry` is a pure function of the drawn geometry, each
-    /// section's two endpoint names, which sections were RIDDEN, the edge
-    /// index, and the ride date (`Dates.trainDate` — the day the walk keeps
-    /// an edge only when it is in service). So an entry can be reused exactly
-    /// when all of those are unchanged, and the digest is those inputs and
-    /// nothing else — a key built from fewer would reuse an entry the reader's
-    /// edit had invalidated, which is a mileage figure that silently does not
-    /// move. The date is an input even when the geometry is identical.
-    typealias CachedEntry = MileageMatching.CachedEntry
-
-    /// Every journey's entry from the last load, and the index they were
-    /// matched against.
-    ///
-    /// The second of the two caches, and the one that survives a load which
-    /// actually has work to do. Measured over the national sample in release
-    /// (`ios/tools/bench`, Apple silicon), against the 377,620-edge Japanese
-    /// index: matching all 201 journeys is **425 ms**, and matching one is
-    /// 1.96 ms — so an edit that moves one journey pays for one, not 201.
-    ///
-    /// ``Fingerprint`` sits in front of it and answers a different question.
-    /// This one asks, per journey, "may I reuse the entry I matched last
-    /// time"; the fingerprint asks, of the whole load, "is there anything to
-    /// re-answer at all" — and when there is not, none of this runs, the
-    /// network is not re-read, and the figures never leave the screen. Before
-    /// either existed, recolouring one journey re-walked every vertex of every
-    /// other one, because the shell's route key is the whole record.
-    private var entryCache: [String: CachedEntry] = [:]
-    /// Which index `entryCache` was built against; a scope change invalidates
-    /// every entry in it, because the edge ids an entry holds are indices into
-    /// that index's own arrays. The string is the country list joined by
-    /// commas, then `|attribution-policy-v2`.
-    private var entryCacheIndexKey = ""
-
-    private nonisolated static func matchRides(
-        trains: [Train], journeys: [Fingerprint.Journey],
-        rides: [RiddenRouteStore.DrawnRide], index: Statistics.EdgeIndex,
-        cache: [String: CachedEntry],
-        report: @Sendable (Int) -> Void
-    ) async throws -> Prepared {
-        let interval = RailSignpost.jobs.begin("stats.matchRides")
-        defer { RailSignpost.jobs.end("stats.matchRides", interval) }
-        guard trains.count == journeys.count else { throw RecordMismatch() }
-        for (train, journey) in zip(trains, journeys) {
-            guard train.id == journey.id else { throw RecordMismatch() }
-        }
-        let ridesByID = Dictionary(rides.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        // The fingerprint and matcher share date/digest definitions. Map only
-        // platform route values here; the use case owns matching, cache reuse,
-        // ordered entries and pruning. Coordinate arrays retain their storage.
-        let snapshots = try zip(trains, journeys).map { train, journey in
-            try Task.checkCancellation()
-            // A valid cached entry needs no route payload. Preserve the fast
-            // path instead of mapping all segments for already-matched rides.
-            let segments: [MileageMatching.Segment]
-            if train.requiresRouteConfirmation || cache[train.id]?.digest == journey.entry {
-                segments = []
-            } else {
-                let ride = ridesByID[train.id]
-                let uncertified = RideRouteResolution.PhysicalGap.uncertifiedSections(ride?.physicalGaps ?? [])
-                segments = ride?.segments.filter { !uncertified.contains($0.segmentIndex) }.map {
-                    MileageMatching.Segment(
-                        sourceCoordinates: $0.sourceCoordinates, segmentIndex: $0.segmentIndex,
-                        from: $0.from, to: $0.to)
-                } ?? []
-            }
-            return MileageMatching.Journey(
-                train: train,
-                statisticsDate: journey.date,
-                entryDigest: journey.entry,
-                segments: segments,
-                routeConfirmation: train.routeConfirmation,
-                fullDistanceKnown: fullDistanceKnown(train: train, ride: ridesByID[train.id]),
-                recordedRouteMapping: ridesByID[train.id]?.recordedRouteMapping)
-        }
-        return try MileageMatching.match(journeys: snapshots, index: index, cache: cache, report: report)
     }
 
     // MARK: - what the numbers are a function of
@@ -835,7 +646,7 @@ final class MileageStatisticsStore {
     ///     measured against and the vocabulary the category rows are named in;
     ///   - per journey, in order: the id, the service description that groups
     ///     the 種別 rows, the normalised date bucket the day slice compares
-    ///     against, ``entryDigest(train:ride:)`` — geometry, endpoints, ridden
+    ///     against, ``entryDigest(train:)`` — geometry, endpoints, ridden
     ///     stops, and the ride date `collectTrainStatsEntry` reads — and
     ///     ``passportDigest(train:)``,
     ///     which covers everything ``PassportStatistics/build(trains:entries:)``
@@ -863,7 +674,8 @@ final class MileageStatisticsStore {
     /// passport screen reads a strict subset of what this one does.
     struct Fingerprint: Equatable, Sendable {
         let countries: [String]
-        let japanLeavesKey: String
+        let area: StatisticsArea?
+        let reload: Int
         let journeys: [Journey]
 
         struct Journey: Equatable, Sendable {
@@ -871,7 +683,7 @@ final class MileageStatisticsStore {
             let trainType: String?
             /// `Dates.trainDate` — the bucket, not the raw field.
             let date: String
-            /// ``entryDigest(train:ride:)``.
+            /// ``entryDigest(train:)``.
             let entry: Int
             /// ``passportDigest(train:)``. Split out from the other four
             /// fields rather than folded into one of them, so that an edit
@@ -884,17 +696,19 @@ final class MileageStatisticsStore {
         }
     }
 
-    private nonisolated static func fingerprint(
-        countries: [String], japanLeavesKey: String,
-        trains: [Train], rides: [RiddenRouteStore.DrawnRide]
-    ) -> Fingerprint {
+    @concurrent private static func prepare(
+        trains: [Train], region: Region?, area: StatisticsArea?, countries: [String], reload: Int,
+        selection: StatisticsMembership.Selection, memberIDs: Set<String>?
+    ) async -> ([Train], Fingerprint) {
+        let selected = StatisticsMembership.slice(
+            trains: trains, regionCode: region?.code, rule: Region.scopeRule,
+            selection: selection, memberIDs: memberIDs).trains
         let interval = RailSignpost.jobs.begin("stats.fingerprint")
         defer { RailSignpost.jobs.end("stats.fingerprint", interval) }
-        let ridesByID = Dictionary(rides.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return Fingerprint(
+        return (selected, Fingerprint(
             countries: countries,
-            japanLeavesKey: japanLeavesKey,
-            journeys: trains.map { train in
+            area: area, reload: reload,
+            journeys: selected.map { train in
                 Fingerprint.Journey(
                     id: train.id,
                     trainType: train.trainType,
@@ -902,14 +716,14 @@ final class MileageStatisticsStore {
                     // `trainDate` reads that field, then the eight digits
                     // spelled in the id, then `undated`. It does not read stops.
                     date: Dates.trainDate(train),
-                    entry: entryDigest(train: train, ride: ridesByID[train.id]),
+                    entry: entryDigest(train: train),
                     passport: passportDigest(train: train))
-            })
+            }))
     }
 
     /// Everything ``PassportStatistics/build(trains:entries:)`` reads off one
     /// `Train` directly that is not already covered by `Journey.trainType`,
-    /// `Journey.date` (the bucket) or ``entryDigest(train:ride:)`` (the stop
+    /// `Journey.date` (the bucket) or ``entryDigest(train:)`` (the stop
     /// fields `effectivelyRiddenStopIndexes` and `trainRideMinutes` read).
     ///
     /// That leaves: the raw `date` string — `Statistics.trainRideMinutes(_:clock:)`
@@ -923,7 +737,7 @@ final class MileageStatisticsStore {
     /// `name`, which is what a station or route row is keyed and named on.
     ///
     /// This is deliberately a flat listing rather than a hash of the whole
-    /// `Train`, for the same reason ``entryDigest(train:ride:)`` is: a hash of
+    /// `Train`, for the same reason ``entryDigest(train:)`` is: a hash of
     /// everything would also change on a colour, a note or a visibility flag,
     /// which is exactly the re-walk this fingerprint exists to skip.
     private nonisolated static func passportDigest(train: Train) -> Int {
@@ -943,66 +757,13 @@ final class MileageStatisticsStore {
         return hasher.finalize()
     }
 
-    /// Everything ``Statistics/collectTrainStatsEntry(features:index:rideDate:)`` reads
-    /// about one journey, as one number.
-    ///
-    /// The geometry arrives already digested — `DrawnRide.geometryDigest`
-    /// covers the section count, each section's index and each section's
-    /// canonical WGS84 coordinates — so this adds what that digest does not
-    /// cover and that the entry does read: each section's `from`/`to`, which
-    /// decide whether a section is attributed at all, the stop fields
-    /// `isRideSegment` consults, and the ride date (`Dates.trainDate`). A
-    /// date change with identical geometry must miss the cached entry.
-    ///
-    /// A journey with no drawn route is distinguished from one whose route
-    /// arrived: both produce an empty feature list today, but the second will
-    /// stop doing so the moment it solves, and a digest that could not tell
-    /// them apart would keep serving the empty answer.
-    /// Missing unridden sections do not make the selected ridden total unknown.
-    /// A disconnected boundary matters when both adjacent sections were ridden.
-    private nonisolated static func fullDistanceKnown(
-        train: Train, ride: RiddenRouteStore.DrawnRide?
-    ) -> Bool {
-        let stops = train.stops
-        let hasRiddenSection = (0..<max(0, stops.count - 1)).contains {
-            Statistics.isRideSegment(stops, segmentIndex: $0)
-        }
-        guard let ride else { return !hasRiddenSection }
-        func isRidden(_ sectionIndex: Int) -> Bool {
-            guard let stopInterval = ride.stopInterval(forSectionIndex: sectionIndex) else { return false }
-            return Statistics.isRideSegment(stops, segmentIndex: stopInterval)
-        }
-        for gap in ride.physicalGaps {
-            if isRidden(gap.segmentIndex),
-               !gap.isBoundary || isRidden(gap.segmentIndex - 1) {
-                return false
-            }
-        }
-        if case .partial(_, _, let gaps) = ride.route {
-            if gaps.contains(where: {
-                isRidden($0.segmentIndex) && (!$0.isBoundary || isRidden($0.segmentIndex - 1))
-            }) { return false }
-        }
-        if case .unavailable = ride.route { return !hasRiddenSection }
-        if case .historyDatabaseInvalid = ride.route { return !hasRiddenSection }
-        return true
-    }
-
-    nonisolated static func entryDigest(
-        train: Train, ride: RiddenRouteStore.DrawnRide?
-    ) -> Int {
+    /// Cache mileage against the same route inputs as the pack compiler.
+    /// Timetable edits also affect the displayed ride duration.
+    nonisolated static func entryDigest(train: Train) -> Int {
         var hasher = Hasher()
         hasher.combine(train.requiresRouteConfirmation)
-        hasher.combine(fullDistanceKnown(train: train, ride: ride))
-        if let ride, !train.requiresRouteConfirmation {
-            hasher.combine(true)
-            hasher.combine(ride.geometryDigest)
-            for segment in ride.segments {
-                hasher.combine(segment.from)
-                hasher.combine(segment.to)
-            }
-        } else {
-            hasher.combine(false)
+        if !train.requiresRouteConfirmation {
+            hasher.combine(RiddenRouteStore.PackInput(train: train, country: RouteScope(train).code).fingerprint)
         }
         for stop in train.stops {
             hasher.combine(stop.arrival)
@@ -1051,12 +812,6 @@ final class MileageStatisticsStore {
         return PassportStatistics.build(trains: trains, entries: entries)
     }
 
-    private struct RecordMismatch: LocalizedError {
-        var errorDescription: String? {
-            "Mileage records are not computable because the journeys and their fingerprints do not match."
-        }
-    }
-
     private func publishCoverage(of index: Statistics.EdgeIndex) {
         let known = !index.km.isEmpty && index.totalKm.isFinite && index.totalKm > 0
         coverageDenominatorKnown = known
@@ -1077,272 +832,14 @@ final class MileageStatisticsStore {
         let entries: [Statistics.TrainEntry]
     }
 
-    private typealias Prepared = MileageMatching.Result
 
 }
 
 extension MileageStatisticsStore {
-    /// The same measured values feed the dashboard and every share-card shape.
-    func widgetData(
-        _ kind: StatisticsCardKind, trains: [Train], scopeName: String,
-        region: Region? = nil, localization: AppLocalization
-    ) -> StatsWidgetData? {
-        let passport = self.passport.flatMap { $0.isEmpty ? nil : $0 }
-        let widgetDateScope: String? = {
-            let dates = dateSelection
-            if let start = dates.start {
-                let end = dates.end ?? start
-                let range = start == end ? TripDateLabel.label(start, .compact, language: localization.language) : "\(TripDateLabel.label(start, .compact, language: localization.language)) – \(TripDateLabel.label(end, .compact, language: localization.language))"
-                let excluded = dates.excludedDates.sorted().map { "− \(TripDateLabel.label($0, .compact, language: localization.language))" }
-                return ([range] + excluded).joined(separator: " · ")
-            }
-            return selectedYear.map { String($0) }
-        }()
-
-        func serviceWidgetRows(_ groups: Statistics.ServiceGroups) -> [StatsWidgetRow] {
-            let values = StatisticsFormat.serviceRows(groups)
-            let total = values.reduce(0) { $0 + $1.group.km }
-            return values.map { row in
-                StatsWidgetRow(
-                    id: row.id, label: localization.statsCategoryText(row.key),
-                    value: "\(StatisticsFormat.km(row.group.km)) km",
-                    fraction: total > 0 ? row.group.km / total : 0)
-            }
-        }
-
-        func tallyWidgetRows(
-            _ tallies: [PassportStatistics.Tally],
-            label: (PassportStatistics.Tally) -> String
-        ) -> [StatsWidgetRow] {
-            let peak = Double(tallies.first?.count ?? 0)
-            return tallies.map { tally in
-                StatsWidgetRow(
-                    id: tally.id, label: label(tally), value: StatisticsFormat.rideCount(tally.count, localization: localization),
-                    fraction: peak > 0 ? Double(tally.count) / peak : 0)
-            }
-        }
-
-        func normalizedRows(
-            _ values: [(String, String, String, Double, String?)]
-        ) -> [StatsWidgetRow] {
-            let peak = values.map { $0.3 }.max() ?? 0
-            return values.map { id, label, value, magnitude, emblem in
-                StatsWidgetRow(
-                    id: id, label: label, value: value,
-                    fraction: peak > 0 ? magnitude / peak : 0, emblem: emblem)
-            }
-        }
-
-        func widgetJourneyDetail(
-            _ journey: PassportStatistics.Journey, trains: [Train],
-            kind: StatisticsCardKind
-        ) -> String {
-            var detail: [String] = []
-            if !journey.date.isEmpty { detail.append(TripDateLabel.label(journey.date, .compact, language: localization.language)) }
-            if let train = trains.first(where: { $0.id == journey.id }) {
-                let indexes = Statistics.effectivelyRiddenStopIndexes(train.stops)
-                if let first = indexes.first, let last = indexes.last {
-                    let start = RideCardTimeText.departure(of: train.stops[first])
-                    let end = RideCardTimeText.arrival(of: train.stops[last])
-                    let times = [start, end].compactMap { $0 }.filter { !$0.isEmpty }
-                    if !times.isEmpty { detail.append(times.joined(separator: " → ")) }
-                }
-            }
-            if kind == .distance, journey.minutes > 0 {
-                detail.append(StatisticsFormat.duration(journey.minutes, localization))
-            } else if kind == .time, journey.distanceIsKnown {
-                detail.append("\(StatisticsFormat.km(journey.km)) km")
-            }
-            return detail.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
-
-        func journeyEndpoints(_ journey: PassportStatistics.Journey) -> String {
-            "\(StatisticsFormat.placeName(journey.from, in: journey.region, region: region, localization: localization)) → \(StatisticsFormat.placeName(journey.to, in: journey.region, region: region, localization: localization))"
-        }
-
-        let title = localization.text(kind.localizationKey)
-        let empty = localization.text("ios.stats.shareNoData")
-        func data(
-            hero: String = "", unit: String = "", supporting: String? = nil,
-            contextDetail: String? = nil, secondaryValue: String? = nil, secondaryLabel: String? = nil,
-            rows: [StatsWidgetRow] = [], alternateRows: [StatsWidgetRow] = [],
-            columns: [StatsWidgetColumn] = []
-        ) -> StatsWidgetData {
-            StatsWidgetData(
-                title: title, hero: hero, unit: unit, supporting: supporting,
-                scopeLabel: scopeName, contextDetail: contextDetail ?? widgetDateScope,
-                secondaryValue: secondaryValue, secondaryLabel: secondaryLabel,
-                rows: rows, alternateRows: alternateRows, columns: columns,
-                emptyMessage: empty)
-        }
-
-        guard let stats = view else {
-            guard case .loaded = state, trains.isEmpty else { return nil }
-            return data()
-        }
-        switch kind {
-        case .recordTicket:
-            return data()
-        case .rides:
-            return data(hero: (passport?.journeys ?? 0).formatted())
-        case .dailyTicket:
-            guard let daily = stats.daily else { return data() }
-            return data(
-                hero: StatisticsFormat.km(daily.stats.services.km), unit: "km",
-                supporting: StatisticsFormat.duration(daily.stats.rideMinutes, localization),
-                contextDetail: TripDateLabel.label(daily.date, .compact, language: localization.language),
-                secondaryValue: daily.trainCount.formatted(),
-                secondaryLabel: localization.text("ios.ticket.label.rides"),
-                rows: serviceWidgetRows(daily.stats.services))
-        case .rhythm:
-            guard let passport else { return data() }
-            let months = passport.months(in: selectedYear)
-            var rhythmContext = [widgetDateScope ?? localization.text("ios.stats.shareAllYears")]
-            if passport.undated > 0 {
-                rhythmContext.append(localization.text(
-                    "ios.stats.shareUndatedExcluded", params: ["n": .number(Double(passport.undated))]))
-            }
-            guard months.contains(where: { $0.count > 0 }) else {
-                return data(contextDetail: rhythmContext.joined(separator: " · "))
-            }
-            let best = months.filter { $0.count > 0 }.max { $0.count < $1.count }
-            let weekdays = passport.weekdays(in: selectedYear)
-            return data(
-                hero: best.map { StatisticsFormat.monthName($0.id, localization: localization) } ?? "",
-                supporting: best.map { StatisticsFormat.journeyCount($0.count, localization: localization) },
-                contextDetail: rhythmContext.joined(separator: " · "),
-                alternateRows: normalizedRows(weekdays.map {
-                    ("weekday-\($0.id)", StatisticsFormat.weekdayLabel($0.id, short: true, localization: localization),
-                     StatisticsFormat.journeyCount($0.count, localization: localization), Double($0.count), nil)
-                }),
-                columns: months.map {
-                    StatsWidgetColumn(id: $0.id, label: $0.id.formatted(), value: $0.count)
-                })
-        case .distance:
-            guard let passport, let longest = passport.longestByDistance else { return data() }
-            var rows: [StatsWidgetRow] = []
-            rows.append(StatsWidgetRow(
-                id: "average", label: localization.text("ios.stats.perJourney"),
-                value: "\(StatisticsFormat.km(passport.averageKm)) km",
-                fraction: longest.km > 0 ? passport.averageKm / longest.km : 0))
-            if let shortest = passport.shortestByDistance, shortest.id != longest.id {
-                rows.append(StatsWidgetRow(
-                    id: "shortest", label: localization.text("ios.stats.shortestByDistance"),
-                    value: "\(StatisticsFormat.km(shortest.km)) km",
-                    fraction: longest.km > 0 ? shortest.km / longest.km : 0))
-            }
-            return data(
-                hero: StatisticsFormat.km(longest.km), unit: "km",
-                supporting: journeyEndpoints(longest),
-                contextDetail: widgetJourneyDetail(longest, trains: trains, kind: .distance), rows: rows)
-        case .time:
-            guard let passport, let longest = passport.longestByTime else { return data() }
-            var rows: [StatsWidgetRow] = []
-            rows.append(StatsWidgetRow(
-                id: "average", label: localization.text("ios.stats.perJourney"),
-                value: StatisticsFormat.duration(passport.averageMinutes, localization),
-                fraction: longest.minutes > 0 ? passport.averageMinutes / longest.minutes : 0))
-            return data(
-                hero: StatisticsFormat.duration(longest.minutes, localization),
-                supporting: journeyEndpoints(longest),
-                contextDetail: widgetJourneyDetail(longest, trains: trains, kind: .time), rows: rows)
-        case .coverage:
-            let total = totalKm
-            let overall = coverageReading(ridden: stats.overall.networkKm, denominator: total, localization: localization)
-            var rows = [StatsWidgetRow(
-                id: "overall", label: localization.statsCategoryText("stat.all"),
-                value: overall.bar, fraction: overall.fraction)]
-            rows += stats.categories.map { category in
-                let ridden = stats.overall.riddenByMask[category.mask] ?? 0
-                let categoryTotal = totalsByMask[category.mask] ?? 0
-                let reading = coverageReading(ridden: ridden, denominator: categoryTotal, localization: localization)
-                return StatsWidgetRow(
-                    id: "category-\(category.mask)",
-                    label: localization.statsCategoryText(category.i18n),
-                    value: reading.bar, fraction: reading.fraction)
-            }
-            return data(hero: overall.bar, rows: rows)
-        case .service:
-            let rows = serviceWidgetRows(stats.overall.services)
-            let best = rows.max { $0.fraction < $1.fraction }
-            return data(
-                hero: best.map { "\(StatisticsFormat.percent($0.fraction * 100))%" } ?? "",
-                supporting: best?.label,
-                contextDetail: [widgetDateScope, localization.text("ios.stats.shareDistanceShare")]
-                    .compactMap { $0 }.joined(separator: " · "), rows: rows)
-        case .stations:
-            guard let passport else { return data() }
-            return data(
-                hero: passport.stations.count.formatted(),
-                unit: localization.text("ios.stats.unit.stations"),
-                supporting: passport.stations.first.map {
-                    "\(localization.text("ios.stats.shareMostVisited")) · \(StatisticsFormat.placeName($0.name, in: $0.region, region: region, localization: localization))"
-                },
-                rows: tallyWidgetRows(passport.stations) { StatisticsFormat.placeName($0.name, in: $0.region, region: region, localization: localization) })
-        case .operators:
-            guard let passport else { return data() }
-            return data(
-                hero: passport.operators.count.formatted(),
-                unit: localization.text("ios.stats.unit.operators"),
-                supporting: passport.operators.first.map {
-                    "\(localization.text("ios.stats.shareMostRidden")) · \(StatisticsFormat.companyLabel($0.name))"
-                },
-                rows: tallyWidgetRows(passport.operators) { StatisticsFormat.companyLabel($0.name) })
-        case .routes:
-            guard let passport else { return data() }
-            return data(
-                hero: passport.routes.count.formatted(),
-                unit: localization.text("ios.stats.unit.routes"),
-                supporting: passport.routes.first.map {
-                    "\(localization.text("ios.stats.shareMostRidden")) · \(StatisticsFormat.routeLabel($0, region: region, localization: localization))"
-                },
-                rows: tallyWidgetRows(passport.routes, label: { StatisticsFormat.routeLabel($0, region: region, localization: localization) }))
-        case .topSegments:
-            let segments = stats.overall.topSegments?.all ?? []
-            let peak = Double(segments.first?.count ?? 0)
-            let rows = segments.map { row in
-                StatsWidgetRow(
-                    id: "\(row.from)\u{1f}\(row.to)", label: StatisticsFormat.sectionLabel(row, region: region, localization: localization),
-                    value: StatisticsFormat.rideCount(row.count, localization: localization),
-                    fraction: peak > 0 ? Double(row.count) / peak : 0)
-            }
-            return data(
-                hero: segments.first.map { $0.count.formatted() } ?? "",
-                unit: localization.text("ios.stats.card.rides"),
-                supporting: segments.first.map { StatisticsFormat.sectionLabel($0, region: region, localization: localization) }, rows: rows)
-        case .regions:
-            guard let passport, !passport.regions.isEmpty else { return data() }
-            let peak = passport.regions.map(\.km).max() ?? 0
-            let rows = passport.regions.map { tally in
-                StatsWidgetRow(
-                    id: tally.id, label: StatisticsFormat.regionName(tally.region, localization: localization),
-                    value: "\(StatisticsFormat.km(tally.km)) km",
-                    fraction: peak > 0 ? tally.km / peak : 0, emblem: StatisticsFormat.flag(tally.region))
-            }
-            return data(
-                hero: passport.regions.count.formatted(),
-                unit: localization.text("ios.stats.unit.regions"),
-                supporting: passport.regions.map { StatisticsFormat.flag($0.region) }.joined(separator: " "),
-                rows: rows)
-        case .lineDetail:
-            let lines = StatisticsLineCoverage.widgetRows(
-                masks: stats.categories.map(\.mask), totals: lineTotals,
-                operators: lineOperators, ridden: stats.overall.lineRidByCat)
-            let rows = lines.sorted { $0.percent > $1.percent }.map { line in
-                StatsWidgetRow(
-                    id: line.id, label: line.name,
-                    value: "\(StatisticsFormat.percent(line.percent))%",
-                    fraction: line.percent / 100)
-            }
-            return data(hero: lines.count.formatted(),
-                        unit: localization.text("ios.stats.unit.lines"),
-                        supporting: rows.first?.label, rows: rows)
-        }
-    }
-
     func recordTicketContent(
         trains: [Train], localization: AppLocalization
-    ) -> (displays: [TicketDisplay], fields: [TicketField], span: String?)? {
+    ) -> (displays: [TicketDisplay], fields: [TicketField], span: String?,
+          pending: Bool, allPending: Bool)? {
         guard let stats = view?.overall else { return nil }
         let total = totalKm
         // The headline distance and the coverage fraction are two different
@@ -1356,9 +853,13 @@ extension MileageStatisticsStore {
         let distance = allPending ? localization.text("ios.routeGuide.unknownDistance")
             : StatisticsFormat.km(stats.riddenAll)
         let rides = trains.count.formatted()
-        let stops = trains.reduce(0) { $0 + $1.stops.count }.formatted()
+        let stopCount = trains.reduce(0) { $0 + $1.stops.count }
+        let stops = stopCount.formatted()
         let coverage = coverageReading.text
-        let operators = riddenOperatorCount(stats).formatted()
+        // Count the same recorded operators as Rankings and the share sheet.
+        // A shared physical track can be owned by a different company.
+        let operatorCount = passport?.operators.count ?? riddenOperatorCount(stats)
+        let operators = operatorCount.formatted()
         let ridesUnit = localization.text("ios.ticket.unit.rides")
         let stopsUnit = localization.text("ios.ticket.unit.stops")
         let operatorsUnit = localization.text("ios.ticket.unit.operators")
@@ -1368,7 +869,8 @@ extension MileageStatisticsStore {
                     : localization.text("ios.ticket.label.distance"),
                 value: distance,
                 unit: allPending ? "" : "KM",
-                spoken: allPending ? distance : "\(distance) km"),
+                spoken: allPending ? distance : "\(distance) km",
+                magnitude: allPending ? nil : stats.riddenAll),
             StatisticsFormat.ticketRideTime(stats.rideMinutes, localization: localization),
         ]
         let fields: [TicketField] = [
@@ -1376,25 +878,27 @@ extension MileageStatisticsStore {
                 label: localization.text("ios.ticket.label.rides"),
                 value: rides,
                 unit: ridesUnit,
-                spoken: StatisticsFormat.ticketSpoken(rides, ridesUnit)),
+                spoken: StatisticsFormat.ticketSpoken(rides, ridesUnit), magnitude: Double(trains.count)),
             TicketField(
                 label: localization.text("ios.stops", fallback: "Stops"),
                 value: stops,
                 unit: stopsUnit,
-                spoken: StatisticsFormat.ticketSpoken(stops, stopsUnit)),
+                spoken: StatisticsFormat.ticketSpoken(stops, stopsUnit), magnitude: Double(stopCount)),
             TicketField(
                 label: localization.text("ios.ticket.label.coverage"),
                 value: allPending ? distance : coverage,
                 unit: allPending || !coverageReading.known
                     ? "" : localization.text("ios.ticket.unit.percent"),
-                spoken: allPending ? distance : coverageReading.spoken),
+                spoken: allPending ? distance : coverageReading.spoken,
+                magnitude: allPending || !coverageReading.known ? nil : coverageReading.fraction),
             TicketField(
                 label: localization.text("ios.stats.operatorsLabel"),
                 value: operators,
                 unit: operatorsUnit,
-                spoken: StatisticsFormat.ticketSpoken(operators, operatorsUnit)),
+                spoken: StatisticsFormat.ticketSpoken(operators, operatorsUnit), magnitude: Double(operatorCount)),
         ]
-        return (displays, fields, StatisticsFormat.issuedSpan(trains: trains, localization: localization))
+        return (displays, fields, StatisticsFormat.issuedSpan(trains: trains, localization: localization),
+                pending, allPending)
     }
 
     private func riddenOperatorCount(_ stats: Statistics.MileageStats) -> Int {
@@ -1413,5 +917,402 @@ extension MileageStatisticsStore {
         StatisticsFormat.coverageReading(
             ridden: ridden, denominator: denominator,
             fraction: coverageFraction(ridden: ridden, denominator: denominator), localization: localization)
+    }
+}
+
+/// Pure pack-native statistics engine over `TRPK v2.2` + `UserTripTileStore`
+/// (`JUTP1`). Computes exact centimeter interval unions per physical section
+/// directly from `CompiledTrip.refs` — zero legacy JSON files, zero
+/// `EdgeIndexCache`, zero polyline sampling, zero geometric re-matching.
+private enum PackStatisticsEngine {
+    struct Output: Sendable {
+        let index: Statistics.EdgeIndex
+        let trains: [Train]
+        let entries: [Statistics.TrainEntry]
+    }
+
+    private struct LineMeta: Sendable {
+        let name: String
+        let operatorName: String
+        let mask: Int
+    }
+
+    private struct PackCatalog: Sendable {
+        let country: String
+        let name: String
+        let entry: RailPackStore.Entry
+        var pack: TripPack { entry.pack }
+        var version: String { entry.version }
+        let lineMetaByInt: [Int32: LineMeta]
+        let primaryLineBySec: [Int32: Int32]
+        let totalKm: Double
+        let totalsByMask: [Int: Double]
+        let lineTotByCat: Statistics.OrderedDictionary<String, [Int: Double]>
+        let lineOperator: Statistics.OrderedDictionary<String, String>
+    }
+
+    private static let cacheLock = OSAllocatedUnfairLock<[String: PackCatalog]>(initialState: [:])
+
+    private static let jpMetroOperators: Set<String> = [
+        "東京地下鉄", "大阪市高速電気軌道", "東京都",
+        "札幌市", "仙台市", "横浜市", "名古屋市", "京都市", "神戸市", "福岡市",
+    ]
+    private static let jpTramOperators: Set<String> = [
+        "函館市", "阪堺電気軌道", "岡山電気軌道", "広島電鉄", "とさでん交通",
+        "長崎電気軌道", "熊本市", "鹿児島市", "万葉線", "宇都宮ライトレール",
+        "筑豊電気鉄道", "京福電気鉄道",
+    ]
+
+    private static func classifyMask(country: String, op: String, lineName: String) -> Int {
+        switch country {
+        case "tw":
+            if lineName.contains("高鐵") || op.contains("高鐵") || op.contains("高速鐵路") { return Statistics.maskHSR }
+            if lineName.contains("輕軌") { return Statistics.maskTRAM }
+            if op.contains("林業") || lineName.contains("阿里山") { return Statistics.maskPRIV }
+            if op.contains("捷運") || lineName.contains("捷運") { return Statistics.maskMETRO }
+            return Statistics.maskCONV
+        case "hk":
+            if op == "香港電車" { return Statistics.maskPRIV }
+            return lineName.hasPrefix("輕鐵") ? Statistics.maskTRAM : Statistics.maskMETRO
+        case "mo":
+            return Statistics.maskMETRO
+        default: // jp
+            var mask = 0
+            let isHSR = lineName.contains("新幹線")
+            if isHSR { mask |= Statistics.maskHSR } else { mask |= Statistics.maskCONV }
+            let isJR = isHSR || op.contains("旅客鉄道") || op.hasPrefix("JR")
+            if isJR { mask |= Statistics.maskJR }
+            let isArakawaTram = op == "東京都" && (lineName.contains("荒川") || lineName.contains("都電") || lineName.contains("トラム"))
+            let isSapporoTram = op == "札幌市" && (lineName.contains("市電") || lineName.contains("一条") || lineName.contains("山鼻") || lineName.contains("都心"))
+            let isMetro = jpMetroOperators.contains(op) && !isArakawaTram && !isSapporoTram
+            if isMetro { mask |= Statistics.maskMETRO }
+            let isTram = isArakawaTram || isSapporoTram || jpTramOperators.contains(op)
+                || lineName.contains("軌道") || lineName.contains("市電") || lineName.contains("路面")
+                || (op == "東急電鉄" && lineName.contains("世田谷"))
+                || (op == "伊予鉄道" && !lineName.contains("高浜") && !lineName.contains("横河原") && !lineName.contains("郡中"))
+                || (op == "富山地方鉄道" && (lineName.contains("市内") || lineName.contains("富山港")))
+            if isTram && !isMetro { mask |= Statistics.maskTRAM }
+            if !isJR && !isMetro && !isTram { mask |= Statistics.maskPRIV }
+            return mask
+        }
+    }
+
+    private static func catalog(for country: String) -> PackCatalog? {
+        guard let name = RailPackStore.stem(for: country) else { return nil }
+        return cacheLock.withLock { (cache) -> PackCatalog? in
+            if let existing = cache[country] { return existing }
+            guard let entry = RailPackStore.shared.entry(for: country) else { return nil }
+            let pack = entry.pack
+
+            var lineMetaByInt: [Int32: LineMeta] = [:]
+            for (lineID, lineInt) in pack.allLineIDs() where lineMetaByInt[lineInt] == nil {
+                let parts = PackTextSimilarity.parseLineKey(lineID)
+                let op = parts.operatorToken
+                let nm = parts.name.isEmpty ? lineID : parts.name
+                let mask = classifyMask(country: country, op: op, lineName: nm)
+                lineMetaByInt[lineInt] = LineMeta(name: nm, operatorName: op, mask: mask)
+            }
+
+            // Map every physical section slot to its primary lineInt AND collect
+            // all interval-chain spans across the entire network (`secMeta` only
+            // carries aligned geometry for a subset of slots, while `ICH1`
+            // interval chains cover every physical track section in the region).
+            var primaryLineBySec: [Int32: Int32] = [:]
+            var spansBySec: [Int32: [(Int32, Int32)]] = [:]
+            primaryLineBySec.reserveCapacity(pack.nSecSlots)
+            spansBySec.reserveCapacity(pack.nSecSlots)
+            for code in pack.allIntervalChainCodes() {
+                for piece in pack.intervalChain(forCode: code) {
+                    if primaryLineBySec[piece.slot] == nil, piece.line >= 0 {
+                        primaryLineBySec[piece.slot] = piece.line
+                    }
+                    let lo = min(piece.startCm, piece.endCm)
+                    let hi = max(piece.startCm, piece.endCm)
+                    if hi > lo {
+                        spansBySec[piece.slot, default: []].append((lo, hi))
+                    }
+                }
+            }
+
+            func unionLengthCm(_ spans: [(Int32, Int32)]) -> Int64 {
+                guard !spans.isEmpty else { return 0 }
+                let sorted = spans.sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
+                var total: Int64 = 0
+                var curLo = sorted[0].0
+                var curHi = sorted[0].1
+                for (lo, hi) in sorted.dropFirst() {
+                    if lo <= curHi {
+                        if hi > curHi { curHi = hi }
+                    } else {
+                        total += Int64(curHi - curLo)
+                        curLo = lo
+                        curHi = hi
+                    }
+                }
+                total += Int64(curHi - curLo)
+                return total
+            }
+
+            // Build network coverage denominators once from physical section lengths.
+            let cats = Statistics.categories(country: country)
+            var totalKm = 0.0
+            var totalsByMask: [Int: Double] = [:]
+            for c in cats { totalsByMask[c.mask] = 0 }
+            var lineTotByCat = Statistics.OrderedDictionary<String, [Int: Double]>()
+            var lineOpKm: [String: [String: Double]] = [:]
+
+            var allSlots = Set<Int32>(spansBySec.keys)
+            for sec in 0..<pack.nSecSlots {
+                let slot = Int32(sec)
+                if pack.sectionLengthCm(slot) > 0 { allSlots.insert(slot) }
+            }
+
+            for slot in allSlots {
+                let metaCm = Int64(max(0, pack.sectionLengthCm(slot)))
+                let chainCm = spansBySec[slot].map(unionLengthCm) ?? 0
+                let lenCm = max(metaCm, chainCm)
+                guard lenCm > 0 else { continue }
+                let km = Double(lenCm) / 100_000.0
+                totalKm += km
+                let meta = primaryLineBySec[slot].flatMap { lineMetaByInt[$0] }
+                let mask = meta?.mask ?? Statistics.maskCONV
+                for c in cats where (mask & c.mask) != 0 {
+                    totalsByMask[c.mask, default: 0] += km
+                }
+                if let meta, !meta.name.isEmpty {
+                    var row = lineTotByCat[meta.name] ?? [:]
+                    for c in cats where (mask & c.mask) != 0 {
+                        row[c.mask, default: 0] += km
+                    }
+                    lineTotByCat[meta.name] = row
+                    if !meta.operatorName.isEmpty {
+                        lineOpKm[meta.name, default: [:]][meta.operatorName, default: 0] += km
+                    }
+                }
+            }
+
+            var lineOperator = Statistics.OrderedDictionary<String, String>()
+            for (lineName, ops) in lineOpKm {
+                if let best = ops.max(by: { $0.value < $1.value }) {
+                    lineOperator[lineName] = best.key
+                }
+            }
+
+            let created = PackCatalog(
+                country: country, name: name, entry: entry,
+                lineMetaByInt: lineMetaByInt, primaryLineBySec: primaryLineBySec,
+                totalKm: totalKm, totalsByMask: totalsByMask,
+                lineTotByCat: lineTotByCat, lineOperator: lineOperator)
+            cache[country] = created
+            return created
+        }
+    }
+
+    private static func solve(train: Train, country: String, catalog: PackCatalog) -> CompiledTripOutcome {
+        catalog.entry.compile(train: train)
+    }
+
+    private struct SecKey: Hashable {
+        let country: String
+        let sec: Int32
+    }
+
+    @concurrent static func build(countries: [String], trains: [Train]) async throws -> Output {
+        try Task.checkCancellation()
+        let activeCountries = countries.filter { RailPackStore.stem(for: $0) != nil }
+        let catalogs: [String: PackCatalog] = Dictionary(
+            uniqueKeysWithValues: activeCountries.compactMap { c in catalog(for: c).map { (c, $0) } })
+
+        // Merge network denominators across the scoped countries.
+        var totalKm = 0.0
+        var totalsByMask: [Int: Double] = [:]
+        var lineTotByCat = Statistics.OrderedDictionary<String, [Int: Double]>()
+        var lineOperator = Statistics.OrderedDictionary<String, String>()
+        for country in activeCountries {
+            guard let cat = catalogs[country] else { continue }
+            totalKm += cat.totalKm
+            for (m, v) in cat.totalsByMask { totalsByMask[m, default: 0] += v }
+            for (name, byCat) in cat.lineTotByCat.pairs {
+                var merged = lineTotByCat[name] ?? [:]
+                for (m, v) in byCat { merged[m, default: 0] += v }
+                lineTotByCat[name] = merged
+            }
+            for (name, op) in cat.lineOperator.pairs where lineOperator[name] == nil {
+                lineOperator[name] = op
+            }
+        }
+
+        // Read in-memory snapshot from UserTripTileStore (0 redundant disk scans).
+        let store = UserTripTileStore.shared
+        let persisted = store.snapshot()
+        var newlySolved: [UserTripTileStore.BatchEntry] = []
+
+        enum ResolvedTrain {
+            case pending
+            case emptyKnown
+            case failed
+            case compiled(country: String, trip: CompiledTrip)
+        }
+
+        var resolved: [ResolvedTrain] = []
+        resolved.reserveCapacity(trains.count)
+
+        // Collect all centimeter cut-points per (country, sec) for exact interval union.
+        var cutPointsBySec: [SecKey: Set<Int32>] = [:]
+
+        for train in trains {
+            try Task.checkCancellation()
+            if train.requiresRouteConfirmation {
+                resolved.append(.pending)
+                continue
+            }
+            let hasRidden = (0..<max(0, train.stops.count - 1)).contains {
+                Statistics.isRideSegment(train.stops, segmentIndex: $0)
+            }
+            guard hasRidden else {
+                resolved.append(.emptyKnown)
+                continue
+            }
+            let country = RouteScope(train).code
+            guard let cat = catalogs[country] else {
+                resolved.append(.failed)
+                continue
+            }
+            let packInput = RiddenRouteStore.PackInput(train: train, country: country)
+            let fingerprint = cat.entry.packFingerprint(trainFingerprint: packInput.fingerprint)
+
+            let outcome: CompiledTripOutcome
+            if let rec = persisted[train.id], rec.fingerprint == fingerprint {
+                switch rec.kind {
+                case .trip:
+                    if let t = rec.trip { outcome = .trip(t) }
+                    else { outcome = .diagnostic(CompiledTripDiagnostic(trainID: train.id, reason: "empty")) }
+                case .diagnostic:
+                    outcome = .diagnostic(CompiledTripDiagnostic(trainID: train.id, reason: rec.reason ?? ""))
+                case .tombstone:
+                    outcome = solve(train: train, country: country, catalog: cat)
+                }
+            } else {
+                outcome = solve(train: train, country: country, catalog: cat)
+                newlySolved.append(cat.entry.batchEntry(
+                    trainID: train.id, fingerprint: fingerprint, outcome: outcome))
+            }
+
+            switch outcome {
+            case .diagnostic:
+                resolved.append(.failed)
+            case .trip(let trip):
+                resolved.append(.compiled(country: country, trip: trip))
+                for rf in trip.refs {
+                    let lo = min(rf.startCm, rf.endCm)
+                    let hi = max(rf.startCm, rf.endCm)
+                    guard lo >= 0, hi > lo else { continue }
+                    let key = SecKey(country: country, sec: rf.sec)
+                    cutPointsBySec[key, default: []].insert(lo)
+                    cutPointsBySec[key, default: []].insert(hi)
+                }
+            }
+        }
+
+        try Task.checkCancellation()
+        if !newlySolved.isEmpty {
+            _ = try? store.appendBatch(newlySolved, skipUnchanged: true) { !Task.isCancelled }
+        }
+
+        // Build elementary atomic sub-interval edges so `Statistics.aggregateMileageStats`
+        // computes the exact centimeter union with zero double-counting or quantization error.
+        var kmArr: [Double] = []
+        var maskArr: [Int] = []
+        var lineNameArr: [String] = []
+        var lineMaskArr: [Int] = []
+        var secSubIntervals: [SecKey: (cuts: [Int32], baseEdge: Int)] = [:]
+        secSubIntervals.reserveCapacity(cutPointsBySec.count)
+
+        for (key, cutsSet) in cutPointsBySec {
+            try Task.checkCancellation()
+            let cuts = cutsSet.sorted()
+            guard cuts.count >= 2 else { continue }
+            let cat = catalogs[key.country]
+            // A shared section must belong to the same line in the numerator and
+            // denominator. The first train's service can change with trip order
+            // and filters, while the pack's physical section owner is stable.
+            let lineInt = cat?.primaryLineBySec[key.sec]
+            let meta = lineInt.flatMap { cat?.lineMetaByInt[$0] }
+            let mask = meta?.mask ?? Statistics.maskCONV
+            let name = meta?.name ?? ""
+            let baseEdge = kmArr.count
+            secSubIntervals[key] = (cuts: cuts, baseEdge: baseEdge)
+            for i in 0..<(cuts.count - 1) {
+                let cm = cuts[i + 1] - cuts[i]
+                kmArr.append(Double(cm) / 100_000.0)
+                maskArr.append(mask)
+                lineNameArr.append(name)
+                lineMaskArr.append(mask)
+            }
+        }
+
+        let index = Statistics.EdgeIndex(
+            map: [:], km: kmArr, mask: maskArr,
+            lineName: lineNameArr, lineMask: lineMaskArr,
+            totalKm: totalKm, totalsByMask: totalsByMask,
+            lineTotByCat: lineTotByCat, lineOperator: lineOperator)
+
+        // Emit one Statistics.TrainEntry per train directly from its compiled refs.
+        var entries: [Statistics.TrainEntry] = []
+        entries.reserveCapacity(trains.count)
+
+        for (idx, item) in resolved.enumerated() {
+            try Task.checkCancellation()
+            let train = trains[idx]
+            switch item {
+            case .pending:
+                entries.append(Statistics.TrainEntry(distanceIsKnown: false))
+            case .emptyKnown:
+                entries.append(Statistics.TrainEntry(distanceIsKnown: true))
+            case .failed:
+                entries.append(Statistics.TrainEntry(distanceIsKnown: false))
+            case .compiled(let country, let trip):
+                var edgeIDs: [Int] = []
+                edgeIDs.reserveCapacity(trip.refs.count * 2)
+                var tripKm = 0.0
+                var bucketMask = 0
+                for rf in trip.refs {
+                    let lo = min(rf.startCm, rf.endCm)
+                    let hi = max(rf.startCm, rf.endCm)
+                    guard lo >= 0, hi > lo else { continue }
+                    let key = SecKey(country: country, sec: rf.sec)
+                    guard let sub = secSubIntervals[key] else { continue }
+                    // Binary search first cut >= lo
+                    var l = 0, r = sub.cuts.count - 1
+                    while l < r {
+                        let mid = (l + r) >> 1
+                        if sub.cuts[mid] < lo { l = mid + 1 } else { r = mid }
+                    }
+                    var ci = l
+                    while ci + 1 < sub.cuts.count && sub.cuts[ci + 1] <= hi {
+                        let edgeID = sub.baseEdge + ci
+                        edgeIDs.append(edgeID)
+                        bucketMask |= maskArr[edgeID]
+                        ci += 1
+                    }
+                    tripKm += Double(hi - lo) / 100_000.0
+                }
+                let riddenStops = Statistics.effectivelyRiddenStopIndexes(train.stops)
+                let fromName = riddenStops.first.map { train.stops[$0].name } ?? ""
+                let toName = riddenStops.last.map { train.stops[$0].name } ?? ""
+                let sections: [Statistics.RiddenSection] = (!fromName.isEmpty && !toName.isEmpty && tripKm > 0)
+                    ? [Statistics.RiddenSection(
+                        from: fromName, to: toName, km: tripKm,
+                        bucket: bucketMask == 0 ? Statistics.maskCONV : bucketMask,
+                        edgeIds: Array(Set(edgeIDs)).sorted())]
+                    : []
+                let known = trip.gaps.isEmpty
+                entries.append(Statistics.TrainEntry(
+                    edges: edgeIDs, spans: [], km: tripKm, segments: sections,
+                    distanceIsKnown: known, partialDistanceIsProven: !known && !edgeIDs.isEmpty))
+            }
+        }
+
+        return Output(index: index, trains: trains, entries: entries)
     }
 }

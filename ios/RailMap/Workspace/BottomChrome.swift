@@ -310,7 +310,9 @@ struct PanelHeader<Actions: View>: View {
                 .font(.system(size: size, weight: .bold))
                 .lineLimit(1)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(height: titleRow, alignment: .topLeading)
+                .frame(height: titleRow, alignment: .leading)
+                .contentTransition(.opacity)
+                .animation(RailMotion.crossfade, value: title)
                 .accessibilityIdentifier("panelHeader")
                 .accessibilityAddTraits(.isHeader)
                 .railSheetStageActions()
@@ -319,16 +321,16 @@ struct PanelHeader<Actions: View>: View {
                 subtitleLabel(visibleSubtitle)
                     .frame(height: BottomChromeMetrics.subtitleRow,
                            alignment: .topLeading)
-            } else {
-                Color.clear.frame(height: BottomChromeMetrics.subtitleRow)
             }
         }
     }
 
     private func subtitleLabel(_ value: String) -> some View {
         Text(value)
+            .contentTransition(.opacity)
+            .animation(RailMotion.crossfade, value: value)
             .font(.footnote) // ui-token-ok: subtitleRow height is derived from the footnote line height
-            .foregroundStyle(.secondary)
+            .foregroundStyle(RailPalette.detail)
             .lineLimit(1)
             .minimumScaleFactor(BottomChromeMetrics.smallestLegibleScale)
             .fixedSize(horizontal: false, vertical: true)
@@ -524,7 +526,7 @@ private struct ResidentBottomSheetModifier<SheetContent: View>: ViewModifier {
                 .opacity(isSuspended ? 0 : 1)
                 .allowsHitTesting(!isSuspended)
                 .accessibilityHidden(isSuspended)
-                .railAnimation(RailMotion.spring, value: isSuspended, reduceMotion: reduceMotion)
+                .animation(RailMotion.crossfade, value: isSuspended)
                 .presentationDetents( // ui-token-ok: hand-built detents (spec §0.1 resident surfaces)
                     isSuspended ? metrics.detents.union([suspendedDetent]) : metrics.detents,
                     selection: visibleDetent)
@@ -559,10 +561,14 @@ private struct ResidentBottomSheetModifier<SheetContent: View>: ViewModifier {
                     \.railSheetStageAction,
                     RailSheetStageAction(
                         move: { stage in
-                            switch metrics.available(stage) {
-                            case .compact: detent = metrics.compactDetent
-                            case .medium: detent = metrics.mediumDetent
-                            case .expanded: detent = .large
+                            withAnimation(
+                                RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)
+                            ) {
+                                switch metrics.available(stage) {
+                                case .compact: detent = metrics.compactDetent
+                                case .medium: detent = metrics.mediumDetent
+                                case .expanded: detent = .large
+                                }
                             }
                         },
                         stages: metrics.stages))

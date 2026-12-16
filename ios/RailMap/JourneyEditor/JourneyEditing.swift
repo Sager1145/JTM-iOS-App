@@ -40,14 +40,14 @@ struct JourneyEditing {
         let commit = itineraries.add(train)
         guard let id = commit.outcome, let persistence = commit.save else { return nil }
         itineraries.selectedTrainID = id
-        guard let committed = itineraries.store?.trains.first(where: { $0.id == id }) else {
+        guard let committed = itineraries.workingTrain(id: id) else {
             return nil
         }
         return Added(
             id: id,
             persistence: persistence,
             rollback: { [self] in
-                guard itineraries.store?.trains.first(where: { $0.id == id }) == committed,
+                guard itineraries.workingTrain(id: id) == committed,
                     itineraries.delete(id).outcome
                 else { return false }
                 if itineraries.selectedTrainID == id || itineraries.selectedTrainID == nil {
@@ -64,7 +64,7 @@ struct JourneyEditing {
         replacing originalID: String
     ) -> Replaced {
         let selectedBefore = itineraries.selectedTrainID
-        let original = itineraries.store?.trains.first(where: { $0.id == originalID })
+        let original = itineraries.workingTrain(id: originalID)
         let commit = itineraries.replace(train, replacing: originalID)
         switch commit.outcome {
         case .saved, .savedKeepingID:
@@ -72,10 +72,10 @@ struct JourneyEditing {
             switch commit.outcome {
             case .saved: recordID = train.id
             case let .savedKeepingID(keptID, _): recordID = keptID
-            case .refusedImportRunning, .notFound, .unsupportedRegion: preconditionFailure("handled above")
+            case .refusedImportRunning, .notFound: preconditionFailure("handled above")
             }
             guard let persistence = commit.save,
-                let committed = itineraries.store?.trains.first(where: { $0.id == recordID })
+                let committed = itineraries.workingTrain(id: recordID)
             else {
                 return Replaced(outcome: commit.outcome, persistence: commit.save, rollback: nil)
             }
@@ -85,7 +85,7 @@ struct JourneyEditing {
                 persistence: persistence,
                 rollback: { [self] in
                     guard let original,
-                        itineraries.store?.trains.first(where: { $0.id == recordID }) == committed
+                        itineraries.workingTrain(id: recordID) == committed
                     else { return false }
                     if recordID != original.id,
                         itineraries.store?.trains.contains(where: { $0.id == original.id }) == true
@@ -98,11 +98,11 @@ struct JourneyEditing {
                             itineraries.selectedTrainID = selectedBefore
                         }
                         return true
-                    case .savedKeepingID, .refusedImportRunning, .notFound, .unsupportedRegion:
+                    case .savedKeepingID, .refusedImportRunning, .notFound:
                         return false
                     }
                 })
-        case .refusedImportRunning, .notFound, .unsupportedRegion:
+        case .refusedImportRunning, .notFound:
             return Replaced(outcome: commit.outcome, persistence: nil, rollback: nil)
         }
     }

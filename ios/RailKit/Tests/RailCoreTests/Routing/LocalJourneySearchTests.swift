@@ -3,6 +3,55 @@ import Testing
 @testable import RailCore
 
 struct LocalJourneySearchTests {
+    @Test("The interactive distance ceiling can be resolved by adding a via")
+    func interactiveDistance() throws {
+        let package = try fixture([line("long", ["A", "M", "B"], distance: 601)])
+        let request = TripRoutePlanner.Request(originCode: "A", destinationCode: "B")
+        func solve(_ leg: TripRoutePlanner.Request) -> TripRoutePlanner.Outcome {
+            TripRoutePlanner.plan(package: package, request: leg, rideDate: nil, patterns: [], connectors: [])
+        }
+        #expect(solve(request) == .truncated)
+        let sections = TripRoutePlanner.sectionRequests(request, viaCodes: ["M"])
+        #expect(sections.count == 2)
+        for section in sections {
+            guard case .corridors(let rows) = solve(section) else {
+                Issue.record("An individual section is within budget")
+                return
+            }
+            #expect(rows.map(\.distanceKm) == [601])
+        }
+        // A stored trip is independent of the interactive search ceiling.
+        #expect(LocalJourneySearch.search(package: package, originCode: "A", destinationCode: "B").choices.count == 1)
+        let exact = LocalJourneySearch.search(package: package, originCode: "A", destinationCode: "B",
+                                               interactiveDistanceKm: 1202)
+        #expect(exact.choices.count == 1)
+        #expect(!exact.hitDistanceLimit)
+    }
+
+    @Test("Keep short loop alternatives, prune a large detour, and cap the number of proposals")
+    func interactiveAlternatives() throws {
+        let rows = [line("short", ["A", "X", "B"], distance: 2),
+                    line("loop", ["A", "Y", "B"], distance: 10),
+                    line("detour", ["A", "Z", "B"], distance: 100)]
+        let package = try fixture(rows)
+        let request = TripRoutePlanner.Request(originCode: "A", destinationCode: "B")
+        let routes = LocalJourneySearch.search(package: package, originCode: "A", destinationCode: "B",
+                                              interactiveDistanceKm: TripRoutePlanner.maximumDistanceKm)
+        #expect(routes.hitDistanceLimit)
+        #expect(routes.choices.map(\.lineIDs) == [["short"], ["loop"]])
+        let busy = try fixture((1...6).map { line("line\($0)", ["A", "via\($0)", "B"], distance: Double($0)) })
+        guard case .corridors(let offered) = TripRoutePlanner.plan(package: busy, request: request,
+            rideDate: nil, patterns: [], connectors: []) else {
+            Issue.record("Expected a bounded list of corridors")
+            return
+        }
+        #expect(offered.map(\.distanceKm) == [2, 4, 6])
+        #expect(offered.allSatisfy { $0.searchLimited })
+        let tiny = LocalJourneySearch.search(package: busy, originCode: "A", destinationCode: "B", maximumExpansions: 1)
+        #expect(tiny.expansions == 1)
+        #expect(tiny.isTruncated && tiny.choices.isEmpty)
+    }
+
     @Test("Shared station groups cannot supply physical continuation")
     func transfer() throws {
         let package = try fixture([
