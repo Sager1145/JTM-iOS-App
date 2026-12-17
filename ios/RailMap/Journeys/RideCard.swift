@@ -64,6 +64,7 @@ struct RideCard: View {
     @Environment(PanelMorph.self) private var morph: PanelMorph?
     /// Pass 3: the card's Share opens the one composer the workspace owns.
     @Environment(\.openShare) private var openShare
+    @Environment(\.tripExpansion) private var tripExpansion
     @State private var shareRequest: ShareRequest?
 
     private var stage: SheetStage { morph?.stage ?? .expanded }
@@ -125,11 +126,29 @@ struct RideCard: View {
     /// §9.4's short in-place replacement. Identical to `PanelHeader`'s rule on
     /// purpose: two headers morphing on two clocks during one drag is worse
     /// than either rule applied consistently.
-    private var serviceTitle: Text {
+    @ViewBuilder private var serviceTitle: some View {
         let name = JourneyTitle.cardName(train, showsTranslation: display?.showJourneyTranslations == true)
-        let primary = Text(verbatim: name.primary)
-        guard let original = name.original else { return primary }
-        return primary + Text(verbatim: " (\(original))").font(.caption).fontWeight(.regular)
+        if isCompact {
+            Text(verbatim: name.primary)
+        } else {
+            VStack(alignment: .leading, spacing: RailSpacing.s2) {
+                JourneyServiceFields(train: train)
+                if name.original != nil {
+                    Text(verbatim: name.primary).font(.subheadline).tripDetailFade(tripExpansion.showsDetails)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var routeTiming: RouteTimingView {
+        RouteTimingView(
+            origin: train.origin, destination: train.destination,
+            departure: departureTime, arrival: arrivalTime,
+            originPlatform: train.stops.first?.platformNumber,
+            destinationPlatform: train.stops.last?.platformNumber,
+            originCode: train.originStationCode, destinationCode: train.destinationStationCode,
+            region: Region.resolved(train))
     }
 
     private var progress: CGFloat {
@@ -150,119 +169,122 @@ struct RideCard: View {
             }
 
             Group {
-                if !isCompact {
+                if !isCompact && !scrollsHeader && !tripExpansion.detailsReady {
+                    // Match the first row of the scroll view without creating
+                    // its UIKit scroll host and lazy layout on the tap frame.
+                    routeTiming
+                        .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
+                        .padding(.top, RailSpacing.s4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .tripDetailFade(tripExpansion.showsDetails)
+                } else if !isCompact {
                     ScrollView {
-                    LazyVStack(alignment: .leading, spacing: WorkspaceMenuMetrics.contentSpacing) {
-                        if scrollsHeader {
-                            // No bottom padding of its own here: the stack's
-                            // own shared spacing is what separates it from
-                            // the route below, and adding both would open a
-                            // gap this card does not have anywhere else.
-                            header
-                                .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
-                        }
-
-                        RouteTimingView(
-                            origin: train.origin,
-                            destination: train.destination,
-                            departure: departureTime,
-                            arrival: arrivalTime,
-                            originPlatform: train.stops.first?.platformNumber,
-                            destinationPlatform: train.stops.last?.platformNumber,
-                            originCode: train.originStationCode,
-                            destinationCode: train.destinationStationCode,
-                            region: Region.resolved(train)
-                        )
-                        .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
-
-                        // §5.5: when the route needs a decision, the reason and
-                        // the affected interval come BEFORE the actions.
-                        if JourneyStateBlock.isPresent(presentation) {
-                            JourneyStateBlock(presentation: presentation)
-                                .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
-                        }
-
-                        QuietActionGroup(
-                            presentation: presentation,
-                            arrangesJourneyControlsInOneRow: true,
-                            addNote: tripNoteFlow.map { flow in { flow.beginAdd(train: train) } },
-                            perform: onPrimary,
-                            performSecondary: onSecondary
-                        )
-                        .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
-
-                        if let itineraries, let changeMemberships {
-                            if let previewGroup {
-                                let member = train.belongs(to: previewGroup.id)
-                                Button {
-                                    toggleMembership(previewGroup, update: changeMemberships)
-                                } label: {
-                                    Label(localization.text(
-                                        member ? "ios.journeyGroup.removeNamed" : "ios.journeyGroup.addNamed",
-                                        params: ["group": .string(previewGroup.name)]),
-                                          systemImage: member ? "minus.circle" : "plus.circle")
-                                }
-                                .buttonStyle(.railSecondary)
-                                .accessibilityIdentifier("groupPreviewToggle")
-                                .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
+                        LazyVStack(alignment: .leading, spacing: WorkspaceMenuMetrics.contentSpacing) {
+                            if scrollsHeader {
+                                // No bottom padding of its own here: the stack's
+                                // own shared spacing is what separates it from
+                                // the route below, and adding both would open a
+                                // gap this card does not have anywhere else.
+                                header
+                                    .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
                             }
-                            Menu {
-                                ForEach(itineraries.orderedJourneyGroups) { group in
-                                    let member = train.belongs(to: group.id)
-                                    Button {
-                                        toggleMembership(group, update: changeMemberships)
-                                    } label: {
-                                        Label(group.name, systemImage: member ? "checkmark" : "folder")
+
+                            routeTiming
+                                .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
+
+                            // The row can start moving without constructing the
+                            // action menus, route snapshot or station timeline.
+                            if tripExpansion.detailsReady {
+                                // §5.5: when the route needs a decision, the reason and
+                                // the affected interval come BEFORE the actions.
+                                if JourneyStateBlock.isPresent(presentation) {
+                                    JourneyStateBlock(presentation: presentation)
+                                        .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
+                                }
+
+                                QuietActionGroup(
+                                    presentation: presentation,
+                                    arrangesJourneyControlsInOneRow: true,
+                                    addNote: tripNoteFlow.map { flow in { flow.beginAdd(train: train) } },
+                                    perform: onPrimary,
+                                    performSecondary: onSecondary
+                                )
+                                .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
+
+                                if let itineraries, let changeMemberships {
+                                    if let previewGroup {
+                                        let member = train.belongs(to: previewGroup.id)
+                                        Button {
+                                            toggleMembership(previewGroup, update: changeMemberships)
+                                        } label: {
+                                            Label(localization.text(
+                                                member ? "ios.journeyGroup.removeNamed" : "ios.journeyGroup.addNamed",
+                                                params: ["group": .string(previewGroup.name)]),
+                                                  systemImage: member ? "minus.circle" : "plus.circle")
+                                        }
+                                        .buttonStyle(.railSecondary)
+                                        .accessibilityIdentifier("groupPreviewToggle")
+                                        .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
                                     }
+                                    Menu {
+                                        ForEach(itineraries.orderedJourneyGroups) { group in
+                                            let member = train.belongs(to: group.id)
+                                            Button {
+                                                toggleMembership(group, update: changeMemberships)
+                                            } label: {
+                                                Label(group.name, systemImage: member ? "checkmark" : "folder")
+                                            }
+                                        }
+                                        Button { onSecondary(.edit) } label: {
+                                            Label(localization.text("ios.journeyGroup.create"), systemImage: "folder.badge.plus")
+                                        }
+                                    } label: {
+                                        HStack(spacing: RailSpacing.s8) {
+                                            Image(systemName: "folder")
+                                            Text(train.journeyGroups.isEmpty ? localization.text("ios.journeyGroup.none")
+                                                 : train.journeyGroups.map(\.name).joined(separator: " · "))
+                                                .multilineTextAlignment(.leading).foregroundStyle(.primary)
+                                            Spacer()
+                                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                                        }
+                                        .font(.subheadline)
+                                        .frame(minHeight: RailSize.touch)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .menuIndicator(.hidden)
+                                    .accessibilityIdentifier("rideGroups")
+                                    .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
                                 }
-                                Button { onSecondary(.edit) } label: {
-                                    Label(localization.text("ios.journeyGroup.create"), systemImage: "folder.badge.plus")
-                                }
-                            } label: {
-                                HStack(spacing: RailSpacing.s8) {
-                                    Image(systemName: "folder")
-                                    Text(train.journeyGroups.isEmpty ? localization.text("ios.journeyGroup.none")
-                                         : train.journeyGroups.map(\.name).joined(separator: " · "))
-                                        .multilineTextAlignment(.leading).foregroundStyle(.primary)
-                                    Spacer()
-                                    Image(systemName: "chevron.up.chevron.down").font(.caption)
-                                }
-                                .font(.subheadline)
-                                .frame(minHeight: RailSize.touch)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.borderless)
-                            .menuIndicator(.hidden)
-                            .accessibilityIdentifier("rideGroups")
-                            .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
-                        }
 
-                        // The stop timeline and the service metadata — L3 and
-                        // L4 (§3.1), below the Hero that answers L1 and L2.
-                        //
-                        // `onRebuild` is deliberately NOT forwarded, and this
-                        // is the one place it matters: `RideDetailContent`
-                        // draws its own §5.5 route-state card, and handing it
-                        // a rebuild action would put a second button for the
-                        // same task on a surface whose Hero already carries it
-                        // as the one filled action (§3.1: 同一表面最多出现一个
-                        // 填充强调的主按钮). The card stays as the explanation
-                        // it is; the Hero above owns the verb. The pushed
-                        // detail screen still gets the action, because there
-                        // the card IS the surface.
-                        RideDetailContent(
-                            train: train,
-                            includesIdentity: false,
-                            includesStationPair: false,
-                            surface: AnyShapeStyle(Color.primary.opacity(0.05)),
-                            scrolls: false,
-                            onSetRidden: onSetRidden,
-                            tripNoteFlow: tripNoteFlow,
-                            actionButtonHeight: SheetIconButton<Image>.visualSide
-                        )
+                                // The stop timeline and the service metadata — L3 and
+                                // L4 (§3.1), below the Hero that answers L1 and L2.
+                                //
+                                // `onRebuild` is deliberately NOT forwarded, and this
+                                // is the one place it matters: `RideDetailContent`
+                                // draws its own §5.5 route-state card, and handing it
+                                // a rebuild action would put a second button for the
+                                // same task on a surface whose Hero already carries it
+                                // as the one filled action (§3.1: 同一表面最多出现一个
+                                // 填充强调的主按钮). The card stays as the explanation
+                                // it is; the Hero above owns the verb. The pushed
+                                // detail screen still gets the action, because there
+                                // the card IS the surface.
+                                RideDetailContent(
+                                    train: train,
+                                    includesIdentity: false,
+                                    includesStationPair: false,
+                                    surface: AnyShapeStyle(Color.primary.opacity(0.05)),
+                                    scrolls: false,
+                                    onSetRidden: onSetRidden,
+                                    tripNoteFlow: tripNoteFlow,
+                                    actionButtonHeight: SheetIconButton<Image>.visualSide
+                                )
+                            }
+                        }
+                        .padding(.top, RailSpacing.s4)
+                        .tripDetailFade(tripExpansion.showsDetails)
                     }
-                    .padding(.top, RailSpacing.s4)
-                }
                 // No bottom content margin here, and that is the fix rather
                 // than an omission: the panel reaches under the system tab
                 // bar, and SwiftUI already insets this scroll view's content
@@ -345,7 +367,7 @@ struct RideCard: View {
             // journey. Its side is interpolated like everything else here, so
             // it grows with the number beside it rather than stepping when the
             // sheet settles.
-            RouteLogoSquare(train: train, side: interpolated(36, 46))
+            RouteLogoSquare(train: train, side: interpolated(36, 46)).tripElement(.logo)
 
             // The filing date stays below the service title in the column
             // beside the logo, matching the journey list's identity header.
@@ -365,6 +387,7 @@ struct RideCard: View {
                             alignment: .top)
                         .clipped()
                         .accessibilityHidden(progress < 0.5)
+                        .tripDetailFade(tripExpansion.showsDetails)
                 }
             }
 
@@ -374,24 +397,7 @@ struct RideCard: View {
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .contentTransition(.identity)
-                    // §14.4: no key content truncated at an accessibility text
-                    // size. Three lines is a sensible ceiling for a名前 like
-                    // 「はるか38号（Haruka 38）（1038M）」 at ordinary sizes; at
-                    // an accessibility size the same name needs six, and
-                    // cutting it is cutting the answer to "which journey is
-                    // this". The collapsed header keeps its single line — that
-                    // form exists to leave the map visible, and it is one tap
-                    // from the full one.
-                    // Three lines ordinarily, six at an accessibility size —
-                    // which is what the note above always said and what the
-                    // code did not do. It was harmless while the app clamped
-                    // Dynamic Type at `xxxLarge`, because the sizes that need
-                    // six lines could not be reached; with that ceiling gone
-                    // (see `RailMapApp.swift`) a long service name at
-                    // `accessibility5` is cut at the third line, and the
-                    // sentence being cut is the answer to "which journey is
-                    // this".
-                    .lineLimit(progress > 0.5 ? (dynamicTypeSize.isAccessibilitySize ? 6 : 3) : 1)
+                    .lineLimit(progress > 0.5 ? nil : 1)
                     .fixedSize(horizontal: false, vertical: progress > 0.5)
 
                 // Collapsed, the journey has to say what it is in one line: the
@@ -463,6 +469,7 @@ struct RideCard: View {
                 .accessibilityIdentifier("journeyBackToList")
             }
             .padding(.top, actionsTopInset)
+            .tripDetailFade(tripExpansion.showsDetails)
         }
         .accessibilityElement(children: .contain)
     }
@@ -682,13 +689,16 @@ private struct RideIdentityHeaderLayout: Layout {
         let progress = clampedProgress
         let logo = subviews[0].sizeThatFits(.unspecified)
         let actions = subviews[3].sizeThatFits(.unspecified)
-        let naturalIdentity = subviews[2].sizeThatFits(.unspecified)
-        let naturalMetadata = subviews[1].sizeThatFits(.unspecified)
-        let intrinsicWidth = max(
-            naturalIdentity.width,
-            logo.width + spacing + naturalIdentity.width + spacing + actions.width,
-            logo.width + spacing + naturalMetadata.width + spacing + actions.width)
-        let width = max(1, proposedWidth ?? intrinsicWidth)
+        // With a known panel width, measuring the unwrapped labels first
+        // duplicates both text layouts on every drag update.
+        let width: CGFloat
+        if let proposedWidth, proposedWidth.isFinite {
+            width = max(1, proposedWidth)
+        } else {
+            let title = subviews[2].sizeThatFits(.unspecified)
+            let date = subviews[1].sizeThatFits(.unspecified)
+            width = max(1, logo.width + 2 * spacing + max(title.width, date.width) + actions.width)
+        }
 
         let metadataX = logo.width + spacing
         let metadataWidth = max(

@@ -10,7 +10,6 @@ struct RegressionGuardStrokeEngineMove {
     /// RailCore files that make up the engine, its inputs and its entry points.
     private static let engineFiles = [
         "RailKit/Sources/RailCore/Rendering/StrokeBake.swift",
-        "RailKit/Sources/RailCore/Rendering/ScreenPolylineThinning.swift",
         "RailKit/Sources/RailCore/Rendering/NetworkStrokeBake.swift",
         "RailKit/Sources/RailCore/Rendering/StrokeLineInput.swift",
         "RailKit/Sources/RailCore/Rendering/StrokeProjection.swift",

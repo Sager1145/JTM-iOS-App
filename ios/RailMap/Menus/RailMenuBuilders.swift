@@ -7,11 +7,16 @@ import SwiftUI
 struct StationCopyShareMenuItems: View {
     @Environment(AppLocalization.self) private var localization
 
-    let text: String
+    private let resolveText: () -> String
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String) { resolveText = { text } }
+
+    // SwiftUI constructs the contextMenu value while laying out each row.
+    // Keep catalog-backed labels lazy until it asks for the menu contents.
+    init(resolving text: @escaping () -> String) { resolveText = text }
 
     var body: some View {
+        let text = resolveText()
         Button {
             StationQualifierCopy.copy(text)
         } label: {

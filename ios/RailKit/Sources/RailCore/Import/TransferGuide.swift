@@ -5,9 +5,8 @@ import Foundation
 //  into stations and times.
 //
 //  **Not a port.** There is no JavaScript counterpart and no fixture: the web
-//  app has no screenshot importer. It lives in RailCore for the reason
-//  `RideMarkerVisibility` does — it is decidable without a platform
-//  underneath it, and `swift test` can only reach this far down.
+//  app has no screenshot importer. Keeping parsing in RailCore lets
+//  Swift tests exercise it without Vision or a platform UI.
 //
 //  The split that makes it testable is the one Vision hands us anyway:
 //

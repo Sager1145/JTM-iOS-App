@@ -2,6 +2,23 @@ import RailCore
 import RailPresentation
 import SwiftUI
 
+/// Presentation only. Never substitute translated text into route identities.
+enum ShareStationNames {
+    case translated, original
+
+    @MainActor func title(_ name: String, code: String?, region: Region?, using l: AppLocalization) -> String {
+        guard self == .translated else { return name }
+        let resolved = l.stationName(name, code: code, region: region)
+        if !resolved.isEmpty && resolved != name { return resolved }
+        // The Japanese map also carries unambiguous by-name translations for
+        // stops without a matching journey reading.
+        guard region == .jp, l.language != .ja, let catalog = JapaneseRailNames.shared else { return name }
+        let fallback = l.language == .en ? catalog.stations[name] : catalog.localizedStations[l.language.rawValue]?[name]
+        guard let fallback, !fallback.isEmpty else { return name }
+        return fallback
+    }
+}
+
 /// Resolve pass stations and line identities once, independently of the map snapshot.
 struct ShareTimeline: Sendable {
     let visits: [TripTimelineVisit]
@@ -36,6 +53,7 @@ struct ShareCardBuilder {
     /// Drawn-route length by journey, used where the statistics have no
     /// matched distance yet.
     var drawnKm: [String: Double] = [:]
+    var stationNames: ShareStationNames = .translated
 
     private func km(_ train: Train) -> Double? {
         passport?.journeyKm[train.id] ?? drawnKm[train.id].flatMap { $0 > 0 ? $0 : nil }
@@ -57,8 +75,11 @@ struct ShareCardBuilder {
         let last = train.stops.alightingStopIndex.map { train.stops[$0] }
         let rows = stopRows(train, mode: mode, timeline: timeline ?? ShareTimeline(
             train: train, sequence: RiddenLineSequence(train: train)), showLineNames: showLineNames)
-        let origin = rows.first?.title ?? train.origin
-        let destination = rows.last?.title ?? train.destination
+        let region = Region.resolved(train)
+        let origin = rows.first?.title ?? stationNames.title(
+            train.origin, code: train.originStationCode, region: region, using: l)
+        let destination = rows.last?.title ?? stationNames.title(
+            train.destination, code: train.destinationStationCode, region: region, using: l)
         // main: operator names through companyText (English operator names).
         let company = Self.known(train.company).map(JourneyBranding.companyText)
             ?? JourneyBranding.operatorLabels(of: train).joined(separator: " / ")
@@ -167,13 +188,14 @@ struct ShareCardBuilder {
             let arrival = Self.clock(stop.actualArrival, stop.arrival)
             let departure = Self.clock(stop.actualDeparture, stop.departure)
             let time: String
-            if index == first { time = departure ?? arrival ?? "" }
+            if let mark = stop.timelinePassMark { time = mark }
+            else if index == first { time = departure ?? arrival ?? "" }
             else if index == last { time = arrival ?? departure ?? "" }
             else if let arrival, let departure, arrival != departure { time = arrival + "–" + departure }
             else { time = arrival ?? departure ?? "" }
             return ShareCardContent.Row(
                 id: String(index), leading: time,
-                title: l.stationName(stop.name, code: stop.n02StationCode, region: region),
+                title: stationNames.title(stop.name, code: stop.n02StationCode, region: region, using: l),
                 trailing: stop.platformNumber.flatMap { $0 >= 0 ? l.platformText($0) : nil },
                 emphasised: terminal,
                 station: .init(evidence: stop.callEvidence,
@@ -235,10 +257,10 @@ struct ShareCardBuilder {
         ]
         if let terminals {
             displays = [
-                .station(label: l.text("ios.ai.departure"), name: l.stationName(
-                    terminals.start, code: terminals.startCode, region: terminals.startRegion)),
-                .station(label: l.text("ios.ai.arrival"), name: l.stationName(
-                    terminals.end, code: terminals.endCode, region: terminals.endRegion))
+                .station(label: l.text("ios.ai.departure"), name: stationNames.title(
+                    terminals.start, code: terminals.startCode, region: terminals.startRegion, using: l)),
+                .station(label: l.text("ios.ai.arrival"), name: stationNames.title(
+                    terminals.end, code: terminals.endCode, region: terminals.endRegion, using: l))
             ]
             fields += [
                 TicketField(label: label, value: kmText, unit: "KM", spoken: "\(kmText) km", magnitude: distance),

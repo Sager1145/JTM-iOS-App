@@ -306,3 +306,229 @@ struct PopupMenuHeader<Actions: View>: View {
         .accessibilityElement(children: .contain)
     }
 }
+
+// MARK: - Trip list → ride card
+
+enum TripElement: Hashable, Sendable { case row, logo, title }
+
+struct TripRowSnapshot: Sendable {
+    let frames: [TripElement: CGRect]
+}
+
+/// Only the row tracks scrolling. Its labels are measured locally, so scrolling
+/// a long list doesn't publish a new set of frames to the workspace every tick.
+@MainActor final class TripRowMeasurements {
+    let space = UUID()
+    var row = CGRect.zero
+    var labels: [TripElement: CGRect] = [:]
+
+    func snapshot() -> TripRowSnapshot {
+        var result = labels.mapValues { $0.offsetBy(dx: row.minX, dy: row.minY) }
+        result[.row] = row
+        return TripRowSnapshot(frames: result)
+    }
+}
+
+enum TripExpansion: Sendable {
+    case idle
+    case measuring(TripRowMeasurements)
+    case card(TripRowSnapshot, phase: TripCardMotion.Phase, detailsReady: Bool)
+
+    var detailsReady: Bool {
+        if case .card(_, _, let ready) = self { return ready }
+        return true
+    }
+
+    var showsDetails: Bool {
+        if case .card(_, let phase, _) = self { return phase.open }
+        return true
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var tripExpansion: TripExpansion = .idle
+}
+
+private struct TripElementMotion: ViewModifier {
+    let element: TripElement
+    @Environment(\.tripExpansion) private var expansion
+
+    @ViewBuilder func body(content: Content) -> some View {
+        switch expansion {
+        case .measuring(let measurements):
+            let space = measurements.space
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: {
+                measurements.labels[element] = $0
+            }
+        case .card(let snapshot, let phase, _):
+            let start = snapshot.frames[element]
+            let open = phase.open
+            content.visualEffect { view, proxy in
+                let target = proxy.frame(in: .global)
+                let source = open ? target : start ?? target
+                let scale = min(source.width / max(target.width, 1), source.height / max(target.height, 1))
+                return view.scaleEffect(scale)
+                    .offset(x: source.midX - target.midX, y: source.midY - target.midY)
+            }
+        case .idle:
+            content
+        }
+    }
+}
+
+extension View {
+    /// Only opacity changes. Don't pass the card's spring into the timeline.
+    func tripDetailFade(_ visible: Bool) -> some View {
+        animation(RailMotion.crossfade.delay(visible ? 0.12 : 0)) {
+            $0.opacity(visible ? 1 : 0)
+        }
+    }
+
+    func tripElement(_ element: TripElement) -> some View {
+        modifier(TripElementMotion(element: element))
+    }
+}
+
+/// Animate the path rather than resizing a stack of views on every frame.
+/// The list uses the same path with an even-odd fill to cut out the card.
+private nonisolated struct TripCardPath: Shape {
+    let start: CGRect
+    let inverse: Bool
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in bounds: CGRect) -> Path {
+        let t = min(1, max(0, progress))
+        let rest = 1 - t
+        let rect = CGRect(x: start.minX * rest + bounds.minX * t,
+                          y: start.minY * rest + bounds.minY * t,
+                          width: start.width * rest + bounds.width * t,
+                          height: start.height * rest + bounds.height * t)
+        var path = Path()
+        if inverse { path.addRect(bounds) }
+        path.addRoundedRect(in: rect, cornerSize: CGSize(width: RailRadius.control * rest,
+                                                       height: RailRadius.control * rest),
+                            style: .continuous)
+        return path
+    }
+}
+
+private struct TripCardSurface: View {
+    let row: CGRect
+    let mask: Bool
+    var inverse = false
+    let progress: CGFloat
+
+    var body: some View {
+        GeometryReader { proxy in
+            let bounds = proxy.frame(in: .global)
+            let start = row.offsetBy(dx: -bounds.minX, dy: -bounds.minY).insetBy(dx: -RailSpacing.s8, dy: 0)
+            let shape = TripCardPath(start: start, inverse: inverse, progress: progress)
+            if mask {
+                shape.fill(.white, style: FillStyle(eoFill: inverse))
+            } else {
+                shape.fill(Color.primary.opacity(0.07))
+                    .overlay { shape.stroke(Color.primary.opacity(0.24), lineWidth: 1) }
+                    .opacity(1 - progress)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// One driver for the resident list cutout, the card border, logo and title.
+/// Keep the expanded state mounted so a close can reverse even mid-spring.
+@MainActor @Observable final class TripCardMotion {
+    enum Phase: Sendable {
+        case initial, opening, expanded, closing
+        var open: Bool { self == .opening || self == .expanded }
+    }
+
+    let id: String
+    let measurements: TripRowMeasurements
+    private(set) var snapshot: TripRowSnapshot
+    private(set) var phase = Phase.initial
+    // Keep the timeline mounted on return, including its original scroll
+    // offset. An interrupted opening never needs to build it at all.
+    private(set) var detailsReady = false
+
+    init(id: String, row: TripRowMeasurements) {
+        self.id = id
+        measurements = row
+        snapshot = row.snapshot()
+    }
+
+    func expand() {
+        guard phase == .initial else { return }
+        withAnimation(RailMotion.card, completionCriteria: .logicallyComplete) {
+            phase = .opening
+        } completion: {
+            guard self.phase == .opening else { return }
+            self.phase = .expanded
+            self.detailsReady = true
+        }
+    }
+
+    func close(completion: @escaping @MainActor () -> Void) {
+        guard phase != .closing else { return }
+        // A resizable dock can move while its list is hidden. Resolve the
+        // return frames at dismissal and freeze them for the entire spring.
+        if !measurements.row.isEmpty { snapshot = measurements.snapshot() }
+        withAnimation(RailMotion.cardReturn, completionCriteria: .logicallyComplete) {
+            phase = .closing
+        } completion: {
+            completion()
+        }
+    }
+}
+
+/// Reveal the original list around the shrinking card, without ever drawing
+/// a second copy of the selected row behind the moving title.
+struct TripListLayer: ViewModifier {
+    let isTop: Bool
+    let motion: TripCardMotion?
+
+    func body(content: Content) -> some View {
+        content
+            .residentLayer(isTop: isTop || motion != nil)
+            .allowsHitTesting(isTop)
+            .accessibilityHidden(!isTop)
+            .mask {
+                if let motion, let row = motion.snapshot.frames[.row] {
+                    TripCardSurface(row: row, mask: true, inverse: true, progress: motion.phase.open ? 1 : 0)
+                } else {
+                    Rectangle()
+                }
+            }
+    }
+}
+
+struct ExpandingTripCard<Content: View>: View {
+    let motion: TripCardMotion
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let snapshot = motion.snapshot
+        let phase = motion.phase
+        content
+            .environment(\.tripExpansion, .card(snapshot, phase: phase, detailsReady: motion.detailsReady))
+            .allowsHitTesting(phase != .closing)
+            .background {
+                if let row = snapshot.frames[.row] {
+                    TripCardSurface(row: row, mask: false, progress: phase.open ? 1 : 0)
+                }
+            }
+            .mask {
+                if let row = snapshot.frames[.row] {
+                    TripCardSurface(row: row, mask: true, progress: phase.open ? 1 : 0)
+                } else {
+                    Rectangle()
+                }
+            }
+            .task { motion.expand() }
+    }
+}

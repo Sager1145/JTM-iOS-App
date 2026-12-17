@@ -3,14 +3,8 @@ import RailTestSupport
 import Testing
 @testable import RailCore
 
-/// Regression guard for the trip card's stop timeline: a station is shown as
-/// passing only when the trip's record says the train passed it.
-///
-/// The route planner writes every station between two calls as `pass_through`
-/// with a `generated_by` marker. That is a statement about the track, not about
-/// the train, so the timeline shows those rows as "on route" and keeps
-/// "Passing" and the レ marker for passes the record itself carries
-/// (entered, imported, or a bundled sample).
+/// The timeline keeps the recorded call evidence separate from its clock
+/// column. A pass_through displays レ without altering planner provenance.
 @Suite("RegressionGuardStopCallEvidence")
 struct RegressionGuardStopCallEvidenceTests {
     private struct Part: Decodable { let train: Train }
@@ -84,17 +78,16 @@ struct RegressionGuardStopCallEvidenceTests {
         }
     }
 
-    @Test("the timeline asks callEvidence and never calls a planner row passing")
+    @Test("the timeline preserves call evidence and always uses the pass mark for pass-through times")
     func timelineUsesCallEvidence() throws {
         let view = try SourceFiles.text("RailMap/Journeys/RideDetailView.swift")
         #expect(view.contains("stop.callEvidence"))
         #expect(view.contains("\"ios.routeGuide.onRouteUnknown\""))
         #expect(!view.contains("inferredPass"))
-        // The only remaining stop-type test is the chip that hides the two plain types.
-        #expect(view.components(separatedBy: "\"pass_through\"").count - 1 == 1)
-        #expect(view.contains("if stop.callEvidence == .recordedPass,\n"
-            + "               stop.arrival?.isEmpty != false, stop.departure?.isEmpty != false {\n"
-            + "                Text(\"レ\")"))
+        let fields = try SourceFiles.text("RailMap/Journeys/JourneyComponents.swift")
+        #expect(fields.contains("stopType == \"pass_through\" ? \"レ\" : nil"))
+        #expect(view.contains("if let mark = stop.timelinePassMark"))
+        #expect(!view.contains("ios.routeGuide.passUnknown"))
     }
 
     @Test("the on-route text exists in four languages and does not say passing")
@@ -109,7 +102,7 @@ struct RegressionGuardStopCallEvidenceTests {
         }
         #expect(block.contains("On route"))
         #expect(!block.contains("Passing") && !block.contains("Inferred"))
-        #expect(strings.contains("\"ios.routeGuide.passUnknown\": ["))
+        #expect(!strings.contains("ios.routeGuide.passUnknown"))
     }
 
     private func choice(_ codes: [String]) -> RailwayRouteChoices.Choice {

@@ -594,6 +594,9 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // SwiftUI also lays out the host during unrelated panel animation.
+        // Do not wake an idle renderer for a viewport that did not change.
+        guard mapView.frame != bounds || metalView.frame != bounds else { return }
         mapView.frame = bounds
         metalView.frame = bounds
         resume()

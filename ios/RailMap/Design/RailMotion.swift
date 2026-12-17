@@ -10,6 +10,7 @@ enum RailMotion {
     static let navigation = Animation.spring(response: 0.42, dampingFraction: 0.90)
     static let selection = Animation.spring(response: 0.34, dampingFraction: 0.82)
     static let card = Animation.spring(response: 0.42, dampingFraction: 0.84)
+    static let cardReturn = Animation.spring(response: 0.38, dampingFraction: 0.86)
     // Stringers’ drum balance spring, scoped to digits on a published report.
     static let statisticsCounter = Animation.spring(response: 0.60, dampingFraction: 0.80)
     static let chart = Animation.spring(response: 0.46, dampingFraction: 0.86)
@@ -91,11 +92,16 @@ private struct RailPressFeedback: ViewModifier {
 
     func body(content: Content) -> some View {
         let down = isPressed && enabled
+        // Scope feedback to the compositor properties. The label may contain
+        // a whole trip row or a live chart with its own update transaction.
         content
-            .scaleEffect(down && !reduceMotion ? RailMotion.pressedScale : 1)
-            .opacity(enabled ? (down && (dims || reduceMotion) ? 0.72 : 1) : RailMotion.disabledOpacity)
-            .animation(down || reduceMotion ? RailMotion.press : RailMotion.release, value: down)
-            .animation(RailMotion.replace, value: enabled)
+            .animation(down || reduceMotion ? RailMotion.press : RailMotion.release) {
+                $0.scaleEffect(down && !reduceMotion ? RailMotion.pressedScale : 1)
+                    .opacity(down && (dims || reduceMotion) ? 0.72 : 1)
+            }
+            .animation(RailMotion.replace) {
+                $0.opacity(enabled ? 1 : RailMotion.disabledOpacity)
+            }
     }
 }
 
@@ -162,12 +168,15 @@ struct RailRowPressStyle: ButtonStyle {
             configuration.label
                 .overlay {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(Color.primary.opacity(pressed ? 0.07 : 0))
+                        .fill(Color.primary.opacity(0.07))
+                        .animation(pressed ? RailMotion.press : RailMotion.crossfade) {
+                            $0.opacity(pressed ? 1 : 0)
+                        }
                         .allowsHitTesting(false)
                 }
-                .opacity(isEnabled ? 1 : RailMotion.disabledOpacity)
-                .animation(pressed ? RailMotion.press : RailMotion.crossfade, value: pressed)
-                .animation(RailMotion.replace, value: isEnabled)
+                .animation(RailMotion.replace) {
+                    $0.opacity(isEnabled ? 1 : RailMotion.disabledOpacity)
+                }
         }
     }
 }

@@ -6,6 +6,9 @@ import RailCore
 /// reads them from ``AppStrings/table``.
 enum JourneyShareStrings {
     static let table: AppStrings.Table = [
+        "ios.journeyShare.names": [.zhHans: "站名", .zhHant: "站名", .ja: "駅名", .en: "Names"],
+        "ios.journeyShare.translated": [.zhHans: "译名", .zhHant: "譯名", .ja: "翻訳", .en: "Translated"],
+        "ios.journeyShare.original": [.zhHans: "原名", .zhHant: "原名", .ja: "原語", .en: "Original"],
         "ios.journeyShare.stationTicketTitle": [
             .zhHans: "乘车券", .zhHant: "乘車券", .ja: "乗車券", .en: "Passenger Ticket",
         ],

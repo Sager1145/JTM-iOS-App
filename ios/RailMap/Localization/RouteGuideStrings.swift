@@ -42,9 +42,6 @@ enum RouteGuideStrings {
             .en: "On route · stop or pass not recorded", .zhHans: "途经站 · 未记录停车或通过",
             .zhHant: "途經站 · 未記錄停車或通過", .ja: "経路上の駅・停車か通過かは未記録",
         ],
-        "ios.routeGuide.passUnknown": [
-            .en: "Passing · time unknown", .zhHans: "通过、时刻未知", .zhHant: "通過、時刻未知", .ja: "通過・時刻不明",
-        ],
         "ios.routeGuide.infer": [
             .en: "Automatically infer route sections", .zhHans: "自动推测区间",
             .zhHant: "自動推測區間", .ja: "経路区間を自動推定",

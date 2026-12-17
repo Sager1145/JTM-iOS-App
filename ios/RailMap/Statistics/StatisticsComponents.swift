@@ -124,12 +124,11 @@ struct StatisticsTrack: View {
     var body: some View {
         Capsule().fill(.secondary.opacity(0.16))
             .overlay(alignment: .leading) {
-                GeometryReader { proxy in
-                    let progress = fraction.isFinite ? min(1, max(0, fraction)) : 0
-                    Capsule().fill(color)
-                        .frame(width: proxy.size.width * progress)
-                        .animation(reduceMotion ? nil : RailMotion.chart, value: progress)
-                }
+                let progress = fraction.isFinite ? min(1, max(0, fraction)) : 0
+                Capsule().fill(color)
+                    .animation(reduceMotion ? nil : RailMotion.chart) {
+                        $0.scaleEffect(x: progress, y: 1, anchor: .leading)
+                    }
             }
             .frame(height: 4)
             .accessibilityHidden(true)
@@ -202,8 +201,10 @@ struct StatisticsColumnChart: View {
                             .fill((active ? RailPalette.accent : Color.statsSecondaryBlue).gradient)
                             .opacity(column.count == 0 ? 0 : active ? 1 : 0.92)
                             .frame(maxWidth: 30)
-                            .frame(height: max(2, height * ratio))
-                            .animation(reduceMotion ? nil : RailMotion.chart, value: ratio)
+                            .frame(height: height)
+                            .animation(reduceMotion ? nil : RailMotion.chart) {
+                                $0.scaleEffect(x: 1, y: max(2 / height, ratio), anchor: .bottom)
+                            }
                             .animation(RailMotion.replace, value: active)
                             .overlay(alignment: .top) {
                                 if column.count > 0 {
@@ -212,7 +213,9 @@ struct StatisticsColumnChart: View {
                                         .font(.caption2.weight(.semibold)).monospacedDigit()
                                         .foregroundStyle(active ? Color.primary : .statsCaption)
                                         .lineLimit(1).minimumScaleFactor(0.75)
-                                        .offset(y: -17)
+                                        .animation(reduceMotion ? nil : RailMotion.chart) {
+                                            $0.offset(y: height - max(2, height * ratio) - 17)
+                                        }
                                 }
                             }
                             .padding(.horizontal, 3)

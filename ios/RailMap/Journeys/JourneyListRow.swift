@@ -32,7 +32,9 @@ struct JourneyListRow: View {
     /// The record store and the persistence edge for commands made here.
     let editing: JourneyEditing
 
-    let select: () -> Void
+    let tracksExpansion: Bool
+    let select: (TripRowMeasurements?) -> Void
+    @State private var measurements = TripRowMeasurements()
     let showDetail: () -> Void
 
     /// Say whether this journey was ridden. The workspace owns it because it
@@ -80,13 +82,20 @@ struct JourneyListRow: View {
             // The workspace highlights the route and presents a separate journey
             // menu. The source list retains its filters and scroll position.
             Button {
-                select()
+                select(tracksExpansion ? measurements : nil)
             } label: {
                 JourneySummaryRow(
                     train: train,
                     isSelected: editing.itineraries.selectedTrainID == train.id,
                     showsDate: showsDate,
                     isOverdue: isOverdue)
+                    .environment(\.tripExpansion, tracksExpansion ? .measuring(measurements) : .idle)
+                    .coordinateSpace(name: measurements.space)
+                    .onGeometryChange(for: CGRect.self) { [tracksExpansion] in
+                        tracksExpansion ? $0.frame(in: .global) : .zero
+                    } action: {
+                        measurements.row = $0
+                    }
             }
             // §14.3's first line, on the control this app is tapped through more
             // than any other. `.plain` inside a `List` draws no highlight at all,

@@ -22,6 +22,8 @@ struct JourneyPoster {
     struct Station: Sendable {
         let name: String
         let coordinate: CLLocationCoordinate2D
+        let code: String?
+        let region: Region
         var priority: Int
         var visits = 1
     }
@@ -58,6 +60,7 @@ struct JourneyPoster {
 
     static func collectStations(train: Train, trip: CompiledTrip, pack: TripPack,
                                 first: Bool, last: Bool, into stations: inout [String: Station]) {
+        let region = Region.resolved(train)
         let calls = train.stops.filter { $0.stopType != "pass_through" }
         let start = train.boardingStopIndex.map { train.stops[$0].name } ?? train.origin
         let end = train.alightingStopIndex.map { train.stops[$0].name } ?? train.destination
@@ -86,17 +89,19 @@ struct JourneyPoster {
                 stations[key]?.visits = visits
             } else {
                 stations[key] = Station(name: name, coordinate: MKMapPoint(x: point.x, y: point.y).coordinate,
+                                        code: calls[i].n02StationCode, region: region,
                                         priority: rank, visits: visits)
             }
         }
     }
 
+    private let stationLabels: [String: String]
     private let sharedName: String?
     private let sharedLabel: String?
 
     func label(for name: String) -> String {
         if let sharedLabel, name == sharedName { return sharedLabel }
-        return name
+        return stationLabels[name] ?? name
     }
 
     let dark: Bool
@@ -111,10 +116,23 @@ struct JourneyPoster {
     let ticketInset: CGFloat
 
     @MainActor init(geometry: StatisticsMapSnapshot.Geometry, badges: RouteBadgeIndex,
-                    dark: Bool, localization: AppLocalization) {
-        sharedName = geometry.terminals.shared
-        sharedLabel = geometry.terminals.shared.map {
-            localization.text("ios.journeyShare.sharedTerminal", params: ["station": .string($0)])
+                    dark: Bool, localization: AppLocalization, stationNames: ShareStationNames = .translated) {
+        var labels: [String: String] = [:]
+        for station in geometry.stations.values where station.priority > 0 {
+            labels[station.name] = stationNames.title(
+                station.name, code: station.code, region: station.region, using: localization)
+        }
+        let ends = geometry.terminals
+        labels[ends.start] = stationNames.title(
+            ends.start, code: ends.startCode, region: ends.startRegion, using: localization)
+        if ends.shared == nil {
+            labels[ends.end] = stationNames.title(
+                ends.end, code: ends.endCode, region: ends.endRegion, using: localization)
+        }
+        stationLabels = labels
+        sharedName = ends.shared
+        sharedLabel = ends.shared.map {
+            localization.text("ios.journeyShare.sharedTerminal", params: ["station": .string(labels[$0] ?? $0)])
         }
         self.dark = dark
         colors = geometry.routes.map { route in
@@ -184,7 +202,9 @@ struct JourneyPoster {
             let main = station.priority == 3
             guard bounds.contains(dot), main || !occupied.contains(where: { $0.intersects(dot) }) else { continue }
             let font = UIFont.systemFont(ofSize: (main ? 16 : 12) * unit, weight: main ? .bold : .semibold)
-            let label = label(for: station.name) as NSString
+            let displayName = label(for: station.name)
+            guard !placed.contains(displayName) else { continue }
+            let label = displayName as NSString
             let textSize = label.size(withAttributes: [.font: font])
             let dx = textSize.width / 2 + dot.width / 2 + 3 * unit
             let dy = textSize.height / 2 + dot.height / 2 + 2 * unit
@@ -197,7 +217,7 @@ struct JourneyPoster {
                 bounds.contains(r) && !occupied.contains { $0.intersects(r) }
                     && !terminals.contains { $0.intersects(r.insetBy(dx: -unit, dy: -unit)) }
             }) else { continue }
-            placed.insert(station.name)
+            placed.insert(displayName)
             occupied.append(rect.insetBy(dx: -4 * unit, dy: -3 * unit))
             occupied.append(dot.insetBy(dx: -4 * unit, dy: -4 * unit))
             let rim = min(CGFloat(metrics.ringWidthPt) * unit, 0.38 * dot.width / 2)
@@ -210,7 +230,7 @@ struct JourneyPoster {
         }
         // A partially confirmed selection may have no coordinate for one
         // terminal. Keep its name on the map without inventing a location.
-        let missing = geometry.terminals.names.filter { !placed.contains($0) }.map { label(for: $0) }
+        let missing = geometry.terminals.names.map { label(for: $0) }.filter { placed.insert($0).inserted }
         guard !missing.isEmpty else { return }
         let label = missing.joined(separator: " → ") as NSString
         let font = UIFont.boldSystemFont(ofSize: 15 * unit)

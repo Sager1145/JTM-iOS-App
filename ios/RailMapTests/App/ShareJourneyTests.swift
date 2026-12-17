@@ -30,6 +30,8 @@ struct ShareJourneyTests {
         #expect(all.rows.map(\.title) == ["B", "J", "C", "D"])
         #expect(calls.rows[1].trailing?.contains("3") == true)
         #expect(all.rows[1].station?.evidence == .recordedPass)
+        #expect(all.rows[1].leading == "レ")
+        #expect(all.rows[2].leading.isEmpty)
         #expect(ends.rows.first?.leading == "")
         #expect(ends.rows.first?.station?.segments.count == 1)
         #expect(ends.rows.first?.station?.captions.isEmpty == true)
@@ -38,6 +40,23 @@ struct ShareJourneyTests {
         #expect(!all.spokenText.lowercased().contains("unknown"))
         #expect(!all.spokenText.contains("—"))
         #expect(!all.spokenText.contains("Japan Train Map"))
+    }
+
+    @Test func passMarkTakesPrecedenceOverScheduledAndActualTimes() {
+        var passing = Stop(name: "B", arrival: "09:05", departure: "09:06",
+                           stopType: "pass_through", rideSegment: true)
+        passing.actualArrival = "09:07"
+        passing.actualDeparture = "09:08"
+        let train = Train(id: "pass", number: "1", origin: "A", destination: "D", stops: [
+            Stop(name: "A", departure: "09:00", stopType: "origin", rideSegment: true),
+            passing,
+            Stop(name: "C", arrival: "09:15", stopType: "passenger_stop", rideSegment: true),
+            Stop(name: "D", arrival: "09:30", stopType: "destination", rideSegment: true)
+        ], region: "jp")
+        let all = builder.journey(train, stops: .all)
+        #expect(all.rows.map(\.leading) == ["09:00", "レ", "09:15", "09:30"])
+        #expect(!all.spokenText.contains("09:07"))
+        #expect(train.stops[1].actualDeparture == "09:08")
     }
 
     @Test func solvedPassesAndNetworkAreIndependent() async throws {
@@ -52,7 +71,7 @@ struct ShareJourneyTests {
         #expect(ends.rows.count == 2)
         #expect(calls.rows.count == 4)
         #expect(all.rows.count > calls.rows.count)
-        #expect(all.rows.contains { $0.station?.evidence == .recordedPass && $0.leading.isEmpty })
+        #expect(all.rows.contains { $0.station?.evidence == .recordedPass && $0.leading == "レ" })
         #expect(ends.rows.first?.station?.captions.isEmpty == false)
         #expect(unnamed.rows.first?.station?.captions.isEmpty == true)
         #expect(unnamed.rows.first?.station?.segments == ends.rows.first?.station?.segments)

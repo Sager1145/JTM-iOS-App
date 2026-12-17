@@ -52,6 +52,7 @@ struct ShareComposer: View {
     let sourceStatistics: [Train]
     @State private var listRegion: ShareRegion = .all
     @State private var stationTicket = false
+    @State private var stationNames: ShareStationNames = .translated
     @State private var ticketTitle = ""
     @State private var ticketNote = ""
     @State private var statsRegion: ShareRegion = .all
@@ -158,7 +159,7 @@ struct ShareComposer: View {
         ShareCardBuilder(
             localization: localization,
             passport: activeStatistics?.passport.flatMap { $0.isEmpty ? nil : $0 },
-            drawnKm: geometry.distances)
+            drawnKm: geometry.distances, stationNames: stationNames)
     }
 
     private var content: ShareCardContent? {
@@ -252,14 +253,20 @@ struct ShareComposer: View {
         }
         .onChange(of: journeyMetrics) { updateJourney() }
         .onChange(of: stopsMode) { updateJourney() }
+        .onChange(of: stationNames) { updateJourney() }
+        .onChange(of: localization.stationNamingGeneration) { updateJourney() }
         .onChange(of: showLineNames) { updateJourney() }
         .task(id: previewKey) {
             let key = previewKey
             displayedKey = nil
             mapImage = nil
             guard showsMap, preparedKey == routeKey else { return }
-            let image = await renderMap(scale: displayScale)
+            let layout = scope == .list ? JourneyPoster(
+                geometry: geometry, badges: network.badges, dark: look == .dark,
+                localization: localization, stationNames: stationNames) : nil
+            let image = await renderMap(scale: displayScale, poster: layout)
             guard !Task.isCancelled else { return }
+            renderedPoster = layout
             mapImage = image
             displayedKey = key
         }
@@ -273,22 +280,22 @@ struct ShareComposer: View {
         let aspect: ShareCardAspect
         let look: ColorScheme
         let network: Bool
-        let language: Localization.Language
+        let naming: StationNamingGeneration
+        let stationNames: ShareStationNames
         let badges: RouteBadgeIndex?
     }
 
     @State private var displayedKey: PreviewKey?
     private var previewKey: PreviewKey {
         PreviewKey(routes: preparedKey, aspect: aspect, look: look,
-                   network: showNetwork && scope == .journey, language: localization.language,
+                   network: showNetwork && scope == .journey, naming: localization.stationNamingGeneration,
+                   stationNames: scope == .list ? stationNames : .original,
                    badges: scope == .list ? network.badges : nil)
     }
 
-    private var poster: JourneyPoster? {
-        guard scope == .list else { return nil }
-        return JourneyPoster(geometry: geometry, badges: network.badges, dark: look == .dark,
-                             localization: localization)
-    }
+    // Keep the label layout with its matching snapshot while editing the ticket.
+    @State private var renderedPoster: JourneyPoster?
+    private var poster: JourneyPoster? { scope == .list ? renderedPoster : nil }
 
     // MARK: image
 
@@ -297,7 +304,7 @@ struct ShareComposer: View {
             let wide = proxy.size.width >= 760
             let regionHeight: CGFloat = scope == .journey || regions.isEmpty ? 0 : 58
             let scopeHeight: CGFloat = scopes.count > 1 ? 56 : 0
-            let ticketHeight: CGFloat = scope == .list ? 117 : 0
+            let ticketHeight: CGFloat = scope == .list ? 172 : 0
             let stageHeight = max(250, proxy.size.height - (wide ? 48 : 270 + regionHeight + scopeHeight + ticketHeight))
             let canvas = scope == .list ? JourneyPoster.canvas : aspect.size
             let ideal = scope == .journey ? 450 : stageHeight * canvas.width / canvas.height
@@ -370,7 +377,7 @@ struct ShareComposer: View {
                         }
                         Text(content.title).font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
                     }
-                    let canvas = poster?.size ?? content.canvas(aspect, showsMap: showsMap)
+                    let canvas = scope == .list ? JourneyPoster.canvas : content.canvas(aspect, showsMap: showsMap)
                     let scale = scope == .list ? JourneyPoster.scale : ShareCardAspect.exportScale
                     let factor = content.isJourney ? min(scale, 15_360 / canvas.height) : scale
                     ShareResolution(size: CGSize(width: ceil(canvas.width * factor), height: ceil(canvas.height * factor)))
@@ -465,6 +472,17 @@ struct ShareComposer: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("shareLookPicker")
             }
+            if scope != .statistics {
+                ShareTheme.rule.frame(height: 1)
+                optionRow(compact: compact, localization.text("ios.journeyShare.names")) {
+                    Picker(localization.text("ios.journeyShare.names"), selection: $stationNames) {
+                        Text(localization.text("ios.journeyShare.translated")).tag(ShareStationNames.translated)
+                        Text(localization.text("ios.journeyShare.original")).tag(ShareStationNames.original)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("shareStationNamePicker")
+                }
+            }
             if scope == .list {
                 ShareTheme.rule.frame(height: 1)
                 optionRow(compact: compact, localization.text("ios.journeyShare.ticket")) {
@@ -532,7 +550,7 @@ struct ShareComposer: View {
 
     // MARK: export
 
-    private func renderMap(scale: CGFloat) async -> UIImage? {
+    private func renderMap(scale: CGFloat, poster: JourneyPoster? = nil) async -> UIImage? {
         guard !geometry.routes.isEmpty else { return nil }
         if let poster {
             let size = CGSize(width: poster.mapSize.width * JourneyPoster.scale,

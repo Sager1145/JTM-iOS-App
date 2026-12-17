@@ -100,13 +100,31 @@ struct JourneyPosterTests {
         #expect(layout(40).lines.count == 2 && layout(40).scale == TicketStationLayout.minimum)
     }
 
+    @Test func stationNamesMatchAcrossPosterAndTicket() {
+        let l = AppLocalization()
+        let ride = Train(id: "names", number: "1", origin: "東京", destination: "葛西", stops: [], region: "jp")
+        var geometry = StatisticsMapSnapshot.Geometry()
+        geometry.terminals = .init([ride])
+        for mode in [ShareStationNames.translated, .original] {
+            let layout = JourneyPoster(geometry: geometry, badges: RouteBadgeIndex(),
+                                       dark: true, localization: l, stationNames: mode)
+            let card = ShareCardBuilder(localization: l, passport: nil, stationNames: mode)
+                .listTicket([ride], terminals: geometry.terminals)
+            let names = geometry.terminals.names.map { layout.label(for: $0) }
+            #expect(card.displays.map(\.spoken) == names)
+            if mode == .original { #expect(names == ["東京", "葛西"]) }
+            else if l.language == .en { #expect(names == ["Tokyo", "Kasai"]) }
+            #expect(mode.title("Unknown halt", code: nil, region: .jp, using: l) == "Unknown halt")
+        }
+    }
+
     @Test func roundTripHasOneLabelWithBothRoles() {
         let outbound = Train(id: "1", number: "1", origin: "東京", destination: "富山", stops: [])
         let inbound = Train(id: "2", number: "2", origin: "富山", destination: " 東京 ", stops: [])
         var geometry = StatisticsMapSnapshot.Geometry()
         geometry.terminals = JourneyPoster.Terminals([outbound, inbound])
         let poster = JourneyPoster(geometry: geometry, badges: RouteBadgeIndex(),
-                                   dark: false, localization: AppLocalization())
+                                   dark: false, localization: AppLocalization(), stationNames: .original)
         #expect(geometry.terminals.names == ["東京"])
         let label = poster.label(for: "東京")
         #expect(label.components(separatedBy: "東京").count == 2)

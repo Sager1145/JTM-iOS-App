@@ -203,6 +203,12 @@ struct RideDetailContent: View {
     @State private var prepared: JourneyDetailSnapshot?
     @State private var expansionRequest: DetailRequest?
     @State private var expansion: (request: DetailRequest, visits: [TripTimelineVisit], partial: Bool)?
+    private struct RecordedTimeline: Sendable {
+        let visits: [TripTimelineVisit]
+        let intervals: [[TripTimelineStyle.Line]]
+        let overnight: Int?
+    }
+    @State private var recorded: RecordedTimeline?
     @State private var detectedLines: RiddenLineSequence?
     @State private var routeSummary = ""
 
@@ -212,6 +218,7 @@ struct RideDetailContent: View {
         let language: Localization.Language
         let pending: Bool
         let showsIdentity: Bool
+        let dark: Bool
     }
     @State private var detailRegion: Region = .jp
 
@@ -252,9 +259,11 @@ struct RideDetailContent: View {
         .task(id: DetailPreparation(
             request: DetailRequest(train: train), badges: network?.badges,
             language: localization.language, pending: pendingConfirmationIDs.contains(train.id),
-            showsIdentity: includesIdentity
+            showsIdentity: includesIdentity, dark: colorScheme == .dark
         )) {
             let train = train
+            let pending = pendingConfirmationIDs.contains(train.id)
+            let dark = colorScheme == .dark
             let badges = network?.badges
             let showSummary = includesIdentity && !pendingConfirmationIDs.contains(train.id)
             let worker = Task.detached(priority: .userInitiated) {
@@ -264,7 +273,22 @@ struct RideDetailContent: View {
                 let lines = RailPackStore.shared.riddenLines(for: train, badges: badges)
                 try Task.checkCancellation()
                 let summary = showSummary ? JourneyBranding.routeText(of: train, sequence: lines, badges: badges) : ""
-                return (result, Region.resolved(train), lines, summary)
+                // Prepare the recorded timeline once, off the UI thread.
+                // Scrolling, closing and other body updates reuse these arrays.
+                let region = Region.resolved(train)
+                var record = train
+                if pending { record.routeConfirmation = .pending }
+                let sequence = pending ? RiddenLineSequence(train: record) : lines
+                let visits = train.stops.enumerated().map {
+                    TripTimelineVisit(stop: $0.element, recordedIndex: $0.offset)
+                }
+                let intervals = TripTimelineStyle(train: train, region: region.code, badges: badges,
+                                                  dark: dark).intervals(sequence, visits: visits)
+                let overnight = Dates.dayBreaks(train).first.flatMap { boundary in
+                    train.stops.indices.first { $0 > boundary.index && train.stops[$0].stopType != "pass_through" }
+                }
+                return (result, region, lines, summary,
+                        RecordedTimeline(visits: visits, intervals: intervals, overnight: overnight))
             }
             do {
                 let result = try await withTaskCancellationHandler {
@@ -275,6 +299,7 @@ struct RideDetailContent: View {
                 detailRegion = result.1
                 detectedLines = result.2
                 routeSummary = result.3
+                recorded = result.4
             } catch { }
         }
     }
@@ -287,7 +312,7 @@ struct RideDetailContent: View {
                 Label(train.journeyGroups.map(\.name).joined(separator: " · "), systemImage: "folder")
                     .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
             }
-            timelineCard(detail)
+            if let recorded { timelineCard(detail, recorded: recorded) }
             if let tripNoteFlow, !(train.tripNotes ?? []).isEmpty {
                 TripNotesCard(train: train, flow: tripNoteFlow, surface: surface)
             }
@@ -509,28 +534,24 @@ struct RideDetailContent: View {
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         )
         .contextMenu {
-            StationCopyShareMenuItems(
-                stationCopyText(stop: stop, index: isArrival ? max(train.stops.count - 1, 0) : 0))
+            StationCopyShareMenuItems(resolving: {
+                stationCopyText(stop: stop, index: isArrival ? max(train.stops.count - 1, 0) : 0)
+            })
         }
     }
 
     // MARK: - 3. Stop timeline (§7.4)
 
-    private func timelineCard(_ detail: JourneyDetailSnapshot) -> some View {
-        let sequence = lineSequence
+    private func timelineCard(_ detail: JourneyDetailSnapshot, recorded: RecordedTimeline) -> some View {
         let request = DetailRequest(train: train)
         let enabled = expansionRequest == request && !pendingConfirmationIDs.contains(train.id)
         let ready = expansion?.request == request
         let expanded = enabled && ready ? expansion?.visits ?? [] : []
-        let visits = expanded.isEmpty ? train.stops.enumerated().map {
-            TripTimelineVisit(stop: $0.element, recordedIndex: $0.offset)
-        } : expanded
-        // Match the compiled day-break marker, skipping pass-throughs.
-        let overnight = Dates.dayBreaks(train).first.flatMap { boundary in
-            train.stops.indices.first { $0 > boundary.index && train.stops[$0].stopType != "pass_through" }
-        }
-        let intervals = TripTimelineStyle(train: train, region: detailRegion.code, badges: network?.badges,
-                                          dark: colorScheme == .dark).intervals(sequence, visits: visits)
+        let visits = expanded.isEmpty ? recorded.visits : expanded
+        let overnight = recorded.overnight
+        let intervals = expanded.isEmpty ? recorded.intervals :
+            TripTimelineStyle(train: train, region: detailRegion.code, badges: network?.badges,
+                              dark: colorScheme == .dark).intervals(lineSequence, visits: visits)
         return LazyVStack(alignment: .leading, spacing: 0) {
             Text(localization.countryText("sec.stops", fallback: "Stops"))
                 .railText(.cardTitle)
@@ -688,10 +709,6 @@ struct RideDetailContent: View {
                 if evidence == .onRouteUnknown {
                     Text(localization.text("ios.routeGuide.onRouteUnknown"))
                         .railText(.tertiary)
-                } else if !expanded, evidence == .recordedPass,
-                          stop.arrival?.isEmpty != false, stop.departure?.isEmpty != false {
-                    Text(localization.text("ios.routeGuide.passUnknown"))
-                        .railText(.tertiary)
                 }
                 if !review.isEmpty {
                     Text(review.joined(separator: "\n"))
@@ -717,7 +734,7 @@ struct RideDetailContent: View {
                 }
             }
             Spacer(minLength: 8)
-            timeColumn(stop, expanded: expanded)
+            timeColumn(stop)
         }
         .frame(minHeight: RailSize.touch, alignment: .top)
         .accessibilityElement(children: .ignore)
@@ -726,7 +743,9 @@ struct RideDetailContent: View {
             + (showsLineNames ? captions.map(\.name) : []) + review).joined(separator: ", "))
         .accessibilityIdentifier("rideDetailStop-\(index)")
         .contextMenu {
-            StationCopyShareMenuItems(stationCopyText(stop: stop, index: visit.recordedIndex ?? -1))
+            StationCopyShareMenuItems(resolving: {
+                stationCopyText(stop: stop, index: visit.recordedIndex ?? -1)
+            })
         }
     }
 
@@ -797,14 +816,11 @@ struct RideDetailContent: View {
             countryName: StationQualifierCopy.countryName(identity.countryCode, localization: localization))
     }
 
-    /// Arrival above departure, always in that order, trailing-aligned and
-    /// monospaced (§7.4). Both slots keep their place even when one is empty,
-    /// so the column does not reshuffle from row to row.
-    private func timeColumn(_ stop: Stop, expanded: Bool) -> some View {
+    /// Keep the same column width for calls, passes and missing times.
+    private func timeColumn(_ stop: Stop) -> some View {
         VStack(alignment: .trailing, spacing: 2) {
-            if expanded && stop.stopType == "pass_through" || stop.callEvidence == .recordedPass &&
-               stop.arrival?.isEmpty != false && stop.departure?.isEmpty != false {
-                Text("レ")
+            if let mark = stop.timelinePassMark {
+                Text(verbatim: mark)
                     .font(.subheadline.monospaced())
                     .foregroundStyle(.secondary)
                     .frame(width: timeColumnWidth)
@@ -813,11 +829,11 @@ struct RideDetailContent: View {
                         title: localization.countryText("tag.arr", fallback: "Arr"), emphasised: true)
                 timeRow(stop.departure,
                         title: localization.countryText("tag.dep", fallback: "Dep"), emphasised: false)
+                actualTimeRow(localization.text("ios.editor.actualArrival"),
+                              scheduled: stop.arrival, actual: stop.actualArrival)
+                actualTimeRow(localization.text("ios.editor.actualDeparture"),
+                              scheduled: stop.departure, actual: stop.actualDeparture)
             }
-            actualTimeRow(localization.text("ios.editor.actualArrival"),
-                          scheduled: stop.arrival, actual: stop.actualArrival)
-            actualTimeRow(localization.text("ios.editor.actualDeparture"),
-                          scheduled: stop.departure, actual: stop.actualDeparture)
             if let platform = stop.platformNumber, platform >= 0 {
                 PlatformBadge(number: platform, compact: true)
             }
@@ -1128,37 +1144,35 @@ struct RideDetailContent: View {
         // A station the planner put on the route is not announced as a pass.
         var values = [stationSpoken, evidence == .onRouteUnknown
             ? localization.text("ios.routeGuide.onRouteUnknown") : stopTypeName(stop.stopType)]
-        if evidence == .recordedPass,
-           stop.arrival?.isEmpty != false, stop.departure?.isEmpty != false {
-            values.append(localization.text("ios.routeGuide.passUnknown"))
-        }
-        if let arrival = stop.arrival, !arrival.isEmpty {
-            values.append(
-                [
-                    localization.countryText("popup.arrival", fallback: "arrival"),
-                    StopTimingStatus.spokenClock(arrival, localization: localization),
+        if stop.timelinePassMark == nil {
+            if let arrival = stop.arrival, !arrival.isEmpty {
+                values.append(
+                    [
+                        localization.countryText("popup.arrival", fallback: "arrival"),
+                        StopTimingStatus.spokenClock(arrival, localization: localization),
+                    ].compactMap { $0 }.joined(separator: " "))
+            }
+            if let departure = stop.departure, !departure.isEmpty {
+                values.append(
+                    [
+                        localization.countryText("popup.departure", fallback: "departure"),
+                        StopTimingStatus.spokenClock(departure, localization: localization),
+                    ].compactMap { $0 }.joined(separator: " "))
+            }
+            if let actual = stop.actualArrival, !actual.isEmpty {
+                values.append([
+                    localization.text("ios.editor.actualArrival"), StopTimingStatus.spokenClock(actual, localization: localization),
+                    StopTimingStatus.localizedLabel(
+                        scheduled: stop.arrival, actual: actual, localization: localization),
                 ].compactMap { $0 }.joined(separator: " "))
-        }
-        if let departure = stop.departure, !departure.isEmpty {
-            values.append(
-                [
-                    localization.countryText("popup.departure", fallback: "departure"),
-                    StopTimingStatus.spokenClock(departure, localization: localization),
+            }
+            if let actual = stop.actualDeparture, !actual.isEmpty {
+                values.append([
+                    localization.text("ios.editor.actualDeparture"), StopTimingStatus.spokenClock(actual, localization: localization),
+                    StopTimingStatus.localizedLabel(
+                        scheduled: stop.departure, actual: actual, localization: localization),
                 ].compactMap { $0 }.joined(separator: " "))
-        }
-        if let actual = stop.actualArrival, !actual.isEmpty {
-            values.append([
-                localization.text("ios.editor.actualArrival"), StopTimingStatus.spokenClock(actual, localization: localization),
-                StopTimingStatus.localizedLabel(
-                    scheduled: stop.arrival, actual: actual, localization: localization),
-            ].compactMap { $0 }.joined(separator: " "))
-        }
-        if let actual = stop.actualDeparture, !actual.isEmpty {
-            values.append([
-                localization.text("ios.editor.actualDeparture"), StopTimingStatus.spokenClock(actual, localization: localization),
-                StopTimingStatus.localizedLabel(
-                    scheduled: stop.departure, actual: actual, localization: localization),
-            ].compactMap { $0 }.joined(separator: " "))
+            }
         }
         values.append(
             "\(localization.countryText("popup.rideSegment", fallback: "ridden")): "

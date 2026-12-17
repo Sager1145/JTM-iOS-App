@@ -72,6 +72,7 @@ struct RailWorkspaceView: View {
     /// The selection a journey card took over, and what it replaced. The card
     /// may hand it back on close only while nothing else has claimed it since.
     @State private var journeyMenuSelection: JourneyCardLease?
+    @State private var tappedTrip: TripCardMotion?
     private var journeyMenuOwnsSelection: Bool { journeyMenuSelection != nil }
     @State private var workspaceMenuIsSuspended = false
     @State private var hasHingedDisplay = false
@@ -689,6 +690,7 @@ struct RailWorkspaceView: View {
     /// a system-hosted sheet, the panel's sheet becoming nil for a
     /// panel-hosted one.
     private func sheetDidDismiss() {
+        tappedTrip = nil
         linePreview = nil
         // A system sheet replaced by another popup (the trip chooser over a
         // card, a panel card over Map Layers) is not the end of the selection:
@@ -850,6 +852,25 @@ struct RailWorkspaceView: View {
         }
     }
 
+    private func tripMotion(for panel: WorkspaceSheet?) -> TripCardMotion? {
+        guard !reduceMotion, case .detail(let id) = panel, let tappedTrip,
+              tappedTrip.id == id, let row = tappedTrip.snapshot.frames[.row], !row.isEmpty else { return nil }
+        return tappedTrip
+    }
+
+    private func closeSurface(_ presented: WorkspaceSheet) {
+        guard sheet?.id == presented.id else { return }
+        guard let motion = tripMotion(for: panelSheet) else {
+            sheet = nil
+            return
+        }
+        motion.close {
+            // A map pick during the spring can already own a different card.
+            guard self.tappedTrip === motion, self.sheet?.id == presented.id else { return }
+            self.sheet = nil
+        }
+    }
+
     private func presentedSheet(_ presented: WorkspaceSheet) -> some View {
         let host = surfaceHost(of: presented)
         // Closes only its own popup: a save that finishes after another popup
@@ -857,7 +878,7 @@ struct RailWorkspaceView: View {
         let closePanelSurface: PanelCloseAction? =
             host == .panel
             ? PanelCloseAction(key: "\(presented.id)") {
-                if self.sheet?.id == presented.id { self.sheet = nil }
+                closeSurface(presented)
             } : nil
         let panelBackStep = panelBackStep(for: presented)
         return Group {
@@ -865,7 +886,7 @@ struct RailWorkspaceView: View {
             case .detail(let id):
                 WorkspaceJourneyMenu(
                     trainID: id, itineraries: itineraries, library: library, controller: controller,
-                    host: host, onClose: { sheet = nil },
+                    host: host, onClose: { closeSurface(presented) },
                     previewGroup: groupPreview?.groupID.flatMap { id in
                         itineraries.orderedJourneyGroups.first { $0.id == id }
                     },
@@ -1034,11 +1055,15 @@ struct RailWorkspaceView: View {
             WorkspaceTabs(selection: workspaceTabSelection) { tab in
                 workspacePage(pageTab(tab))
             }
-            .residentLayer(isTop: panelSheet == nil)
+            .modifier(TripListLayer(isTop: panelSheet == nil, motion: tripMotion(for: panelSheet)))
             .overlay {
                 if let panelSheet {
-                    ArrivingJourneyCard(reduceMotion: reduceMotion) {
-                        presentedSheet(panelSheet)
+                    Group {
+                        if let motion = tripMotion(for: panelSheet) {
+                            ExpandingTripCard(motion: motion) { presentedSheet(panelSheet) }
+                        } else {
+                            ArrivingJourneyCard(reduceMotion: reduceMotion) { presentedSheet(panelSheet) }
+                        }
                     }
                     .id(panelSheet.id)
                     .onPreferenceChange(PanelNestedSurfaceKey.self) { panelNestedSurface = $0 }
@@ -1048,7 +1073,7 @@ struct RailWorkspaceView: View {
                     .background {
                         Button(localization.text("ios.close", fallback: "Close")) {
                             // A card with a back step steps back first.
-                            if let back = panelBackStep(for: panelSheet) { back() } else { self.sheet = nil }
+                            if let back = panelBackStep(for: panelSheet) { back() } else { closeSurface(panelSheet) }
                         }
                         .keyboardShortcut(.cancelAction)
                         .disabled(panelNestedSurface)
@@ -2093,7 +2118,7 @@ struct RailWorkspaceView: View {
                           !trip.requiresRouteConfirmation, RouteScope(trip).home.isEnabled else { return }
                     latestGroupAddition = trip.id
                     controller.requestAutoFocus(.journey(trip.id), enabled: true)
-                }, openTrip: pick, openStatistics: { group in
+                }, openTrip: { pick($0) }, openStatistics: { group in
                     showGroupStatistics(group.id)
                     selection = .stats
                 }, onDelete: { id in
@@ -2994,7 +3019,8 @@ struct RailWorkspaceView: View {
             train: train,
             showsDate: true,
             editing: editing,
-            select: { pick(train) },
+            tracksExpansion: !reduceMotion && surfaceHost(of: .detail(train.id)) == .panel,
+            select: { pick(train, from: $0) },
             showDetail: { sheet = .detail(train.id) },
             setRidden: { setRidden(train, $0) },
             confirmDelete: {
@@ -3530,7 +3556,7 @@ struct RailWorkspaceView: View {
             journeyMenuSelection = nil
             itineraries.selectedTrainID = nil
             linePreview = nil
-            sheet = nil
+            if let sheet { closeSurface(sheet) }
         case .proceed:
             if trains.count == 1 {
                 pick(trains[0])
@@ -3554,7 +3580,8 @@ struct RailWorkspaceView: View {
 
     /// Focus the tapped journey and open its separate menu. The source
     /// destination, filters and panel size are retained while it slides away.
-    private func pick(_ train: Train) {
+    private func pick(_ train: Train, from row: TripRowMeasurements? = nil) {
+        tappedTrip = row.map { TripCardMotion(id: train.id, row: $0) }
         linePreview = nil
         if RecentSearchRecordGate.recordsOnPick(recordGateState) { commitRecentJourneySearch() }
         let previous: String?

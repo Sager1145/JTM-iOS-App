@@ -10,6 +10,12 @@ import SwiftUI
 // this surface about the journey, or about something that happened to it" is
 // answered once, in a module with tests, and these views render the answer.
 
+extension Stop {
+    /// A passing time is retained for calculations, but the timetable column
+    /// always uses the pass mark, including when an actual time was recorded.
+    var timelinePassMark: String? { stopType == "pass_through" ? "レ" : nil }
+}
+
 // MARK: - §7.5 StatusBadge
 
 /// A capsule that says what state a journey is in.
@@ -191,6 +197,7 @@ struct RouteTimingView: View {
             stacked(start, end, duration)
         }
         .accessibilityElement(children: .ignore)
+        .foregroundStyle(.primary)
         .accessibilityLabel(Text(spokenSummary(start, end, duration)))
         .accessibilityIdentifier("rideCardTiming")
     }
@@ -299,7 +306,6 @@ struct RouteTimingView: View {
             let label = Text(elapsed)
                 .font(.caption.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(RailPalette.detail)
                 .lineLimit(1)
                 // States its true width, so the candidate this sits in reports
                 // honestly whether it fits — the same reason every label in
@@ -355,13 +361,11 @@ struct RouteTimingView: View {
                     Text(JourneyTimeText.compact(time.shown))
                         .font(timeFont)
                         .monospacedDigit()
-                        .foregroundStyle(isListRow ? .primary : .secondary)
                     if let scheduled = time.scheduled {
                         Text(JourneyTimeText.compact(scheduled))
                             .font(.caption)
                             .monospacedDigit()
                             .strikethrough()
-                            .foregroundStyle(RailPalette.detail)
                     }
                 }
                 DelayMarker(display: time)
@@ -472,7 +476,7 @@ struct JourneySummaryRow: View {
         Group {
             if surface == .list {
                 HStack(alignment: .center, spacing: RailSpacing.s12) {
-                    RouteLogoSquare(train: train, side: RailSize.listLogo)
+                    RouteLogoSquare(train: train, side: RailSize.listLogo).tripElement(.logo)
                     VStack(alignment: .leading, spacing: RailSpacing.s4) {
                         listMetadata(translated ? JourneyTitle.cardName(train, showsTranslation: true) : nil)
                         timing
@@ -518,7 +522,6 @@ struct JourneySummaryRow: View {
     }
 
     private func listMetadata(_ name: JourneyTitle.CardName?) -> some View {
-        let fields = JourneyTitle.listService(train)
         let date = train.date.flatMap { $0.isEmpty ? nil : $0 }
             ?? TripDateLabel.label(nil, .compact, language: localization.language)
         return VStack(alignment: .leading, spacing: RailSpacing.s2) {
@@ -526,14 +529,7 @@ struct JourneySummaryRow: View {
                 if !previewsGroup && (train.visible == false || itineraries?.groupVisibility.includes(train) == false) {
                     Image(systemName: "eye.slash")
                 }
-                if !fields.type.isEmpty {
-                    Text(verbatim: fields.type).fontWeight(.medium)
-                }
-                if !fields.number.isEmpty {
-                    Text(verbatim: fields.number).fontWeight(.semibold).monospacedDigit()
-                        .foregroundStyle(.primary)
-                }
-                if !fields.name.isEmpty { Text(verbatim: fields.name) }
+                JourneyServiceFields(train: train)
                 Spacer(minLength: 0)
                 if showsDate {
                     Text(verbatim: date).monospacedDigit().fixedSize()
@@ -976,5 +972,28 @@ private struct CompactHitArea: ViewModifier {
                        minHeight: WorkspaceMenuMetrics.touchSide)
                 .contentShape(.rect)
         }
+    }
+}
+
+/// Keep the train class, running number and name in the same order in both
+/// places, including records whose number was parsed from a trailing code.
+struct JourneyServiceFields: View {
+    let train: Train
+
+    var body: some View {
+        let fields = JourneyTitle.listService(train)
+        HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
+            if !fields.type.isEmpty {
+                Text(verbatim: fields.type).fontWeight(.medium)
+            }
+            if !fields.number.isEmpty {
+                Text(verbatim: fields.number).fontWeight(.semibold).monospacedDigit()
+                    .foregroundStyle(.primary)
+            }
+            if !fields.name.isEmpty {
+                Text(verbatim: fields.name)
+            }
+        }
+        .tripElement(.title)
     }
 }
