@@ -1188,8 +1188,11 @@ final class TripDraftModel {
         let region = region
         let generation = draftGeneration
         let worker = Task.detached(priority: .utility) { () async throws -> (EditorCatalog, CompactPackage) in
-            let catalog = try loadCatalog(for: region)
+            // Package first: `loadCatalog` then builds the station catalog
+            // from the resident package instead of decoding the same region
+            // JSON a second time for its station directory.
             let package = try await DisplayNetworkCache.shared.package(country: region.code)
+            let catalog = try loadCatalog(for: region)
             return (catalog, package)
         }
         do {

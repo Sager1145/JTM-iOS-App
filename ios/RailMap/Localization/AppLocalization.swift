@@ -172,6 +172,20 @@ final class AppLocalization {
     /// while a bundle was still decoding rebuild once this moves.
     private(set) var registryGeneration = 0
 
+    /// A journey's two endpoint names, per journey, for the naming generation
+    /// they were resolved under. ``originName(of:)`` resolves through the
+    /// registry label (line choice, operator branding) and used to run on
+    /// every body of the selected-trip header, which re-renders on every
+    /// frame of a sheet drag. Replacing the journey or moving the generation
+    /// replaces the entry.
+    struct EndpointNames {
+        let train: Train
+        let generation: StationNamingGeneration
+        let origin: String
+        let destination: String
+    }
+    @ObservationIgnored var endpointNameCache: [String: EndpointNames] = [:]
+
     /// The first of `codes` that has a readings row, else the first code, else `fallback`.
     func preferredReadingCode(_ codes: [String], region: Region?, fallback: String?) -> String? {
         let chosen = RegistryStationDisplay.firstCodeWithReading(codes) { code in

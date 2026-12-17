@@ -8,7 +8,7 @@ struct JourneyPosterTests {
 
     @Test func listPosterSummarizesRepeatedRidesAndKeepsAllLines() {
         let rides = (0..<40).map { Train(id: "\($0)", number: "Train-\($0)", origin: "A", destination: "B", stops: [], region: "jp") }
-        let content = builder.list(rides, title: "Winter")
+        let content = builder.list(builder.listTotals(rides), title: "Winter")
         #expect(content.rows.isEmpty)
         #expect(!content.spokenText.contains("Train-"))
         var geometry = StatisticsMapSnapshot.Geometry()

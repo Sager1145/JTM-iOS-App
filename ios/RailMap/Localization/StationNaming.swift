@@ -186,13 +186,26 @@ extension AppLocalization {
     }
 
     /// The journey's origin, named.
-    func originName(of train: Train) -> String {
-        stationName(train.origin, in: train, code: train.originStationCode)
-    }
+    func originName(of train: Train) -> String { endpointNames(of: train).origin }
 
     /// The journey's destination, named.
-    func destinationName(of train: Train) -> String {
-        stationName(train.destination, in: train, code: train.destinationStationCode)
+    func destinationName(of train: Train) -> String { endpointNames(of: train).destination }
+
+    /// Both endpoints, resolved once per journey and naming generation.
+    private func endpointNames(of train: Train) -> EndpointNames {
+        // Read first, so a caller's body still observes a readings table or
+        // registry landing on a cache hit.
+        let generation = stationNamingGeneration
+        if let hit = endpointNameCache[train.id], hit.generation == generation, hit.train == train {
+            return hit
+        }
+        let names = EndpointNames(
+            train: train, generation: generation,
+            origin: stationName(train.origin, in: train, code: train.originStationCode),
+            destination: stationName(train.destination, in: train, code: train.destinationStationCode))
+        if endpointNameCache.count >= 1024 { endpointNameCache.removeAll(keepingCapacity: true) }
+        endpointNameCache[train.id] = names
+        return names
     }
 
     /// The current value of everything ``localizedStationNames(of:)`` reads

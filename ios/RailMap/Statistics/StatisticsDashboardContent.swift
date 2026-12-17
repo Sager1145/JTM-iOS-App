@@ -954,12 +954,7 @@ struct StatisticsDashboardContent: View {
 
     @ViewBuilder
     private func lineDetails(_ view: Statistics.MileageStatsView) -> some View {
-        let sections = view.categories.compactMap { category -> CategoryDetail? in
-            let rows = StatisticsLineCoverage.rows(
-                mask: category.mask, totals: statistics.lineTotals,
-                operators: statistics.lineOperators, ridden: view.overall.lineRidByCat)
-            return rows.isEmpty ? nil : CategoryDetail(category: category, rows: rows)
-        }
+        let sections = statistics.lineCoverage(view).map { CategoryDetail(category: $0.category, rows: $0.rows) }
         if !sections.isEmpty {
             StatisticsPanel {
                 heading("ios.stats.lines")

@@ -200,8 +200,9 @@ final class WorkspaceDerived {
         let ahead: Set<String>
         let wantsAhead: Bool
     }
-    // Search, filtered list and header can have different inputs in one update.
-    // Keep their day buffers stable so search does not restart as the list draws.
+    // Search (this list and the other one), filtered list and header can
+    // have different inputs in one update. Keep their day buffers stable so
+    // search does not restart as the list draws.
     private var listDaysCache: [(key: ListDaysKey, days: [ItineraryStore.Loaded.Day])] = []
 
     /// One list's days (Upcoming or History), held so the SAME array comes
@@ -222,7 +223,7 @@ final class WorkspaceDerived {
         }
         let key = ListDaysKey(days: days, ahead: ahead, wantsAhead: wantsAhead)
         listDaysCache.insert((key, value), at: 0)
-        if listDaysCache.count > 4 { listDaysCache.removeLast() }
+        if listDaysCache.count > 8 { listDaysCache.removeLast() }
         return value
     }
 
@@ -289,64 +290,6 @@ final class WorkspaceDerived {
         scopeIDs = Set(scopeValue.map(\.id))
         scopeKey = ScopeKey(memberIDs: memberIDs, areaKey: areaKey, dates: dates, groupID: groupID, year: year, trains: trains, region: region, date: date)
         return (scopeValue, scopeIDs)
-    }
-
-    // MARK: - the drawn rides
-
-    private var rideKey: [RiddenRouteStore.DrawnRide]?
-    private var rideIDsValue: Set<String> = []
-    private var riddenCountriesValue: [String] = []
-
-    /// `rideIDs` and `riddenCountries` — two passes over every drawn ride that
-    /// were being made on every body evaluation for answers that change only
-    /// when a route finishes solving.
-    func rideSummary(
-        _ rides: [RiddenRouteStore.DrawnRide]
-    ) -> (ids: Set<String>, countries: [String]) {
-        if let rideKey, ArrayGeneration.same(rideKey, rides) {
-            return (rideIDsValue, riddenCountriesValue)
-        }
-        RailSignpost.ui.mark("derived.rideSummary", rides.count)
-        var ids = Set<String>()
-        var countries = Set<String>()
-        ids.reserveCapacity(rides.count)
-        for ride in rides {
-            ids.insert(ride.id)
-            countries.insert(ride.country)
-        }
-        rideIDsValue = ids
-        riddenCountriesValue = countries.sorted()
-        rideKey = rides
-        return (rideIDsValue, riddenCountriesValue)
-    }
-
-    // MARK: - the map's ride scope
-
-    private var scopedRidesKey: (rides: [RiddenRouteStore.DrawnRide], ids: Set<String>)?
-    private var scopedRidesValue: [RiddenRouteStore.DrawnRide] = []
-
-    /// The drawn rides, narrowed to a destination's scope.
-    ///
-    /// Held rather than filtered per read, and that is not only about the
-    /// filter's own cost: `RailMapView` takes an O(1) path when the array it
-    /// is handed still shares its buffer with the one the coordinator holds,
-    /// and falls back to a signature comparison over every ride when it does
-    /// not. A freshly filtered array never shares, so a destination that
-    /// scopes the map would pay that comparison on every frame of a sheet
-    /// drag — and the Upcoming destination, which scopes it, is the one the
-    /// app opens on.
-    ///
-    /// One slot: a body evaluation asks at most one destination's question.
-    func rides(
-        _ rides: [RiddenRouteStore.DrawnRide], scopedTo ids: Set<String>
-    ) -> [RiddenRouteStore.DrawnRide] {
-        if let scopedRidesKey, scopedRidesKey.ids == ids,
-           ArrayGeneration.same(scopedRidesKey.rides, rides) {
-            return scopedRidesValue
-        }
-        scopedRidesValue = rides.filter { ids.contains($0.id) }
-        scopedRidesKey = (rides, ids)
-        return scopedRidesValue
     }
 
     // MARK: - the map's date scope
@@ -482,6 +425,43 @@ final class WorkspaceDerived {
             year: year, memberIDs: memberIDs)
         regionDatesKey = RegionDatesKey(memberIDs: memberIDs, scopeKey: scopeKey, year: year, trains: trains, days: days, region: region)
         return regionDatesValue
+    }
+
+    private struct JourneyDatesKey: Equatable {
+        let trains: [Train]
+        let regionCode: String?
+        let upcoming: Bool
+        let history: Bool
+        let today: [String: String]
+        let manualDates: [String]
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.regionCode == rhs.regionCode && lhs.upcoming == rhs.upcoming
+                && lhs.history == rhs.history && lhs.today == rhs.today
+                && lhs.manualDates == rhs.manualDates && ArrayGeneration.same(lhs.trains, rhs.trains)
+        }
+    }
+    private var journeyDatesCache: [(key: JourneyDatesKey, dates: [String])] = []
+
+    /// The Journeys date filter's dates for one list, memoised. The filter
+    /// menu's content is built on every body evaluation, and without this
+    /// each one re-filtered every journey, re-ran the upcoming rule per train
+    /// and re-sorted the dates. One slot per list, so switching tabs keeps both.
+    func journeyDates(
+        trains: [Train], regionCode: String?, upcoming: Bool, history: Bool,
+        today: [String: String], manualDates: [String]
+    ) -> [String] {
+        let key = JourneyDatesKey(
+            trains: trains, regionCode: regionCode, upcoming: upcoming, history: history,
+            today: today, manualDates: manualDates)
+        if let hit = journeyDatesCache.first(where: { $0.key == key }) { return hit.dates }
+        RailSignpost.ui.mark("derived.journeyDates", trains.count)
+        let dates = WorkspaceJourneyRules.journeyDates(
+            trains: trains, regionCode: regionCode, upcoming: upcoming, history: history,
+            todayByRegion: today, manualDates: manualDates, rule: Region.scopeRule)
+        journeyDatesCache.insert((key, dates), at: 0)
+        if journeyDatesCache.count > 3 { journeyDatesCache.removeLast() }
+        return dates
     }
 
     private struct AvailableYearsKey {
