@@ -78,6 +78,7 @@ struct JourneyListRow: View {
     }
 
     #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Environment(\.railTabsCovered) private var covered
     @Environment(DisplaySettings.self) private var display: DisplaySettings?
     @Environment(RailNetworkStore.self) private var network: RailNetworkStore?
     #endif
@@ -115,7 +116,12 @@ struct JourneyListRow: View {
             // so selecting a journey used to give nothing back until the store
             // came round and the row's border changed — which is after the finger
             // has already lifted.
-            .buttonStyle(RailRowPressStyle())
+            // Measure the source at its resting size, even while the finger is down.
+            .buttonStyle(RailRowPressStyle(scalesOnPress: !tracksExpansion))
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .accessibilityHidden(covered)
+            .allowsHitTesting(!covered)
+            #endif
             .accessibilityIdentifier("journeyRow-\(train.id)")
             #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
             .inspectBounds(control: true)

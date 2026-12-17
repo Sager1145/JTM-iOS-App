@@ -6,18 +6,25 @@ import UIKit
 /// stop. Content stays mounted in the remaining viewport, preserving scroll
 /// position and revealing existing rows immediately as the sheet grows.
 struct WorkspacePanelPage<Header: View, Content: View>: View {
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Environment(\.railTabsCovered) private var covered
+    #endif
     @ViewBuilder var header: () -> Header
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
-            header().layoutPriority(1)
-            WorkspacePanelViewport(content: content())
+            header().layoutPriority(1).railLevel(.chrome)
+            WorkspacePanelViewport(content: content()).railLevel(.content)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .scrollContentBackground(.hidden)
         .railPanelViewport()
         .background(TabHostTransparency())
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .allowsHitTesting(!covered)
+        .accessibilityHidden(covered)
+        #endif
     }
 }
 
@@ -31,13 +38,25 @@ private struct WorkspacePanelViewport<Content: View>: View {
     let content: Content
     @Environment(PanelMorph.self) private var morph: PanelMorph?
     @State private var tabBarOcclusion: CGFloat = 0
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Environment(\.fixedWorkspaceTabs) private var fixedTabs
+    #else
+    private let fixedTabs = false
+    #endif
 
     var body: some View {
         GeometryReader { geometry in
             // Compact shows only the header, even when fractional sheet
             // geometry leaves a strip above the system bar. Keep the page
             // mounted throughout resizing so its scroll position survives.
-            let clearance = SystemTabBarScrollClearance(occlusion: tabBarOcclusion)
+            // TabView consumes its outer inset. Its page scroll views still
+            // extend behind the strip and need that height in their range.
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            let occlusion = fixedTabs ? BottomChromeMetrics.fixedTabHeight : tabBarOcclusion
+            #else
+            let occlusion = tabBarOcclusion
+            #endif
+            let clearance = SystemTabBarScrollClearance(occlusion: occlusion)
             let showsContent = morph?.stage != .compact
                 && geometry.size.height - clearance.bottomMargin > 1
             content
@@ -46,6 +65,7 @@ private struct WorkspacePanelViewport<Content: View>: View {
                     height: geometry.size.height,
                     alignment: .top)
                 .modifier(clearance)
+                .railViewportHits()
                 // The glass bar is transparent. Fade the mounted page in
                 // over the first fifth of the drag so the collapsed sheet
                 // never shows a partial search field behind the tabs.
@@ -61,9 +81,9 @@ private struct WorkspacePanelViewport<Content: View>: View {
                 // Assistive focus follows the drawn viewport, including its glass overlap.
                 .contentShape(.accessibility, Rectangle())
                 .accessibilityIdentifier("workspaceMenuViewport")
-                .modifier(TabClearanceDiagnostic(occlusion: tabBarOcclusion))
+                .modifier(TabClearanceDiagnostic(occlusion: occlusion))
                 .background {
-                    if #available(iOS 26.0, *) {
+                    if #available(iOS 26.0, *), !fixedTabs {
                         SystemTabBarOcclusionReader { value in
                             if abs(value - tabBarOcclusion) > 0.5 { tabBarOcclusion = value }
                         }
@@ -71,7 +91,7 @@ private struct WorkspacePanelViewport<Content: View>: View {
                     }
                 }
         }
-        .modifier(SystemTabBarContentEdge())
+        .modifier(SystemTabBarContentEdge(fixed: fixedTabs))
     }
 }
 
@@ -201,8 +221,10 @@ private struct SystemTabBarOcclusionReader: UIViewControllerRepresentable {
 /// iOS 26+ lays tab content edge to edge under the transparent system bar.
 /// Earlier systems keep the page in the safe area, above their solid bar.
 private struct SystemTabBarContentEdge: ViewModifier {
+    let fixed: Bool
+
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, *), !fixed {
             content.ignoresSafeArea(edges: .bottom)
         } else {
             content
@@ -213,10 +235,30 @@ private struct SystemTabBarContentEdge: ViewModifier {
 /// Both native glass and the older material need clear tab content.
 /// Stop at the tab controller. Never clear an unrelated window or the bar.
 struct TabHostTransparency: UIViewRepresentable {
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Environment(\.railTabsCovered) private var covered
+    #endif
     func makeUIView(context: Context) -> Probe { Probe() }
-    func updateUIView(_ uiView: Probe, context: Context) {}
+    func updateUIView(_ uiView: Probe, context: Context) {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        uiView.setCovered(covered)
+        #endif
+    }
 
     final class Probe: UIView {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        private weak var tabBar: UITabBar?
+        private var covered = false
+
+        // SwiftUI gates each covered page. Gate only the native bar here,
+        // leaving the shared host interactive for the dock's trip overlay.
+        func setCovered(_ value: Bool) {
+            covered = value
+            tabBar?.isUserInteractionEnabled = !value
+            tabBar?.accessibilityElementsHidden = value
+        }
+        #endif
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             isUserInteractionEnabled = false
@@ -225,6 +267,10 @@ struct TabHostTransparency: UIViewRepresentable {
                 host = current.superview
             }
             guard let host else { return }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            tabBar = (host.next as? UITabBarController)?.tabBar
+            setCovered(covered)
+            #endif
             var view = superview
             while let current = view {
                 current.backgroundColor = .clear
@@ -235,3 +281,9 @@ struct TabHostTransparency: UIViewRepresentable {
     }
 }
 
+
+#if os(iOS) && !targetEnvironment(macCatalyst)
+extension EnvironmentValues {
+    @Entry var railTabsCovered = false
+}
+#endif

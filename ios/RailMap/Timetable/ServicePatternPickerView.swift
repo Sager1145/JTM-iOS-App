@@ -295,7 +295,7 @@ struct ServicePatternPickerView: View {
                 Image(systemName: "arrow.left.arrow.right")
                     .railMinimumTouchTarget()
             }
-            .buttonStyle(.borderless)
+            .jtmBorderlessAction()
             .accessibilityLabel(pickerText("reverse", ["from": .string(pattern.destination), "to": .string(pattern.origin)]))
         }
         .frame(minHeight: RailSize.touch)

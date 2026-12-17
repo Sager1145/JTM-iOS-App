@@ -236,7 +236,9 @@ struct JourneyGroupTripPicker<Results: View>: View {
                 .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
             }
             .padding(.vertical, RailSpacing.s12)
+            #if !os(iOS) || targetEnvironment(macCatalyst)
             .padding(.bottom, BottomChromeMetrics.compactTabBand)
+            #endif
         }
         .scrollDismissesKeyboard(.interactively)
         .font(.subheadline)
@@ -307,7 +309,7 @@ struct JourneyGroupTripPicker<Results: View>: View {
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.button)
-                .buttonStyle(.plain)
+                .jtmPlainAction()
                 .accessibilityLabel(label)
                 .accessibilityIdentifier(id + "Menu")
                 .disabled(options.isEmpty)

@@ -153,12 +153,9 @@ struct DataImportView: View {
                 JourneyGroupDestinationFields(destination: $flow.destination, groups: itineraries.orderedJourneyGroups)
             }
 
-            Picker(localization.text("data.importMode"), selection: $flow.mode) {
-                ForEach(ImportPreflight.Mode.allCases) { mode in
-                    Text(localization.text(mode.titleKey)).tag(mode)
-                }
+            JTMSegments(localization.text("data.importMode"), selection: $flow.mode, choices: ImportPreflight.Mode.allCases) { mode in
+                localization.text(mode.titleKey)
             }
-            .pickerStyle(.segmented)
             .onChange(of: flow.mode) {
                 // A report is an answer about one mode. Changing the mode
                 // makes it an answer to a question nobody asked any more.

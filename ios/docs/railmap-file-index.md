@@ -1,5 +1,7 @@
 # RailMap 文件与接口索引
 
+> 当前路径更新：WorkspaceUtilityMenuItems 已并入 WorkspacePanelActions.swift。行程预览和线路样式见 [TripTimeline.swift](../RailMap/Journeys/TripTimeline.swift)。其余统计保留原审计快照。
+
 2026-12-14 · [审计说明](shared-render-audit-2026-12-14.md) · [按声明查询 CSV](railmap-interface-index.csv)
 
 每个源文件只归属一个功能组。行数包含注释和空行。引用文件数是引用本文件显式类型或方法的其他生产文件数量，包含可识别的计算属性，未计入存储属性、隐式入口和测试。零引用不代表文件可删除。CSV 中路径相对于 ios，引用方按文件名列出。
@@ -61,13 +63,12 @@
 | [RailMap/Workspace/WorkspaceDerived.swift](../RailMap/Workspace/WorkspaceDerived.swift) | 560 | 30 | 10 |
 | [RailMap/Workspace/WorkspaceLayout.swift](../RailMap/Workspace/WorkspaceLayout.swift) | 78 | 9 | 18 |
 | [RailMap/Workspace/WorkspaceMapChrome.swift](../RailMap/Workspace/WorkspaceMapChrome.swift) | 86 | 7 | 2 |
-| [RailMap/Workspace/WorkspacePanelActions.swift](../RailMap/Workspace/WorkspacePanelActions.swift) | 30 | 5 | 1 |
+| [RailMap/Workspace/WorkspacePanelActions.swift](../RailMap/Workspace/WorkspacePanelActions.swift) | 49 | 8 | 1 |
 | [RailMap/Workspace/WorkspacePanelPage.swift](../RailMap/Workspace/WorkspacePanelPage.swift) | 232 | 33 | 2 |
 | [RailMap/Workspace/WorkspacePopupHosting.swift](../RailMap/Workspace/WorkspacePopupHosting.swift) | 74 | 13 | 8 |
 | [RailMap/Workspace/WorkspacePresentations.swift](../RailMap/Workspace/WorkspacePresentations.swift) | 162 | 12 | 1 |
 | [RailMap/Workspace/WorkspaceSheetContent.swift](../RailMap/Workspace/WorkspaceSheetContent.swift) | 86 | 8 | 3 |
 | [RailMap/Workspace/WorkspaceTabs.swift](../RailMap/Workspace/WorkspaceTabs.swift) | 193 | 20 | 2 |
-| [RailMap/Workspace/WorkspaceUtilityMenuItems.swift](../RailMap/Workspace/WorkspaceUtilityMenuItems.swift) | 32 | 2 | 1 |
 
 ## journeys
 
@@ -89,6 +90,7 @@
 | [RailMap/Journeys/RideCard.swift](../RailMap/Journeys/RideCard.swift) | 731 | 36 | 5 |
 | [RailMap/Journeys/RideChooserView.swift](../RailMap/Journeys/RideChooserView.swift) | 100 | 3 | 1 |
 | [RailMap/Journeys/RideDetailView.swift](../RailMap/Journeys/RideDetailView.swift) | 1528 | 63 | 3 |
+| [RailMap/Journeys/TripTimeline.swift](../RailMap/Journeys/TripTimeline.swift) | 166 | 3 | 4 |
 | [RailMap/Journeys/RideSheet.swift](../RailMap/Journeys/RideSheet.swift) | 307 | 27 | 21 |
 | [RailMap/Journeys/RouteGlyph.swift](../RailMap/Journeys/RouteGlyph.swift) | 180 | 12 | 1 |
 | [RailMap/Journeys/SearchPreferences.swift](../RailMap/Journeys/SearchPreferences.swift) | 14 | 4 | 3 |

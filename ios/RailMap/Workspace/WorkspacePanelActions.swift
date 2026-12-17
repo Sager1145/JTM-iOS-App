@@ -1,4 +1,3 @@
-import RailPresentation
 import SwiftUI
 
 /// Header controls render resolved actions and caller-supplied scope menus.
@@ -14,10 +13,6 @@ struct WorkspacePanelActions<ScopeFilter: View, Share: View,
     @Environment(AppLocalization.self) private var localization
 
     var body: some View {
-        // Every destination has the same shape — its own action,
-        // then Share, then the one scope filter, then the gear. Adding a trip
-        // is the tab bar's Add trip button, not a header action.
-        // Upcoming and Stats: share filter ⚙︎.
         share()
         scopeFilter()
         Menu(content: destinationMenu) {
@@ -26,5 +21,29 @@ struct WorkspacePanelActions<ScopeFilter: View, Share: View,
         .accessibilityLabel(Text(localization.text(
             "nav.utilities", fallback: "Data and settings")))
         .accessibilityIdentifier("utilityMenuButton")
+    }
+}
+
+/// The app-wide destinations at the end of every workspace utility menu.
+/// Scope and data-source items remain with the calling destination; these two
+/// always appear last in the same order.
+struct WorkspaceUtilityMenuItems: View {
+    @Environment(AppLocalization.self) private var localization
+
+    let onOpenData: () -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        Button(action: onOpenData) { label(for: .data) }
+            .accessibilityIdentifier("utilityDataButton")
+        Button(action: onOpenSettings) { label(for: .settings) }
+            .accessibilityIdentifier("utilitySettingsButton")
+    }
+
+    private func label(for destination: UtilityDestination) -> some View {
+        Label(
+            localization.text(
+                destination.localizationKey, fallback: destination.fallbackName),
+            systemImage: destination.systemImage)
     }
 }

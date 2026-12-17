@@ -14,6 +14,9 @@ struct JourneyDayDivider: View {
             rule
             Text(verbatim: TripDateLabel.label(date, .full, language: localization.language))
                 .font(.subheadline.weight(.semibold).monospacedDigit())
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                .railNumberChange(date)
+                #endif
                 .fixedSize(horizontal: true, vertical: false)
             rule
         }
@@ -92,12 +95,14 @@ struct JourneyGroupsPanel: View {
             ZStack(alignment: .top) {
                 if let selected {
                     detail(selected)
-                        .transition(RailMotion.page(forward: true, reduceMotion: reduceMotion))
+                        .railLevel(.presentation)
+                        .railPageArrival(RailMotion.page(forward: true, reduceMotion: reduceMotion))
                 } else {
-                    library.transition(RailMotion.disclosure(reduceMotion: reduceMotion))
+                    library.railLevel(.content).railPageArrival(RailMotion.disclosure(reduceMotion: reduceMotion))
                 }
             }
             .clipped()
+            .railViewportHits()
         }
         .disabled(saving)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -239,6 +244,9 @@ struct JourneyGroupsPanel: View {
         } label: {
             Image(systemName: visible ? "eye" : "eye.slash")
                 .foregroundStyle(visible ? RailPalette.accent : Color.secondary)
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                .symbolEffect(.bounce, value: reduceMotion ? false : visible)
+                #endif
                 .railSymbolChange()
                 .frame(width: RailSize.touch, height: RailSize.touch).contentShape(Rectangle())
         }

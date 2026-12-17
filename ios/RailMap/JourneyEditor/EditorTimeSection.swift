@@ -19,7 +19,7 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
                     Button(localization.text("ios.editor.useSelectedDate")) {
                         model.setDay(model.departure, isDeparture: true)
                     }
-                    .buttonStyle(.borderless)
+                    .jtmBorderlessAction()
                     .frame(minHeight: RailSize.touch)
                     .accessibilityIdentifier("newTripConfirmDate")
                 }
@@ -48,7 +48,7 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
                     Label(text("addActualTimes", fallback: "Add actual times"), systemImage: "clock.arrow.2.circlepath")
                         .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
                 }
-                .buttonStyle(.borderless)
+                .jtmBorderlessAction()
                 .accessibilityIdentifier("newTripAddActualTimes")
             }
             if model.scheduledTimesConflict || model.actualTimesConflict {

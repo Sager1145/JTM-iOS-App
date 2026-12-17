@@ -150,11 +150,21 @@ struct AppShell: View {
         }
         .task {
             Task.detached(priority: .utility) {
+                #if !os(iOS) || targetEnvironment(macCatalyst)
                 _ = TrainServicePatterns.patterns
+                #endif
                 TrainServiceBranding.prepareIndexes()
                 _ = OperatorIdentity.displayName(code: "", language: "en")
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                _ = TrainServicePatterns.patterns
+                #endif
                 _ = JapanAreaGrid.shared.isAvailable
             }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            // Badge headers contain no coordinates. Let them load during the first
+            // MapKit probe while keeping geometry behind the saved verdict.
+            network.loadAll()
+            #endif
             // Every region, once, at launch. Nothing waits for a region to be
             // chosen because there is nothing to choose.
             //
@@ -173,9 +183,9 @@ struct AppShell: View {
                 AppleMapDatum.applySavedVerdict()
                 Task { await AppleMapDatumProbe.run(within: .seconds(30)) }
             }
-            // Load lightweight line/operator badge headers only (no geometry;
-            // MetalRailHost renders precompiled `.railpack` files directly).
+            #if !os(iOS) || targetEnvironment(macCatalyst)
             network.loadAll()
+            #endif
             // An empty store never names a region, so the file reader does not
             // start a decode. Preload the default region anyway: imports that
             // run before the first ride still have a registry to wait on.

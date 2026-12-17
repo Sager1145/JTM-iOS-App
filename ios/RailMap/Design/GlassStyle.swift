@@ -55,6 +55,7 @@ extension View {
     /// area, so the last row still scrolls clear of the home indicator.
     private func railScrollViewportClip() -> some View {
         mask { Rectangle().ignoresSafeArea(.container, edges: .bottom) }
+            .railViewportHits()
     }
 
     /// Navigation titles and pinned bars sit outside the scroll viewport.
@@ -74,11 +75,11 @@ extension View {
         edge: VerticalEdge, @ViewBuilder bar: () -> Bar
     ) -> some View {
         VStack(spacing: 0) {
-            if edge == .top { bar().layoutPriority(1) }
+            if edge == .top { bar().layoutPriority(1).railLevel(.chrome) }
             self.railPanelViewport()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .railScrollViewportClip()
-            if edge == .bottom { bar().layoutPriority(1) }
+            if edge == .bottom { bar().layoutPriority(1).railLevel(.chrome) }
         }
     }
 
@@ -142,7 +143,7 @@ private struct RailGlassSurface: ViewModifier {
         surface(content)
             .overlay {
                 if contrast == .increased {
-                    shape.stroke(Color.primary.opacity(0.55), lineWidth: 1)
+                    shape.stroke(Color.primary.opacity(0.55), lineWidth: 1).railPassThrough()
                 }
             }
     }

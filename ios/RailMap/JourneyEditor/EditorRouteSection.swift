@@ -217,7 +217,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
         }
-        .buttonStyle(.borderless)
+        .jtmBorderlessAction()
         .accessibilityIdentifier("newTripInsertPreview-\(index)")
     }
 
@@ -310,7 +310,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                         Spacer()
                         Button(localization.text("ios.done"), action: commitDirection)
                     }
-                    .buttonStyle(.borderless)
+                    .jtmBorderlessAction()
                 } else {
                     Button(text("boundForOther", fallback: "Other…")) {
                         model.boundForDraft = model.boundFor ?? ""

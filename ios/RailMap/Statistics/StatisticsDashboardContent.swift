@@ -743,12 +743,9 @@ struct StatisticsDashboardContent: View {
             let rows = category.rows(in: passport)
             let order = category == .operators ? $operatorMetric : $routeMetric
             StatisticsPanel {
-                Picker(localization.text("ios.stats.rankings"), selection: Binding(get: { category }, set: { ranking = $0 })) {
-                    ForEach(available, id: \.self) { item in
-                        Text(localization.text("ios.stats.\(item.rawValue)")).tag(item)
-                    }
+                JTMSegments(localization.text("ios.stats.rankings"), selection: Binding(get: { category }, set: { ranking = $0 }), choices: available) { item in
+                    localization.text("ios.stats.\(item.rawValue)")
                 }
-                .pickerStyle(.segmented)
                 .accessibilityIdentifier("statisticsRanking")
                 HStack {
                     Text(rows.count.formatted()).font(.system(.title, design: .rounded, weight: .semibold))

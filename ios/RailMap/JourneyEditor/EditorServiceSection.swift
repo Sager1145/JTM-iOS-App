@@ -119,7 +119,7 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
             }
             Spacer(minLength: RailSpacing.s4)
             Button(text("timetableRemove", fallback: "Remove"), action: model.removeTimetable)
-                .buttonStyle(.borderless)
+                .jtmBorderlessAction()
                 .accessibilityIdentifier("newTripTimetableRemove")
         }
         // Keep the Remove button's own identifier reachable.

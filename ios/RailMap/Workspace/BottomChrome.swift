@@ -64,6 +64,9 @@ struct BottomChromeMetrics: Equatable {
     /// How much of ``compactFallback`` is the tab bar's own band — the part
     /// that does not scale with text. The rest is the title row.
     static let compactTabBand: CGFloat = 88
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    static let fixedTabHeight: CGFloat = 62
+    #endif
     /// §9.5.2's Medium. The `+ 8` is §9.5.5's: it keeps the stop clear of the
     /// rounding the system applies when a detent lands within a point or two
     /// of another one.
@@ -323,12 +326,21 @@ struct PanelHeader<Actions: View>: View {
                            alignment: .topLeading)
             }
         }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // Retire title and subtitle together when the heading changes height.
+        .id(title)
+        .railPageArrival(.opacity)
+        #endif
     }
 
     private func subtitleLabel(_ value: String) -> some View {
         Text(value)
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .railNumberChange(value)
+            #else
             .contentTransition(.opacity)
             .animation(RailMotion.crossfade, value: value)
+            #endif
             .font(.footnote) // ui-token-ok: subtitleRow height is derived from the footnote line height
             .foregroundStyle(RailPalette.detail)
             .lineLimit(1)

@@ -5,6 +5,56 @@ import Testing
 @testable import RailMap
 
 @MainActor struct TripExpansionTests {
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Test func openingWaitsForVisibleTimeline() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let row = TripRowMeasurements()
+        row.row = CGRect(x: 16, y: 180, width: 320, height: 88)
+        let motion = TripCardMotion(id: "pending", row: row)
+        let pending = TimelineLoad()
+        let card = ExpandingTripCard(motion: motion) {
+            DelayedTimeline(pending: pending)
+        }
+        window.rootViewController = UIHostingController(rootView: card)
+        window.isHidden = false
+        for _ in 0..<100 where !pending.mounted {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(pending.mounted)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(motion.phase == .initial)
+        pending.loading = false
+        for _ in 0..<100 where !motion.phase.open {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(motion.phase.open)
+    }
+
+    private struct DelayedTimeline: View {
+        let pending: TimelineLoad
+        var body: some View {
+            ScrollView {
+                LazyVStack {
+                    if pending.loading {
+                        Text("Loading")
+                            .preference(key: TripTimelinePending.self, value: true)
+                            .onAppear { pending.mounted = true }
+                    } else {
+                        Text("Stops")
+                    }
+                }
+            }
+        }
+    }
+
+    @Observable final class TimelineLoad {
+        var loading = true
+        var mounted = false
+    }
+    #endif
+
     @Test func closingMidExpansionReturnsToLatestRowOnlyOnce() async throws {
         let row = TripRowMeasurements()
         row.row = CGRect(x: 15, y: 240, width: 360, height: 88)
@@ -28,7 +78,7 @@ import Testing
         #expect(motion.phase == .closing)
     }
 
-    @Test func onlyLogoAndTitleTravelForDatedRideWithWrappedStation() async throws {
+    @Test func travelingHeaderForDatedRideWithWrappedStation() async throws {
         let row = TripRowMeasurements()
         let train = Train(id: "timing", date: "2026-12-29", number: "Express 2042M",
                           origin: "Narita Airport Terminal 1", destination: "Tokyo", stops: [
@@ -48,10 +98,15 @@ import Testing
         window.rootViewController = UIHostingController(rootView: list)
         window.isHidden = false
         defer { window.isHidden = true }
-        for _ in 0..<100 where row.row.isEmpty || row.labels.count < 2 {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        let expected: Set<TripElement> = [.logo, .title, .date]
+        #else
+        let expected: Set<TripElement> = [.logo, .title]
+        #endif
+        for _ in 0..<100 where row.row.isEmpty || row.labels.count < expected.count {
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(Set(row.labels.keys) == [.logo, .title])
+        #expect(Set(row.labels.keys) == expected)
         #expect(row.labels.values.allSatisfy { !$0.isEmpty })
         let motion = TripCardMotion(id: train.id, row: row)
         let card = ExpandingTripCard(motion: motion) {
@@ -178,6 +233,12 @@ extension TripExpansionTests {
         try await probe.sample("idle", seconds: 1) {}
         for _ in 0..<3 {
             let motion = TripCardMotion(id: train.id, row: scenario.row)
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            // A tap takes ownership of the visible row's work, even when
+            // the source scrolls out of the lazy stack during the spring.
+            let job = try #require(scenario.row.detail)
+            #expect(motion.initialDetail === job)
+            #endif
             try await probe.sample("open", seconds: 0.42) { scenario.motion = motion }
             // Track work just after the visible spring as well: moving a
             // timeline hitch past the animation must not hide it in reports.

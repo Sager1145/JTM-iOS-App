@@ -323,6 +323,7 @@ private struct TripNotesPresentation: ViewModifier {
                 if host == .panel, let screen = flow.screen {
                     ArrivingJourneyCard(reduceMotion: reduceMotion) { screenContent(screen) }
                         .id(screen.id)
+                        .railLevel(.presentation)
                 }
             }
     }
@@ -591,11 +592,9 @@ private struct TripNoteFormSheet: View {
                 }
                 .accessibilityIdentifier("tripNoteTime")
                 if isUndated {
-                    Picker(localization.text("ios.tripNotes.time"), selection: day) {
-                        Text(localization.text("ios.tripNotes.day1")).tag(0)
-                        Text(localization.text("ios.tripNotes.day2")).tag(1)
+                    JTMSegments(localization.text("ios.tripNotes.time"), selection: day, choices: [0, 1]) { choice in
+                        choice == 0 ? localization.text("ios.tripNotes.day1") : localization.text("ios.tripNotes.day2")
                     }
-                    .pickerStyle(.segmented)
                     .accessibilityIdentifier("tripNoteDay")
                 }
                 if let label = describer.time(draft.wrappedValue.time) {

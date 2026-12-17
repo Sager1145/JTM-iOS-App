@@ -55,8 +55,7 @@
         "ios/RailMap/Workspace/WorkspacePopupHosting.swift",
         "ios/RailMap/Workspace/WorkspacePresentations.swift",
         "ios/RailMap/Workspace/WorkspaceSheetContent.swift",
-        "ios/RailMap/Workspace/WorkspaceTabs.swift",
-        "ios/RailMap/Workspace/WorkspaceUtilityMenuItems.swift"
+        "ios/RailMap/Workspace/WorkspaceTabs.swift"
       ]
     },
     {
@@ -85,6 +84,7 @@
         "ios/RailMap/Journeys/RideCard.swift",
         "ios/RailMap/Journeys/RideChooserView.swift",
         "ios/RailMap/Journeys/RideDetailView.swift",
+        "ios/RailMap/Journeys/TripTimeline.swift",
         "ios/RailMap/Journeys/RideSheet.swift",
         "ios/RailMap/Journeys/RouteGlyph.swift",
         "ios/RailMap/Journeys/SearchPreferences.swift",

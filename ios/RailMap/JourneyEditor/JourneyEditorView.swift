@@ -353,6 +353,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                     .id(step)
                     .transition(RailMotion.page(forward: advancing, reduceMotion: reduceMotion))
             }
+                .railViewportHits()
                 .railAnimation(RailMotion.navigation, value: step, reduceMotion: reduceMotion)
                 .disabled(confirming)
                 .railPinnedBar(edge: .top) {

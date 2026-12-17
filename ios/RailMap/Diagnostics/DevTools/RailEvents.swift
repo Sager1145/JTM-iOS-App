@@ -4,7 +4,7 @@ import OSLog
 
 @MainActor @Observable final class RailEvents {
     enum Area: String, Codable, CaseIterable {
-        case navigation, menu, trip, group, persistence, network, debug
+        case action, navigation, menu, trip, group, persistence, network, debug
     }
     enum Level: String, Codable, CaseIterable { case info, warning, error }
     struct Entry: Identifiable, Encodable {
@@ -38,14 +38,16 @@ import OSLog
     static let shared = PanelInspector()
     enum Action: String, CaseIterable {
         case open = "Open trip", close = "Close trip", expand = "Expand menu", lower = "Lower menu"
+        case groups = "Groups", interrupt = "Reverse next trip"
         case history = "History", upcoming = "Upcoming", stats = "Stats", reset = "Reset view"
     }
     static let command = Notification.Name("RailMap.debug.panel")
+    var interruptNext = ProcessInfo.processInfo.environment["RAILMAP_REVERSE_NEXT"] == "1"
     var layout = false
     var hitBoxes = false
     var speed = 1.0
     var state = "Waiting for workspace"
-    func reset() { speed = 1; layout = false; hitBoxes = false }
+    func reset() { interruptNext = false; speed = 1; layout = false; hitBoxes = false }
 }
 
 extension View {

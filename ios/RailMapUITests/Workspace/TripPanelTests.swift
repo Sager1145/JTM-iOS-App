@@ -1,17 +1,19 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import XCTest
+import UIKit
 import RailPresentation
 
 @MainActor final class TripPanelTests: XCTestCase {
     let id = "journey_A9554752F257CDA52831A6C0EED248AF"
-    func launch(debug: Bool = false) -> XCUIApplication {
+    func launch(debug: Bool = false, reverse: Bool = false, filtered: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-interface-language", "en"]
         app.uiTestLaunch[.tab] = "history"
         app.uiTestLaunch[.stage] = "expanded"
         app.uiTestLaunch[.sample] = "train-store"
-        app.uiTestLaunch[.query] = "haruka"
+        if filtered { app.uiTestLaunch[.query] = "haruka" }
+        if reverse { app.launchEnvironment["RAILMAP_REVERSE_NEXT"] = "1" }
         if debug {
             app.launchEnvironment["RAILMAP_DEVTOOLS"] = "1"
             app.launchArguments += ["-devtools.expanded", "YES", "-devtools.page", "Perf"]
@@ -26,23 +28,157 @@ import RailPresentation
         a.lifetime = .keepAlways
         add(a)
     }
+    func recordLayers(_ name: String, in app: XCUIApplication) {
+        shot(name)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "hierarchy-" + name
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    private func tapVisibleCenter(_ element: XCUIElement, in app: XCUIApplication) {
+        let target = element.frame
+        let frame = app.frame
+        XCTAssertFalse(target.isEmpty)
+        XCTAssertTrue(frame.contains(target))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: target.midX - frame.minX, dy: target.midY - frame.minY)).tap()
+    }
+
+    func testAdjacentCardsAndMenuEdges() throws {
+        let app = launch(reverse: true, filtered: false)
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'journeyRow-'"))
+        XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 22))
+        let tabs = app.tabBars.firstMatch
+        let bottom = tabs.frame.minY
+        let visible = rows.allElementsBoundByIndex.filter {
+            $0.frame.maxY < bottom && $0.frame.minY > 0 && $0.isHittable
+        }
+        XCTAssertGreaterThanOrEqual(visible.count, 2)
+        let first = try XCTUnwrap(visible.first)
+        let last = try XCTUnwrap(visible.last)
+        recordLayers("neighbors", in: app)
+        first.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.isHittable)
+        last.press(forDuration: 1)
+        recordLayers("edgeMenu", in: app)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.08)).tap()
+        last.tap()
+        let groups = app.buttons["rideGroups"].firstMatch
+        XCTAssertTrue(groups.waitForExistence(timeout: 6))
+        // Hit the visible button without letting XCTest scroll it into view.
+        tapVisibleCenter(groups, in: app)
+        XCTAssertTrue(app.buttons["createJourneyGroup"].firstMatch.waitForExistence(timeout: 6))
+        recordLayers("edgeGroups", in: app)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(groups.waitForExistence(timeout: 5))
+        app.buttons["journeyBackToList"].firstMatch.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        XCTAssertTrue(app.buttons["journeyMenuEdit"].firstMatch.waitForExistence(timeout: 6))
+        app.buttons["journeyBackToList"].firstMatch.tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertTrue(last.isHittable)
+    }
+
+    /// Every iteration owns a fresh process and isolated storage. Launch is
+    /// measured by XCTest. The app's events log captures selection and spring.
+    func testColdLaunchAndFirstTrip() {
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+        measure(metrics: [XCTApplicationLaunchMetric()], options: options) {
+            let app = launch()
+            let row = app.buttons["journeyRow-" + id].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 25))
+            row.tap()
+            let stops = app.descendants(matching: .any)["rideDetailStops"].firstMatch
+            XCTAssertTrue(stops.waitForExistence(timeout: 10))
+            let edit = app.buttons["journeyMenuEdit"].firstMatch
+            XCTAssertTrue(edit.exists)
+            app.terminate()
+        }
+    }
+
+    /// The same journey must open in a phone panel, iPad dock or Duo sheet.
+    /// Only the selected trip exposes a stop table. The list also has timing
+    /// labels, so a timing label alone could match the covered source row.
+    func testTripContentAcrossPresentations() {
+        let app = launch()
+        let row = app.buttons["journeyRow-" + id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 22))
+        row.tap()
+        let title = app.staticTexts["selectedJourney-" + id].firstMatch
+        let close = app.buttons["journeyBackToList"].firstMatch
+        let stops = app.descendants(matching: .any)["rideDetailStops"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertTrue(stops.waitForExistence(timeout: 10))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertTrue(app.frame.intersects(title.frame))
+        XCTAssertGreaterThan(stops.frame.minY, title.frame.maxY)
+        recordLayers("tripBody", in: app)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.isHittable)
+    }
+
+    func testTripMenuAndLastControl() {
+        let app = launch()
+        let row = app.buttons["journeyRow-" + id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 22))
+        row.tap()
+        let more = app.buttons["journeyMoreActions"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        more.tap()
+        XCTAssertTrue(app.buttons["Add note"].firstMatch.waitForExistence(timeout: 5))
+        recordLayers("tripMore", in: app)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.82)).tap()
+        let last = app.descendants(matching: .any)["rideDetailAdvancedToggle"].firstMatch
+        let scroll = app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        for _ in 0..<4 {
+            scroll.swipeUp()
+            if last.exists && scroll.frame.contains(last.frame) { break }
+        }
+        recordLayers("tripBottom", in: app)
+        XCTAssertTrue(scroll.frame.contains(last.frame))
+        tapVisibleCenter(last, in: app)
+        let identifier = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Train ID")).firstMatch
+        XCTAssertTrue(identifier.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["journeyBackToList"].firstMatch.isHittable)
+    }
+
     func testEditReturn() {
         let app = launch()
         let row = app.buttons["journeyRow-" + id].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 22))
-        shot("list")
+        recordLayers("list", in: app)
         row.tap()
         let edit = app.buttons["journeyMenuEdit"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
-        shot("card")
+        recordLayers("card", in: app)
+        XCTAssertFalse(row.exists && row.isHittable)
+        XCTAssertFalse(app.tabBars.buttons["Stats"].firstMatch.exists && app.tabBars.buttons["Stats"].firstMatch.isHittable)
         edit.tap()
         let cancel = app.buttons["newTripCancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
-        shot("editor")
+        recordLayers("editor", in: app)
+        XCTAssertFalse(edit.exists && edit.isHittable)
+        XCTAssertFalse(app.tabBars.buttons["Upcoming"].firstMatch.exists && app.tabBars.buttons["Upcoming"].firstMatch.isHittable)
         cancel.tap()
+        // A retained row can exist under the editor. Exercise its actual
+        // location after dismissal and require a second editor presentation.
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
-        XCTAssertTrue(edit.isHittable)
         shot("returned")
+        let target = edit.frame
+        XCTAssertTrue(app.frame.contains(target))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: target.midX - app.frame.minX, dy: target.midY - app.frame.minY)).tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
         app.buttons["journeyBackToList"].firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 4))
         XCTAssertTrue(row.isHittable)
@@ -108,16 +244,194 @@ import RailPresentation
         let field = app.textFields["journeyGroupName"].firstMatch
         field.tap()
         field.typeText("Airport")
-        shot("assignment")
+        recordLayers("assignment", in: app)
         app.buttons["saveJourneyGroup"].firstMatch.tap()
         XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 6))
         groups.firstMatch.tap()
         let airport = app.buttons["Airport"].firstMatch
         XCTAssertTrue(airport.waitForExistence(timeout: 5))
         XCTAssertTrue(airport.isSelected)
+        let filter = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'soloGroup-'")).firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        filter.tap()
+        XCTAssertTrue(filter.isSelected)
+        shot("solo")
+        filter.tap()
+        XCTAssertFalse(filter.isSelected)
         airport.tap()
         app.buttons["saveJourneyGroup"].firstMatch.tap()
         XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 6))
+    }
+
+    func testReverseAndSwipe() {
+        let app = launch(reverse: true)
+        let row = app.buttons["journeyRow-" + id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 22))
+        row.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        XCTAssertTrue(app.buttons["journeyMenuEdit"].firstMatch.waitForExistence(timeout: 5))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.035, dy: 0.42))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.42)))
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.isHittable)
+        shot("swiped")
+    }
+
+    func testTabSwitches() {
+        let app = launch()
+        let tabs = app.tabBars.firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 22))
+        for (step, index) in [0, 2, 1, 0, 1].enumerated() {
+            tabs.buttons.element(boundBy: index).tap()
+            if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone {
+                // Home-button phones can have less clearance below the bar.
+                let screen = app.windows.firstMatch.frame
+                let bar = tabs.frame
+                let bottom = screen.maxY - bar.maxY
+                let side = bar.minX - screen.minX
+                XCTAssertGreaterThanOrEqual(bottom, 0)
+                XCTAssertLessThanOrEqual(bottom, side + 1)
+                XCTAssertEqual(side, screen.maxX - bar.maxX, accuracy: 1)
+            }
+            if step < 3 { recordLayers("tab-\(index)", in: app) }
+        }
+        XCTAssertTrue(app.buttons["journeyRow-" + id].firstMatch.waitForExistence(timeout: 8))
+        shot("tabs")
+    }
+
+    func testHeaderAndAddAfterDismissal() {
+        let app = launch(debug: true)
+        let collapse = app.buttons["devToolsCollapse"].firstMatch
+        XCTAssertTrue(collapse.waitForExistence(timeout: 16))
+        collapse.tap()
+        let ball = app.buttons["devToolsBall"].firstMatch
+        XCTAssertTrue(ball.waitForExistence(timeout: 5))
+        let row = app.buttons["journeyRow-" + id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        for name in ["journeysShareButton", "journeyFilterButton", "utilityMenuButton"] {
+            let control = app.buttons[name].firstMatch
+            // Native menus expose both a SwiftUI label and a UIKit button
+            // at the same position. Exercise the physical target.
+            XCTAssertTrue(control.exists)
+            let point = control.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: point.midX, dy: point.midY)).tap()
+            recordLayers(name, in: app)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.82)).tap()
+            XCTAssertTrue(row.isHittable)
+        }
+        let groups = app.buttons["journeyGroupsButton"].firstMatch
+        groups.tap()
+        recordLayers("groupLibrary", in: app)
+        groups.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertTrue(row.isHittable)
+        app.tabBars.buttons["Add trip"].firstMatch.tap()
+        let cancel = app.buttons["addTripCancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 6))
+        recordLayers("addTrip", in: app)
+        cancel.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertTrue(row.isHittable)
+        reopenHUD(ball, in: app)
+    }
+
+    // XCUITest can report a miss for a non-key window. Verify delivery
+    // from the app's screen coordinates and the resulting window change.
+    private func reopenHUD(_ ball: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(ball.exists)
+        let frame = ball.frame
+        let bounds = app.frame
+        XCTAssertTrue(bounds.contains(frame))
+        app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: frame.midX - bounds.minX, dy: frame.midY - bounds.minY)).tap()
+        XCTAssertTrue(app.buttons["devToolsCollapse"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(ball.waitForNonExistence(timeout: 6))
+    }
+
+    func testHUDTouchRouting() throws {
+        let app = launch(debug: true, filtered: false)
+        let collapse = app.buttons["devToolsCollapse"].firstMatch
+        XCTAssertTrue(collapse.waitForExistence(timeout: 16))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'journeyRow-'"))
+        let row = rows.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        let source = try XCTUnwrap(row.identifier.isEmpty ? nil : row.identifier)
+        recordLayers("hudExpanded", in: app)
+        // Tap the leading logo in the unobstructed strip beside the panel.
+        let frame = row.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.minX + frame.width * 0.05, dy: frame.midY)).tap()
+        let close = app.buttons["journeyBackToList"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        recordLayers("hudDetail", in: app)
+        close.tap()
+        let restored = app.buttons[source].firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 6))
+        collapse.tap()
+        let ball = app.buttons["devToolsBall"].firstMatch
+        XCTAssertTrue(ball.waitForExistence(timeout: 5))
+        for title in ["Upcoming", "Stats", "History"] {
+            let destination = app.tabBars.firstMatch.buttons[title].firstMatch
+            XCTAssertFalse(destination.frame.intersects(ball.frame))
+            destination.tap()
+            XCTAssertTrue(destination.isSelected)
+            XCTAssertTrue(ball.exists)
+        }
+        XCTAssertTrue(restored.waitForExistence(timeout: 6))
+        XCTAssertTrue(restored.isHittable)
+        reopenHUD(ball, in: app)
+    }
+
+    func testStatisticsBottom() {
+        let app = launch(filtered: false)
+        let bar = app.tabBars.firstMatch
+        let stats = bar.buttons["Stats"].firstMatch
+        XCTAssertTrue(stats.waitForExistence(timeout: 22))
+        stats.tap()
+        let ticket = app.descendants(matching: .any)["statisticsTicket"].firstMatch
+        XCTAssertTrue(ticket.waitForExistence(timeout: 60))
+        recordLayers("statsLoaded", in: app)
+        for _ in 0..<3 { app.swipeUp() }
+        recordLayers("statsEnd", in: app)
+        let years = app.staticTexts["Years"].firstMatch
+        XCTAssertTrue(years.exists)
+        XCTAssertLessThan(years.frame.maxY, bar.frame.minY)
+        XCTAssertTrue(stats.isSelected)
+        XCTAssertTrue(bar.buttons["History"].firstMatch.isHittable)
+    }
+
+    func testSettingsBottom() {
+        let app = launch()
+        let menu = app.buttons["utilityMenuButton"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 22))
+        menu.tap()
+        let settings = app.buttons["utilitySettingsButton"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].firstMatch.waitForExistence(timeout: 8))
+        recordLayers("settings", in: app)
+        let reset = app.buttons["settingsResetButton"].firstMatch
+        for _ in 0..<4 where !reset.exists || !reset.isHittable { app.swipeUp() }
+        recordLayers("settingsEnd", in: app)
+        XCTAssertTrue(reset.isHittable)
+    }
+
+    func testShareBottom() {
+        let app = launch()
+        let row = app.buttons["journeyRow-" + id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 22))
+        row.tap()
+        let share = app.buttons["journeyShareButton"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 8))
+        share.tap()
+        let button = app.buttons["shareImageButton"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        recordLayers("shareBottom", in: app)
+        XCTAssertTrue(app.frame.contains(button.frame))
+        XCTAssertTrue(button.isHittable)
     }
 
     func testDebugPanel() {
@@ -126,21 +440,26 @@ import RailPresentation
         XCTAssertTrue(triggers.waitForExistence(timeout: 15))
         shot("meters")
         triggers.tap()
-        app.buttons["Test warning"].firstMatch.tap()
         app.buttons["Open trip"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["journeyBackToList"].firstMatch.waitForExistence(timeout: 5))
         shot("triggers")
         app.buttons["Close trip"].firstMatch.tap()
         app.buttons["Modes"].firstMatch.tap()
         app.switches["Trip row bounds"].firstMatch.tap()
-        shot("modes")
+        app.switches["Control hit boxes"].firstMatch.tap()
+        recordLayers("modes", in: app)
         app.buttons["Reset modes"].firstMatch.tap()
+        // The live console virtualizes older rows. Emit the probe just
+        // before opening it so the unfiltered assertion checks a visible row.
+        triggers.tap()
+        app.buttons["Test warning"].firstMatch.tap()
         app.buttons["Logs"].firstMatch.tap()
-        shot("console")
         XCTAssertTrue(app.staticTexts["test warning"].firstMatch.waitForExistence(timeout: 5))
+        shot("console")
         app.buttons["debugLevel"].firstMatch.tap()
         app.buttons["warning"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["test warning"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Close trip"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["segment selected"].firstMatch.exists)
         shot("filtered")
         XCTAssertTrue(app.buttons["Export JSON"].firstMatch.exists)
         app.buttons["devToolsCollapse"].firstMatch.tap()

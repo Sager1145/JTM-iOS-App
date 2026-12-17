@@ -35,13 +35,9 @@ struct StatisticsScopePicker: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: RailSpacing.s16) {
-                    Picker(localization.text("ios.stats.scope"), selection: classificationBinding) {
-                        Text(localization.statisticsScopeText("byDate"))
-                            .tag(MileageStatisticsStore.Classification.date)
-                        Text(localization.statisticsScopeText("byGroup"))
-                            .tag(MileageStatisticsStore.Classification.journeyGroup)
+                    JTMSegments(localization.text("ios.stats.scope"), selection: classificationBinding, choices: [MileageStatisticsStore.Classification.date, MileageStatisticsStore.Classification.journeyGroup]) { choice in
+                        choice == MileageStatisticsStore.Classification.date ? localization.statisticsScopeText("byDate") : localization.statisticsScopeText("byGroup")
                     }
-                    .pickerStyle(.segmented)
                     .accessibilityIdentifier("statisticsClassification")
                     if statistics.classification == .date {
                         dateCalendar.transition(RailMotion.disclosure(reduceMotion: reduceMotion))
@@ -73,7 +69,7 @@ struct StatisticsScopePicker: View {
         }
         .frame(idealWidth: 390, maxWidth: 440, idealHeight: 640)
         // D4: a picker. Applies when the popover adapts to a sheet on iPhone.
-        .railSheet(.half)
+        .railSheet(.half, anchor: .topTrailing)
         .task {
             displayedMonth = date(statistics.dateSelection.start ?? availableDates.last ?? "") ?? date(today) ?? Date()
         }
@@ -156,6 +152,7 @@ struct StatisticsScopePicker: View {
                                 RailMotion.page(forward: monthStep > 0, reduceMotion: reduceMotion))
                     }
                     .clipped()
+                    .railViewportHits()
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("statisticsCalendar")

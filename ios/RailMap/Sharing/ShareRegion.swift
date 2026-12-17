@@ -64,7 +64,7 @@ struct ShareRegionPicker: View {
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .jtmPlainAction()
         .accessibilityLabel(localization.text("ios.stats.shareCardRegion"))
         .accessibilityValue(selection.title(localization))
         .accessibilityIdentifier("shareRegionPicker")

@@ -13,18 +13,16 @@ struct RailDebugPanel: View {
                 Text("DEBUG").font(.caption2.monospaced().bold()).foregroundStyle(green)
                 Spacer()
                 Button { controller.setExpanded(false) } label: {
-                    Image(systemName: "chevron.down").frame(width: 36, height: 32)
+                    Image(systemName: "chevron.down").railMinimumTouchTarget()
                 }
                 .accessibilityLabel("Collapse")
                 .accessibilityIdentifier("devToolsCollapse")
             }
             StorageBanner()
             LiveReadout(sampler: controller.sampler)
-            Picker("Page", selection: $controller.page) {
-                ForEach(DevToolsController.Page.allCases) { page in
-                    Text(page == .state ? "Modes" : page.rawValue).tag(page)
-                }
-            }.pickerStyle(.segmented)
+            JTMSegments("Page", selection: $controller.page, choices: DevToolsController.Page.allCases) {
+                $0 == .state ? "Modes" : $0.rawValue
+            }
             Group {
                 switch controller.page {
                 case .performance: PerformancePage(sampler: controller.sampler)
@@ -39,8 +37,8 @@ struct RailDebugPanel: View {
         .foregroundStyle(.white)
         .tint(green)
         .padding(14)
-        .background(Color(red: 0.05, green: 0.07, blue: 0.09), in: RoundedRectangle(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.18)).allowsHitTesting(false) }
+        .background(Color(red: 0.05, green: 0.07, blue: 0.09), in: DevToolsWindow.panelShape)
+        .overlay { DevToolsWindow.panelShape.strokeBorder(.white.opacity(0.18)).allowsHitTesting(false) }
     }
 }
 
@@ -62,6 +60,7 @@ private struct LiveReadout: View {
         VStack(spacing: 4) {
             Text(number.map { String(format: "%.0f", $0) } ?? "–")
                 .font(.callout.monospacedDigit().bold())
+                .railNumberChange(number?.rounded())
                 .foregroundStyle(label == "Hitches" && (number ?? 0) > 0 ? Color.orange : .white)
             Text(label).foregroundStyle(.secondary).font(.caption2)
         }.lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: .infinity)
@@ -81,19 +80,29 @@ private struct PanelCommands: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(PanelInspector.shared.state).font(.body.monospaced())
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                        Button("Test warning") { RailEvents.record(.debug, "test warning", .warning) }
+                        Button("Test error") { RailEvents.record(.debug, "test error", .error) }
                         ForEach(PanelInspector.Action.allCases, id: \.self) { action in
                             Button {
                                 NotificationCenter.default.post(name: PanelInspector.command, object: action)
-                            } label: { Text(action.rawValue).frame(maxWidth: .infinity, minHeight: 28) }
+                            } label: { Text(action.rawValue) }
                         }
-                        Button("Test warning") { RailEvents.record(.debug, "test warning", .warning) }
-                        Button("Test error") { RailEvents.record(.debug, "test error", .error) }
-                    }.buttonStyle(.bordered)
+                    }.buttonStyle(TriggerStyle())
                     Button("More developer actions…") { advanced = true }
                 }
             }
         }
+    }
+}
+
+private struct TriggerStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .lineLimit(2).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+            .railPressFeedback(configuration.isPressed)
     }
 }
 
@@ -112,11 +121,9 @@ private struct PanelModes: View {
                         Toggle("Trip row bounds", isOn: $inspector.layout)
                         Toggle("Control hit boxes", isOn: $inspector.hitBoxes)
                         Text("Trip spring speed")
-                        Picker("Speed", selection: $inspector.speed) {
-                            ForEach([0.25, 0.5, 1, 2], id: \.self) { speed in
-                                Text(String(format: "%g×", speed)).tag(speed)
-                            }
-                        }.pickerStyle(.segmented)
+                        JTMSegments("Speed", selection: $inspector.speed, choices: [0.25, 0.5, 1, 2]) {
+                            String(format: "%g×", $0)
+                        }
                         HStack {
                             Button("Inspect app state") { details = true }
                             Spacer()

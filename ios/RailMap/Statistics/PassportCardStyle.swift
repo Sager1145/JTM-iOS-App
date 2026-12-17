@@ -238,7 +238,7 @@ private struct PassportCardSurface: ViewModifier {
             .padding(tone == .feature ? 0 : RailSpacing.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(CardSurface(glass: tone != .feature && !poster, shape: shape, fill: fill))
-            .overlay { edge }
+            .overlay { edge.railPassThrough() }
             .environment(
                 \.passportInk,
                 PassportInk(

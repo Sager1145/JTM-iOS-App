@@ -337,16 +337,12 @@ struct TransferGuideImportView: View {
     @ViewBuilder
     private func statusSection(_ draft: TransferGuideImport.Draft) -> some View {
         Section {
-            Picker(
-                localization.text("ios.guide.status"),
+            JTMSegments(localization.text("ios.guide.status"),
                 selection: Binding(
                     get: { draft.ridden },
-                    set: { flow.setRidden($0, existingIDs: existingIDs) })
-            ) {
-                Text(localization.text("ios.guide.ridden")).tag(true)
-                Text(localization.text("ios.guide.planned")).tag(false)
+                    set: { flow.setRidden($0, existingIDs: existingIDs) }), choices: [true, false]) { choice in
+                choice == true ? localization.text("ios.guide.ridden") : localization.text("ios.guide.planned")
             }
-            .pickerStyle(.segmented)
         } header: {
             Text(localization.text("ios.guide.status"))
         } footer: {

@@ -33,6 +33,9 @@ struct AddTripMenu: View {
         .padding(.horizontal, RailSpacing.screenInset)
         .padding(.vertical, RailSpacing.s16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .accessibilityElement(children: .contain)
+        #endif
         .accessibilityIdentifier("addTripPage")
     }
 

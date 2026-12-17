@@ -38,6 +38,10 @@ struct JourneyGroupChoiceFields: View {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(selected ? RailPalette.accent : Color.secondary)
                             .railSymbolChange()
+                            #if os(iOS) && !targetEnvironment(macCatalyst)
+                            .symbolEffect(.bounce, value: reduceMotion ? false : selected)
+                            .sensoryFeedback(.selection, trigger: selected)
+                            #endif
                         if !selected || groups.contains(where: { $0.id == group.id }) { Text(group.name); Spacer() }
                     }
                     .frame(minHeight: RailSize.touch)
@@ -109,6 +113,33 @@ struct JourneyGroupAssignmentView: View {
                 } footer: {
                     Text(localization.text("ios.journeyGroup.crossRegion"))
                 }
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                if !groups.isEmpty {
+                    Section(localization.text("ios.journeyGroup.solo")) {
+                        ForEach(groups) { group in
+                            let active = editing.itineraries.groupVisibility.solo == group.id
+                            Button {
+                                editing.itineraries.groupVisibility.isolate(group.id)
+                            } label: {
+                                HStack {
+                                    Image(systemName: active ? "scope" : "folder").railSymbolChange()
+                                    Text(group.name)
+                                    Spacer()
+                                    if active { Image(systemName: "checkmark") }
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .background(Capsule().fill(RailPalette.accent.opacity(active ? 0.14 : 0)))
+                            }
+                            .buttonStyle(JTMButtonStyle())
+                            .sensoryFeedback(.selection, trigger: active)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .accessibilityLabel(localization.text(active ? "ios.journeyGroup.restore" : "ios.journeyGroup.solo") + " " + group.name)
+                            .accessibilityIdentifier("soloGroup-" + group.id)
+                        }
+                    }
+                }
+                #endif
                 if failed {
                     RailStatusLabel(kind: .error, text: localization.countryText("ios.journey.saveFailedTitle", fallback: "Could not save this journey"))
                 }

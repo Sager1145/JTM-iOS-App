@@ -78,20 +78,25 @@ final class AppLocalization {
         guard let url = Bundle.main.url(forResource: "Localizable", withExtension: "json"),
             let catalog = try? Localization.Catalog(contentsOf: url)
         else { return }
-        engine = Localization(
+        let seed = Localization(
             catalog: catalog,
             language: language,
             readingPrefs: DisplaySettings.persistedNameReadingPrefs())
+        engine = seed
         // One naming engine per region, seeded empty and filled as each table
         // is read. An engine with `.empty` installed declares country "JP",
         // which annotates rather than replaces — so a name drawn in the moment
         // before its table lands is the package's own spelling, never another
         // language's name.
         for region in Region.enabledOrdered {
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            var naming = seed
+            #else
             var naming = Localization(
                 catalog: catalog,
                 language: language,
                 readingPrefs: DisplaySettings.persistedNameReadingPrefs())
+            #endif
             naming.setCountry(region.code)
             namingEngines[region] = naming
         }

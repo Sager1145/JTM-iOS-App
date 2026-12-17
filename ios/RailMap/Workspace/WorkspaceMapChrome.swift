@@ -41,7 +41,7 @@ struct WorkspaceMapChrome<MapContent: View, Controls: View>: View {
         railLift: CGFloat
     ) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            map
+            map.railLevel(.canvas)
             // One view for the whole drag. Branching between `controls` and
             // `controls.hidden()` gave the rail two identities, so every
             // crossing of a presence threshold tore down and remade its glass
@@ -58,6 +58,7 @@ struct WorkspaceMapChrome<MapContent: View, Controls: View>: View {
                 }
                 .offset(y: -railLift)
                 .opacity(railFade)
+                .railLevel(.chrome)
                 .allowsHitTesting(railPresent)
                 .accessibilityHidden(!railPresent)
         }
@@ -67,7 +68,7 @@ struct WorkspaceMapChrome<MapContent: View, Controls: View>: View {
         railPresent: Bool
     ) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            map
+            map.railLevel(.canvas)
             Group {
                 if railPresent { controls }
                 else { controls.hidden() }
@@ -79,6 +80,7 @@ struct WorkspaceMapChrome<MapContent: View, Controls: View>: View {
                 }
                 .padding(RailSpacing.mapChromeInset)
                 .opacity(railPresent ? 1 : 0)
+                .railLevel(.chrome)
                 .allowsHitTesting(railPresent)
                 .accessibilityHidden(!railPresent)
         }

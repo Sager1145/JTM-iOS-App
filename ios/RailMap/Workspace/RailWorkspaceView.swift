@@ -319,7 +319,7 @@ struct RailWorkspaceView: View {
             .railObserveHingedDisplay {
                 if !hasHingedDisplay { hasHingedDisplay = true }
             }
-            .background { phoneKeyboardShortcuts }
+            .background { phoneKeyboardShortcuts.railPassThrough() }
             // Capture the presenter as its sheet becomes active. The pin is
             // released by WorkspacePresentations' onDismiss callback, after
             // the system has actually torn the sheet down; clearing it as
@@ -896,6 +896,14 @@ struct RailWorkspaceView: View {
             pick(train)
         case .close:
             if case .detail = sheet, let sheet { closeSurface(sheet) }
+        case .interrupt:
+            PanelInspector.shared.interruptNext.toggle()
+        case .groups:
+            guard sheet == nil, selection.isJourneyList else {
+                RailEvents.record(.debug, "open a trip list first", .warning)
+                return
+            }
+            withAnimation(reduceMotion ? JTMMotion.fade : JTMMotion.layout) { showsGroups.toggle() }
         case .expand, .lower:
             withAnimation(reduceMotion ? nil : RailMotion.gesture) {
                 stageSelection = action == .expand ? .expanded : .medium
@@ -1141,12 +1149,18 @@ struct RailWorkspaceView: View {
             WorkspaceTabs(selection: workspaceTabSelection) { tab in
                 workspacePage(pageTab(tab))
             }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .environment(\.railTabsCovered, panelSheet != nil)
+            #endif
             .modifier(TripListLayer(isTop: panelSheet == nil, motion: tripMotion(for: panelSheet)))
+            .railLevel(.content)
             .overlay {
                 if let panelSheet {
                     Group {
                         if let motion = tripMotion(for: panelSheet) {
-                            ExpandingTripCard(motion: motion) { presentedSheet(panelSheet) }
+                            ExpandingTripCard(motion: motion, dismiss: {
+                                if !panelNestedSurface { closeSurface(panelSheet) }
+                            }, canDrag: !panelNestedSurface && !editingCard) { presentedSheet(panelSheet) }
                         } else {
                             ArrivingJourneyCard(reduceMotion: reduceMotion) { presentedSheet(panelSheet) }
                         }
@@ -1163,6 +1177,7 @@ struct RailWorkspaceView: View {
                         }
                         .keyboardShortcut(.cancelAction)
                         .disabled(panelNestedSurface)
+                        .railPassThrough()
                         .opacity(0)
                         .accessibilityHidden(true)
                     }
@@ -1172,7 +1187,7 @@ struct RailWorkspaceView: View {
             .residentLayer(isTop: !editingCard)
             .overlay {
                 if editingCard, let launch = journeyEditor {
-                    journeyEditorPage(launch).id(launch.id)
+                    journeyEditorPage(launch).id(launch.id).railLevel(.presentation)
                 }
             }
             #endif
@@ -2236,9 +2251,10 @@ struct RailWorkspaceView: View {
                 }, onDelete: { id in
                     if statistics.selectedJourneyGroupID == id { statistics.selectJourneyGroup(nil) }
                 })
-                .transition(RailMotion.anchoredTransition(reduceMotion: reduceMotion, anchor: .topTrailing))
+                .railLevel(.presentation)
+                .railPageArrival(RailMotion.anchoredTransition(reduceMotion: reduceMotion, anchor: .topTrailing))
             } else {
-                journeysPanel(tab).transition(.opacity)
+                journeysPanel(tab).railLevel(.content).railPageArrival(.opacity)
             }
         }
         }
@@ -2908,9 +2924,22 @@ struct RailWorkspaceView: View {
         _ loaded: ItineraryStore.Loaded, list: WorkspaceTab, query: String
     ) -> [JourneyDay] {
         // Upcoming includes overnight rides on their second day when filtered.
-        if list == .upcoming && query.isEmpty { return upcomingScope.days }
-        let days = filteredDays(loaded, region: query.isEmpty ? regionScope : nil, query: query)
-        return partitioned(days, for: list)
+        let days: [JourneyDay]
+        if list == .upcoming && query.isEmpty {
+            days = upcomingScope.days
+        } else {
+            let matches = filteredDays(loaded, region: query.isEmpty ? regionScope : nil, query: query)
+            days = partitioned(matches, for: list)
+        }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if let id = itineraries.groupVisibility.solo {
+            return days.compactMap { day in
+                let members = day.trains.filter { $0.belongs(to: id) }
+                return members.isEmpty ? nil : JourneyDay(date: day.date, trains: members)
+            }
+        }
+        #endif
+        return days
     }
 
     /// The Journeys destination: its own search field, the list mode and the list.
@@ -2936,10 +2965,23 @@ struct RailWorkspaceView: View {
         return VStack(spacing: 0) {
             JourneySearchField(query: $query, onSubmit: submitJourneySearch, isFocused: $searchFocused)
             if page == .search { journeySuggestionLines }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            if let id = itineraries.groupVisibility.solo,
+               let group = itineraries.orderedJourneyGroups.first(where: { $0.id == id }) {
+                Button { itineraries.groupVisibility.isolate(id) } label: {
+                    Label(group.name, systemImage: "xmark.circle.fill").lineLimit(1)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(RailPalette.accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(JTMButtonStyle())
+                .accessibilityLabel(localization.text("ios.journeyGroup.restore") + " " + group.name)
+                .accessibilityIdentifier("clearSoloGroup")
+            }
+            #endif
             journeyListState(searchQuery: page == .search ? needle : "", partition: list)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .background { keyboardShortcuts }
+        .background { keyboardShortcuts.railPassThrough() }
         .task(id: journeySearchRegionCode) {
             recentJourneySearches = RecentSearchStore.load(
                 .journeys, regionCode: journeySearchRegionCode, defaults: searchPreferences)
@@ -2961,6 +3003,9 @@ struct RailWorkspaceView: View {
                 }
             }
         }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .railAnimation(JTMMotion.layout, value: itineraries.groupVisibility.solo, reduceMotion: reduceMotion)
+        #endif
         .listStyle(.plain)
         .listSectionSpacing(.custom(2))
         .scrollContentBackground(.hidden)
@@ -3579,6 +3624,7 @@ struct RailWorkspaceView: View {
             ZStack(alignment: .topTrailing) {
                 if let comparison {
                     EditorMapLegend(comparison: comparison, hits: comparisonHits, select: finishComparison)
+                        .railLevel(.chrome)
                         .transition(RailMotion.anchoredTransition(reduceMotion: reduceMotion, anchor: .topTrailing))
                 }
             }
@@ -3611,7 +3657,12 @@ struct RailWorkspaceView: View {
             publishTripNoteMap()
             if old?.cardID != nil && new?.cardID == nil { controller.cancelAutoFocus() }
         }
-        .onChange(of: itineraries.groupVisibility) { _, _ in publishTripNoteMap() }
+        .onChange(of: itineraries.groupVisibility) { _, _ in
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.group, "visibility changed")
+            #endif
+            publishTripNoteMap()
+        }
         .onChange(of: itineraries.selectedTrainID) { _, _ in
             publishTripNoteMap()
         }

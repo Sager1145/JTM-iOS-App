@@ -91,7 +91,7 @@ struct DataManagerView: View {
             catch { }
         }
         .overlay {
-            if exportAction != nil { ProgressView().padding().railGlass(in: Capsule()) }
+            if exportAction != nil { ProgressView().padding().railGlass(in: Capsule()).railPassThrough() }
         }
         .fileExporter(
             isPresented: isPresented(.exportFile),

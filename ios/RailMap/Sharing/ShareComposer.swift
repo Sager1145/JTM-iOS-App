@@ -198,6 +198,7 @@ struct ShareComposer: View {
                         }
                         Rectangle().fill(.regularMaterial)
                     }
+                    .railPassThrough()
                     .ignoresSafeArea()
                 }
             .navigationTitle(localization.text("ios.share.title", fallback: "Share"))
@@ -421,7 +422,7 @@ struct ShareComposer: View {
             .scaleEffect(width / size.width, anchor: .topLeading)
             .frame(width: width, height: width * size.height / size.width, alignment: .topLeading)
             .clipped()
-            .overlay { if scope != .list { Rectangle().strokeBorder(ShareTheme.rule) } }
+            .overlay { if scope != .list { Rectangle().strokeBorder(ShareTheme.rule).railPassThrough() } }
             .railAnimation(RailMotion.card, value: aspect, reduceMotion: reduceMotion)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(localization.text("ios.journeyShare.preview"))
@@ -454,43 +455,34 @@ struct ShareComposer: View {
             }
             if scope != .list {
                 optionRow(compact: compact, localization.text("ios.share.shape", fallback: "Shape")) {
-                    Picker(localization.text("ios.share.shape", fallback: "Shape"), selection: $aspect) {
-                        ForEach(ShareCardAspect.allCases) { aspect in
-                            Text(localization.text(aspect.localizationKey)).tag(aspect)
-                        }
+                    JTMSegments(localization.text("ios.share.shape", fallback: "Shape"), selection: $aspect, choices: ShareCardAspect.allCases) { aspect in
+                        localization.text(aspect.localizationKey)
                     }
-                    .pickerStyle(.segmented)
                     .accessibilityIdentifier("shareAspectPicker")
                 }
                 ShareTheme.rule.frame(height: 1)
             }
             optionRow(compact: compact, localization.text("ios.share.look", fallback: "Look")) {
-                Picker(localization.text("ios.share.look", fallback: "Look"), selection: $look) {
-                    Text(localization.text("ios.share.look.light", fallback: "Light")).tag(ColorScheme.light)
-                    Text(localization.text("ios.share.look.dark", fallback: "Dark")).tag(ColorScheme.dark)
+                JTMSegments(localization.text("ios.share.look", fallback: "Look"), selection: $look, choices: [ColorScheme.light, ColorScheme.dark]) { choice in
+                    choice == ColorScheme.light ? localization.text("ios.share.look.light", fallback: "Light") : localization.text("ios.share.look.dark", fallback: "Dark")
                 }
-                .pickerStyle(.segmented)
                 .accessibilityIdentifier("shareLookPicker")
             }
             if scope != .statistics {
                 ShareTheme.rule.frame(height: 1)
                 optionRow(compact: compact, localization.text("ios.journeyShare.names")) {
-                    Picker(localization.text("ios.journeyShare.names"), selection: $stationNames) {
-                        Text(localization.text("ios.journeyShare.translated")).tag(ShareStationNames.translated)
-                        Text(localization.text("ios.journeyShare.original")).tag(ShareStationNames.original)
+                    JTMSegments(localization.text("ios.journeyShare.names"), selection: $stationNames, choices: [ShareStationNames.translated, ShareStationNames.original]) { choice in
+                        choice == ShareStationNames.translated ? localization.text("ios.journeyShare.translated") : localization.text("ios.journeyShare.original")
                     }
-                    .pickerStyle(.segmented)
                     .accessibilityIdentifier("shareStationNamePicker")
                 }
             }
             if scope == .list {
                 ShareTheme.rule.frame(height: 1)
                 optionRow(compact: compact, localization.text("ios.journeyShare.ticket")) {
-                    Picker(localization.text("ios.journeyShare.ticket"), selection: $stationTicket) {
-                        Text(localization.text("ios.journeyShare.totals")).tag(false)
-                        Text(localization.text("ios.journeyShare.stations")).tag(true)
+                    JTMSegments(localization.text("ios.journeyShare.ticket"), selection: $stationTicket, choices: [false, true]) { choice in
+                        choice == false ? localization.text("ios.journeyShare.totals") : localization.text("ios.journeyShare.stations")
                     }
-                    .pickerStyle(.segmented)
                     .accessibilityIdentifier("shareTicketPicker")
                 }
                 VStack(spacing: 10) {
@@ -502,12 +494,9 @@ struct ShareComposer: View {
             }
             if scope == .journey {
                 optionRow(compact: compact, localization.text("ios.share.stops", fallback: "Stops")) {
-                    Picker(localization.text("ios.share.stops", fallback: "Stops"), selection: $stopsMode) {
-                        ForEach(ShareStopsMode.allCases) { mode in
-                            Text(localization.text(mode.localizationKey)).tag(mode)
-                        }
+                    JTMSegments(localization.text("ios.share.stops", fallback: "Stops"), selection: $stopsMode, choices: ShareStopsMode.allCases) { mode in
+                        localization.text(mode.localizationKey)
                     }
-                    .pickerStyle(.segmented)
                     .accessibilityIdentifier("shareStopsPicker")
                 }
                 Toggle(localization.text("ios.share.lineNames"), isOn: $showLineNames)
@@ -616,12 +605,9 @@ struct ShareComposer: View {
     private var pickers: some View {
         VStack(spacing: RailSpacing.s8) {
             if scopes.count > 1 {
-                Picker(localization.text("ios.share.scope"), selection: $scope) {
-                    ForEach(scopes) { scope in
-                        Text(localization.text(scope.localizationKey)).tag(scope)
-                    }
+                JTMSegments(localization.text("ios.share.scope"), selection: $scope, choices: scopes) { scope in
+                    localization.text(scope.localizationKey)
                 }
-                .pickerStyle(.segmented)
                 .accessibilityIdentifier("shareScopePicker")
             }
         }

@@ -1,12 +1,44 @@
 import SwiftUI
 
-/// System tab hosting only. Page state and content belong to the workspace.
+#if os(iOS) && !targetEnvironment(macCatalyst)
+/// A selection can arrive in an animated transaction from a parent panel.
+/// Isolate that update only. The card overlay and its spring are outside the tab host.
+private nonisolated func selectWithoutMotion(_ transaction: inout Transaction) {
+    transaction.animation = nil
+    transaction.disablesAnimations = true
+}
+#endif
+
+/// TabView keeps each page resident. On glass systems the selection lens
+/// magnifies and lifts the icons even when the transaction has no animation.
 struct WorkspaceTabs: View {
     @Binding var selection: WorkspaceTab
     let page: (WorkspaceTab) -> WorkspacePage
     @Environment(AppLocalization.self) private var localization
 
     var body: some View {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) {
+            GeometryReader { geometry in
+                // Keep the page's scroll reservation independent of the glass
+                // capsule. Match its bottom gap to the panel's side insets.
+                let bottom = geometry.safeAreaInsets.bottom
+                modernTabs
+                    .environment(\.fixedWorkspaceTabs, true)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        FixedWorkspaceTabs(selection: $selection, titles: WorkspaceTab.allCases.map(title))
+                            .offset(y: max(0, bottom - RailSpacing.screenInset))
+                    }
+            }
+        } else {
+            systemTabs
+        }
+        #else
+        systemTabs
+        #endif
+    }
+
+    @ViewBuilder private var systemTabs: some View {
         if #available(iOS 18.0, *) {
             modernTabs
         } else {
@@ -18,7 +50,14 @@ struct WorkspaceTabs: View {
     private var modernTabs: some View {
         TabView(selection: $selection) {
             ForEach(WorkspaceTab.destinations) { tab in
-                Tab(title(tab), systemImage: tab.systemImage, value: tab) { page(tab) }
+                Tab(title(tab), systemImage: tab.systemImage, value: tab) {
+                    #if os(iOS) && !targetEnvironment(macCatalyst)
+                    if #available(iOS 26.0, *) { page(tab).toolbar(.hidden, for: .tabBar) }
+                    else { page(tab) }
+                    #else
+                    page(tab)
+                    #endif
+                }
             }
             // The separate, prominent search-role button, used as Add trip:
             // selecting it opens the add menu (the workspace puts the
@@ -30,6 +69,10 @@ struct WorkspaceTabs: View {
         .tabViewStyle(.tabBarOnly)
         .railPersistentTabBar()
         .modifier(SystemSheetTabSurface())
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .transaction(value: selection, selectWithoutMotion)
+        .sensoryFeedback(.selection, trigger: selection)
+        #endif
         .environment(\.locale, localization.locale)
     }
 
@@ -45,6 +88,10 @@ struct WorkspaceTabs: View {
                 .tag(WorkspaceTab.add)
         }
         .modifier(SystemSheetTabSurface())
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .transaction(value: selection, selectWithoutMotion)
+        .sensoryFeedback(.selection, trigger: selection)
+        #endif
         .environment(\.locale, localization.locale)
     }
 
@@ -52,6 +99,97 @@ struct WorkspaceTabs: View {
         localization.text(tab.tabLocalizationKey, fallback: tab.tabFallbackName)
     }
 }
+
+#if os(iOS) && !targetEnvironment(macCatalyst)
+extension EnvironmentValues {
+    @Entry var fixedWorkspaceTabs = false
+}
+
+@available(iOS 26.0, *)
+private struct FixedWorkspaceTabs: View {
+    @Binding var selection: WorkspaceTab
+    let titles: [String]
+    @Environment(\.railTabsCovered) private var covered
+
+    var body: some View {
+        // Retain the exact list viewport while a card owns the panel.
+        // UIKit tab buttons must leave the hierarchy under an active card.
+        ZStack {
+            if !covered {
+                TabButtons(selection: $selection, titles: titles)
+                    .padding(4)
+                    .glassEffect(.regular, in: .capsule)
+                    .transition(.identity)
+            }
+        }
+        .frame(maxWidth: 540)
+        .frame(height: BottomChromeMetrics.fixedTabHeight)
+        .padding(.horizontal, RailSpacing.screenInset)
+    }
+
+    private struct TabButtons: UIViewRepresentable {
+        @Binding var selection: WorkspaceTab
+        let titles: [String]
+
+        // Keep the tab-bar accessibility container and fixed button geometry.
+        final class Bar: UITabBar {
+            let stack = UIStackView()
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                stack.frame = bounds
+            }
+        }
+
+        func makeUIView(context: Context) -> Bar {
+            let bar = Bar()
+            let appearance = UITabBarAppearance()
+            appearance.configureWithTransparentBackground()
+            bar.standardAppearance = appearance
+            bar.scrollEdgeAppearance = appearance
+            let stack = bar.stack
+            bar.addSubview(stack)
+            stack.distribution = .fillEqually
+            for tab in WorkspaceTab.allCases {
+                let button = UIButton(type: .custom)
+                button.addAction(UIAction { _ in selection = tab }, for: .touchUpInside)
+                stack.addArrangedSubview(button)
+            }
+            return bar
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, uiView: Bar, context: Context) -> CGSize? {
+            guard let width = proposal.width, let height = proposal.height else { return nil }
+            return CGSize(width: width, height: height)
+        }
+
+        func updateUIView(_ bar: Bar, context: Context) {
+            let stack = bar.stack
+            UIView.performWithoutAnimation {
+                for (index, tab) in WorkspaceTab.allCases.enumerated() {
+                    guard let button = stack.arrangedSubviews[index] as? UIButton else { continue }
+                    let active = selection == tab
+                    var style = UIButton.Configuration.plain()
+                    style.title = titles[index]
+                    style.titleLineBreakMode = .byTruncatingTail
+                    style.titleTextAttributesTransformer = .init { attributes in
+                        var result = attributes
+                        result.font = AppTypographyPolicy.preferredFont(forTextStyle: .caption2)
+                        return result
+                    }
+                    style.image = UIImage(systemName: tab.systemImage, withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3))
+                    style.imagePlacement = .top
+                    style.contentInsets = .zero
+                    style.baseForegroundColor = active ? .tintColor : .label
+                    style.background.backgroundColor = active ? .tertiarySystemFill : .clear
+                    style.cornerStyle = .capsule
+                    button.configuration = style
+                    button.accessibilityTraits = active ? [.button, .selected] : .button
+                }
+            }
+        }
+    }
+}
+#endif
 
 /// One native TabView owns Duo's bar region; each page owns its navigation stack.
 /// The map is a stable background; changing tabs only selects card content.
@@ -82,6 +220,10 @@ struct DuoWorkspaceShell<MapContent: View, Panel: View, Controls: ToolbarContent
         .railDuoTabPriority()
         .toolbar(usesKeyboardMenu ? .hidden : .visible, for: .tabBar)
         .background { map() }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .transaction(value: selection, selectWithoutMotion)
+        .sensoryFeedback(.selection, trigger: selection)
+        #endif
         .environment(\.locale, localization.locale)
     }
 

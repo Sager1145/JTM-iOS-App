@@ -148,14 +148,9 @@ struct SettingsView: View {
                 Text(verbatim: "English").tag(Localization.Language.en)
             }
             .pickerStyle(.navigationLink)
-            Picker(
-                localization.countryText("theme.label", fallback: "Theme"), selection: $appearance
-            ) {
-                Text(localization.countryText("theme.system", fallback: "System")).tag("system")
-                Text(localization.countryText("theme.light", fallback: "Light")).tag("light")
-                Text(localization.countryText("theme.dark", fallback: "Dark")).tag("dark")
+            JTMSegments(localization.countryText("theme.label", fallback: "Theme"), selection: $appearance, choices: ["system", "light", "dark"]) { choice in
+                choice == "system" ? localization.countryText("theme.system", fallback: "System") : choice == "light" ? localization.countryText("theme.light", fallback: "Light") : localization.countryText("theme.dark", fallback: "Dark")
             }
-            .pickerStyle(.segmented)
         } header: {
             Text(localization.text("ios.general", fallback: "General"))
         } footer: {

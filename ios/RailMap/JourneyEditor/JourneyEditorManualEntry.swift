@@ -49,7 +49,7 @@ struct PlatformEntryBadge: View {
                 .frame(minHeight: RailSize.touch)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .jtmBorderlessAction()
         .accessibilityIdentifier(identifier)
     }
 }

@@ -5,6 +5,24 @@ import SwiftUI
 enum RailMotion {
     // Stringers sheet, quick-action and shared-card springs. Keep the
     // animated scope at the changing control, never the underlying map.
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    static let spring = JTMMotion.layout
+    static let gesture = JTMMotion.drawer
+    static let navigation = JTMMotion.navigation
+    static let selection = JTMMotion.layout
+    static let card = JTMMotion.card
+    static let tripCard = JTMMotion.tripCard
+    static let cardReturn = tripCard
+    static let statisticsCounter = JTMMotion.counter
+    static let chart = JTMMotion.layout
+    static let press = JTMMotion.press
+    static let release = JTMMotion.press
+    static let replace = JTMMotion.layout
+    static let crossfade = JTMMotion.fade
+    static let enter = JTMMotion.navigation
+    static let reduced = JTMMotion.fade
+    static let pressedScale: CGFloat = 0.965
+    #else
     static let spring = Animation.spring(response: 0.40, dampingFraction: 0.88)
     static let gesture = Animation.interactiveSpring(response: 0.44, dampingFraction: 0.86)
     static let navigation = Animation.spring(response: 0.42, dampingFraction: 0.90)
@@ -22,6 +40,7 @@ enum RailMotion {
     static let reduced = Animation.easeOut(duration: 0.14)
 
     static let pressedScale: CGFloat = 0.96
+    #endif
     static let disabledOpacity: CGFloat = 0.35
     static let arrivalScale: CGFloat = 0.985
     static let arrivalRise: CGFloat = 8
@@ -95,6 +114,12 @@ private struct RailPressFeedback: ViewModifier {
         // Scope feedback to the compositor properties. The label may contain
         // a whole trip row or a live chart with its own update transaction.
         content
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            .inspectBounds(control: true)
+            .onChange(of: down) { _, active in
+                if active { JTMMotion.action("press") }
+            }
+            #endif
             .animation(down || reduceMotion ? RailMotion.press : RailMotion.release) {
                 $0.scaleEffect(down && !reduceMotion ? RailMotion.pressedScale : 1)
                     .opacity(down && (dims || reduceMotion) ? 0.72 : 1)
@@ -116,6 +141,9 @@ extension View {
 
     func railNumberChange<V: Equatable>(_ value: V) -> some View {
         modifier(RailContentChange(numeric: true))
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .monospacedDigit()
+            #endif
             .animation(RailMotion.replace, value: value)
     }
 
@@ -143,29 +171,39 @@ struct RailPressStyle: ButtonStyle {
     var dims = true
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.railPressFeedback(configuration.isPressed, dims: dims)
+        configuration.label
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .railMinimumTouchTarget()
+            #endif
+            .railPressFeedback(configuration.isPressed, dims: dims)
     }
 }
 
-/// Full-width rows highlight in place to keep their contents aligned.
+/// Row feedback is scoped to drawing so neighboring rows keep their layout.
 struct RailRowPressStyle: ButtonStyle {
     /// The row's own corner radius, so the highlight stops where the row does.
     /// Defaults to §6.4's card token, which is what the rows it is used on are
     /// drawn at — a highlight on a different radius shows its corners.
     var cornerRadius: CGFloat = RailStyle.cardCornerRadius
 
+    var scalesOnPress = true
+
     func makeBody(configuration: Configuration) -> some View {
-        RowBody(configuration: configuration, cornerRadius: cornerRadius)
+        RowBody(configuration: configuration, cornerRadius: cornerRadius, scalesOnPress: scalesOnPress)
     }
 
     private struct RowBody: View {
         let configuration: Configuration
         let cornerRadius: CGFloat
+        let scalesOnPress: Bool
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             let pressed = configuration.isPressed && isEnabled
             configuration.label
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                .railPressFeedback(pressed && scalesOnPress, dims: false)
+                #endif
                 .overlay {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(Color.primary.opacity(0.07))
@@ -174,9 +212,11 @@ struct RailRowPressStyle: ButtonStyle {
                         }
                         .allowsHitTesting(false)
                 }
+                #if !os(iOS) || targetEnvironment(macCatalyst)
                 .animation(RailMotion.replace) {
                     $0.opacity(isEnabled ? 1 : RailMotion.disabledOpacity)
                 }
+                #endif
         }
     }
 }

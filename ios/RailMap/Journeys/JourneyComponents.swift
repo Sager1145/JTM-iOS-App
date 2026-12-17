@@ -482,11 +482,18 @@ struct JourneySummaryRow: View {
                         timing
                     }
                 }
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                .modifier(RideDetailContent.VisibleRow(train: train))
+                #endif
                 .padding(.vertical, RailSpacing.s12)
                 .background {
                     if isSelected || isOverdue {
                         let tint = isOverdue ? Color.orange : RailPalette.accent
+                        #if os(iOS) && !targetEnvironment(macCatalyst)
+                        let shape = RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous)
+                        #else
                         let shape = RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous)
+                        #endif
                         shape.fill(tint.opacity(0.12))
                             .overlay { shape.strokeBorder(tint.opacity(isOverdue ? 1 : 0.55), lineWidth: isOverdue ? 2 : 1) }
                             .padding(.horizontal, -RailSpacing.s8)
@@ -533,6 +540,9 @@ struct JourneySummaryRow: View {
                 Spacer(minLength: 0)
                 if showsDate {
                     Text(verbatim: date).monospacedDigit().fixedSize()
+                        #if os(iOS) && !targetEnvironment(macCatalyst)
+                        .tripElement(.date)
+                        #endif
                         .layoutPriority(1)
                 }
             }
@@ -703,6 +713,9 @@ struct QuietActionGroup: View {
                     .buttonStyle(RailPressStyle())
                     .accessibilityLabel(Text(localization.text("ios.journeyGroup.title")))
                     .accessibilityIdentifier("rideGroups")
+                    #if os(iOS) && !targetEnvironment(macCatalyst)
+                    .modifier(GroupOrigin())
+                    #endif
                     #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
                     .inspectBounds(control: true)
                     #endif
@@ -852,6 +865,9 @@ struct QuietActionGroup: View {
                 Label(localization.text("ios.journeyGroup.title"), systemImage: "folder")
             }
             .accessibilityIdentifier("rideGroups")
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .modifier(GroupOrigin())
+            #endif
         } else if let addNote {
             Button(action: addNote) {
                 Label(addNoteLabel, systemImage: "exclamationmark.bubble")
@@ -1003,18 +1019,44 @@ struct JourneyServiceFields: View {
 
     var body: some View {
         let fields = JourneyTitle.listService(train)
-        HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
-            if !fields.type.isEmpty {
-                Text(verbatim: fields.type).fontWeight(.medium)
+        let singleRow = HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
+            identity(type: fields.type, number: fields.number)
+            if !fields.name.isEmpty { Text(verbatim: fields.name) }
+        }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        ViewThatFits(in: .horizontal) {
+            singleRow.fixedSize()
+            // Wrap the whole name to the leading edge instead of squeezing
+            // it beside the code and leaving a suffix in a narrow column.
+            if !fields.name.isEmpty && (!fields.type.isEmpty || !fields.number.isEmpty) {
+                VStack(alignment: .leading, spacing: RailSpacing.s2) {
+                    HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
+                        identity(type: fields.type, number: fields.number)
+                    }
+                    Text(verbatim: fields.name)
+                }
+                .lineLimit(1)
+                .fixedSize()
             }
-            if !fields.number.isEmpty {
-                Text(verbatim: fields.number).fontWeight(.semibold).monospacedDigit()
-                    .foregroundStyle(.primary)
-            }
-            if !fields.name.isEmpty {
-                Text(verbatim: fields.name)
-            }
+            Text(verbatim: [fields.type, fields.number, fields.name]
+                .filter { !$0.isEmpty }.joined(separator: "  "))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .tripElement(.title)
+        #else
+        singleRow.tripElement(.title)
+        #endif
+    }
+
+    @ViewBuilder private func identity(type: String, number: String) -> some View {
+        if !type.isEmpty {
+            Text(verbatim: type).fontWeight(.medium)
+        }
+        if !number.isEmpty {
+            Text(verbatim: number).fontWeight(.semibold).monospacedDigit()
+                .foregroundStyle(.primary)
+        }
     }
 }

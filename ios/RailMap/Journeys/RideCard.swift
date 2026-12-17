@@ -135,7 +135,7 @@ struct RideCard: View {
             VStack(alignment: .leading, spacing: RailSpacing.s2) {
                 JourneyServiceFields(train: train)
                 if name.original != nil {
-                    Text(verbatim: name.primary).font(.subheadline).tripDetailFade(tripExpansion.showsDetails)
+                    Text(verbatim: name.primary).font(.subheadline).tripDetailFade(tripExpansion)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -161,6 +161,15 @@ struct RideCard: View {
         compact + (expanded - compact) * progress
     }
 
+    // The card mask reveals the final scroll hierarchy in both directions.
+    private var mountsDetailBody: Bool {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        true
+        #else
+        tripExpansion.detailsReady
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !scrollsHeader {
@@ -170,14 +179,16 @@ struct RideCard: View {
             }
 
             Group {
-                if !isCompact && !scrollsHeader && !tripExpansion.detailsReady {
+                if !isCompact && !scrollsHeader && !mountsDetailBody {
+                    #if !os(iOS) || targetEnvironment(macCatalyst)
                     // Match the first row of the scroll view without creating
                     // its UIKit scroll host and lazy layout on the tap frame.
                     routeTiming
                         .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
                         .padding(.top, RailSpacing.s4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .tripDetailFade(tripExpansion.showsDetails)
+                        .tripDetailFade(tripExpansion)
+                    #endif
                 } else if !isCompact {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: WorkspaceMenuMetrics.contentSpacing) {
@@ -193,9 +204,7 @@ struct RideCard: View {
                             routeTiming
                                 .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
 
-                            // The row can start moving without constructing the
-                            // action menus, route snapshot or station timeline.
-                            if tripExpansion.detailsReady {
+                            if mountsDetailBody {
                                 // §5.5: when the route needs a decision, the reason and
                                 // the affected interval come BEFORE the actions.
                                 if JourneyStateBlock.isPresent(presentation) {
@@ -254,7 +263,7 @@ struct RideCard: View {
                                         .frame(minHeight: RailSize.touch)
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.borderless)
+                                    .jtmBorderlessAction()
                                     .menuIndicator(.hidden)
                                     .accessibilityIdentifier("rideGroups")
                                     .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
@@ -287,8 +296,13 @@ struct RideCard: View {
                             }
                         }
                         .padding(.top, RailSpacing.s4)
-                        .tripDetailFade(tripExpansion.showsDetails)
+                        #if !os(iOS) || targetEnvironment(macCatalyst)
+                        .tripDetailFade(tripExpansion)
+                        #endif
                     }
+                    #if os(iOS) && !targetEnvironment(macCatalyst)
+                    .modifier(TripBodyReveal(expansion: tripExpansion))
+                    #endif
                 // No bottom content margin here, and that is the fix rather
                 // than an omission: the panel reaches under the system tab
                 // bar, and SwiftUI already insets this scroll view's content
@@ -391,7 +405,12 @@ struct RideCard: View {
                             alignment: .top)
                         .clipped()
                         .accessibilityHidden(progress < 0.5)
-                        .tripDetailFade(tripExpansion.showsDetails)
+                        #if os(iOS) && !targetEnvironment(macCatalyst)
+                        // Move the measured chip outside its local clipping frame.
+                        .tripElement(.date)
+                        #else
+                        .tripDetailFade(tripExpansion)
+                        #endif
                 }
             }
 
@@ -473,7 +492,7 @@ struct RideCard: View {
                 .accessibilityIdentifier("journeyBackToList")
             }
             .padding(.top, actionsTopInset)
-            .tripDetailFade(tripExpansion.showsDetails)
+            .tripHeaderActions(tripExpansion)
         }
         .accessibilityElement(children: .contain)
     }
@@ -743,3 +762,53 @@ private struct RideIdentityHeaderLayout: Layout {
         var identityWidth: CGFloat = 0
     }
 }
+
+#if os(iOS) && !targetEnvironment(macCatalyst)
+/// Reveal stationary rows below the traveling header. Only the mask follows
+/// the spring, including when an opening is interrupted.
+private struct TripBodyReveal: ViewModifier {
+    @Environment(\.railOnDockSurface) private var docked
+    let expansion: TripExpansion
+
+    func body(content: Content) -> some View {
+        if case .card(let motion) = expansion {
+            let active = motion.phase == .expanded && motion.dragFraction == 0
+            GeometryReader { proxy in
+                let frames = motion.snapshot.frames
+                let bottom = max(frames[.logo]?.maxY ?? 0, frames[.title]?.maxY ?? 0,
+                                 frames[.date]?.maxY ?? 0)
+                let distance = max(0, bottom + RailSpacing.s8 - proxy.frame(in: .global).minY)
+                content
+                    .clipShape(BodyClip(distance: distance, inset: docked ? 0 : proxy.safeAreaInsets.bottom,
+                                        progress: motion.progress))
+                    // The outer card hides its accessibility tree while inactive.
+                    // Keep the UIKit scroll host mounted and discoverable.
+                    .allowsHitTesting(active)
+            }
+        } else {
+            content
+        }
+    }
+
+    /// Clip only the leading edge of the scroll viewport. Preserve the
+    /// system's underlap at the home indicator and its final scroll inset.
+    private nonisolated struct BodyClip: Shape {
+        let distance: CGFloat
+        let inset: CGFloat
+        var progress: CGFloat
+        var animatableData: CGFloat {
+            get { progress }
+            set { progress = newValue }
+        }
+
+        func path(in rect: CGRect) -> Path {
+            let t = min(1, max(0, progress))
+            let top = rect.minY + distance * (1 - t)
+            let remaining = max(0, rect.maxY + inset - top)
+            // Finish concealing stationary rows before the header lands.
+            let height = min(remaining, rect.height * t * 3)
+            return Path(CGRect(x: rect.minX, y: top, width: rect.width, height: height))
+        }
+    }
+}
+#endif

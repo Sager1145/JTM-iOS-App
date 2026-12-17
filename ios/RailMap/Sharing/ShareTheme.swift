@@ -60,7 +60,11 @@ struct ShareActionStyle: ButtonStyle {
             .foregroundStyle(enabled ? Color.black : ShareTheme.muted)
             .background(enabled ? ShareTheme.action : ShareTheme.secondary,
                         in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .railPressFeedback(configuration.isPressed)
+            #else
             .opacity(configuration.isPressed ? 0.72 : 1)
+            #endif
             .contentShape(Rectangle())
     }
 }

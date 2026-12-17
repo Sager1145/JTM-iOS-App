@@ -152,4 +152,60 @@ private final class LinkProxy: NSObject {
     init(_ handler: @escaping @MainActor (CADisplayLink) -> Void) { self.handler = handler }
     @objc func step(_ link: CADisplayLink) { handler(link) }
 }
+
+#if os(iOS) && !targetEnvironment(macCatalyst)
+/// Short windows catch stalls which the HUD's rolling sample would average out.
+@MainActor final class CardFrameWindow {
+    private var link: CADisplayLink?
+    private var start = 0.0
+    private var firstTick = 0.0
+    private var lastTick = 0.0
+    private var previous = 0.0
+    private var worst = 0.0
+    private var frames = 0
+    private var hitches = 0
+    private var name = ""
+
+    func begin(_ name: String) {
+        finish()
+        self.name = name
+        start = CACurrentMediaTime()
+        previous = start
+        worst = 0
+        frames = 0
+        hitches = 0
+        let proxy = LinkProxy { [weak self] link in
+            guard let self else { link.invalidate(); return }
+            if frames == 0 { firstTick = link.timestamp }
+            lastTick = link.timestamp
+            sample(CACurrentMediaTime())
+            frames += 1
+        }
+        let display = CADisplayLink(target: proxy, selector: #selector(LinkProxy.step(_:)))
+        display.add(to: .main, forMode: .common)
+        link = display
+    }
+
+    private func sample(_ now: Double) {
+        let interval = now - previous
+        worst = max(worst, interval)
+        if interval > 0.025 { hitches += 1 }
+        previous = now
+    }
+
+    func finish() {
+        guard let link else { return }
+        link.invalidate()
+        self.link = nil
+        let now = CACurrentMediaTime()
+        sample(now)
+        let duration = max(now - start, 0.001)
+        // The wall clock includes setup and teardown, which may be partial
+        // frames. Use complete display intervals for callback cadence.
+        let rate = frames > 1 && lastTick > firstTick
+            ? Int((Double(frames - 1) / (lastTick - firstTick)).rounded()) : 0
+        RailEvents.record(.menu, "\(name) \(Int(duration * 1000))ms \(frames) ticks \(rate)fps worst \(Int(worst * 1000))ms hitches \(hitches)")
+    }
+}
+#endif
 #endif

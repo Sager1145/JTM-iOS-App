@@ -144,7 +144,7 @@ struct InsertStationButton: View {
             .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
             .contentShape(.rect)
         }
-        .buttonStyle(.borderless)
+        .jtmBorderlessAction()
         .accessibilityIdentifier(recorded ? "newTripInsertCall-\(after)"
                                   : (after == model.vias.count ? "newTripAddVia" : "newTripInsertVia-\(after)"))
     }

@@ -3,6 +3,9 @@
 Native iPhone and iPad app. Apple Maps for the basemap, the railway drawn over it, and
 the pure logic ported from the web app one verified function at a time.
 
+See [requirements, fixes and verification](REQUIREMENTS_AND_FIXES.md) for the
+current Trip, sharing, navigation and performance decisions.
+
 Open `JTM.xcworkspace` for the main app and all three diagnostic apps, or
 `RailMap.xcodeproj` for the main app alone. The local RailKit package resolves
 from disk; the build phase copies railway resources from their canonical paths.

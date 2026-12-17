@@ -2,6 +2,13 @@ import RailCore
 import RailPresentation
 import SwiftUI
 
+extension View {
+    fileprivate func rideDetailSurface(_ surface: AnyShapeStyle) -> some View {
+        let shape = RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous)
+        return padding(RailSpacing.cardPadding).background(surface, in: shape)
+    }
+}
+
 private struct DetailActionSizing: ViewModifier {
     var prominent = false
     var visualHeight: CGFloat?
@@ -200,19 +207,42 @@ struct RideDetailContent: View {
     @Environment(RiddenRouteStore.self) private var riddenRoutes: RiddenRouteStore?
     @Environment(\.colorScheme) private var colorScheme
     @State private var rebuild: RebuildPhase = .idle
-    @State private var prepared: JourneyDetailSnapshot?
+    @State private var result: Prepared?
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Environment(\.tripExpansion) private var tripExpansion
+    #endif
+
+    private var seed: Prepared? {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if result == nil, !scrolls, !includesIdentity, case .card(let motion) = tripExpansion {
+            return motion.initialDetail?.value
+        }
+        #endif
+        return nil
+    }
     @State private var expansionRequest: DetailRequest?
     @State private var expansion: (request: DetailRequest, visits: [TripTimelineVisit], partial: Bool)?
-    private struct RecordedTimeline: Sendable {
+    fileprivate struct RecordedTimeline: Sendable {
         let visits: [TripTimelineVisit]
         let intervals: [[TripTimelineStyle.Line]]
         let overnight: Int?
     }
-    @State private var recorded: RecordedTimeline?
-    @State private var detectedLines: RiddenLineSequence?
-    @State private var routeSummary = ""
+    struct Prepared: Sendable {
+        fileprivate let key: DetailPreparation
+        let snapshot: JourneyDetailSnapshot
+        let region: Region
+        let lines: RiddenLineSequence
+        let summary: String
+        let company: String?
+        fileprivate let timeline: RecordedTimeline
+    }
 
-    private struct DetailPreparation: Equatable {
+    private var detailRegion: Region { (result ?? seed)?.region ?? .jp }
+    private var recorded: RecordedTimeline? { (result ?? seed)?.timeline }
+    private var detectedLines: RiddenLineSequence? { (result ?? seed)?.lines }
+    private var routeSummary: String { (result ?? seed)?.summary ?? "" }
+
+    fileprivate struct DetailPreparation: Equatable, Sendable {
         let request: DetailRequest
         let badges: RouteBadgeIndex?
         let language: Localization.Language
@@ -220,7 +250,58 @@ struct RideDetailContent: View {
         let showsIdentity: Bool
         let dark: Bool
     }
-    @State private var detailRegion: Region = .jp
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    // A row owns only its own preparation. Scrolling away cancels queued work.
+    private actor Prefetch {
+        static let shared = Prefetch()
+        func run(_ key: DetailPreparation) throws -> Prepared { try RideDetailContent.prepare(key) }
+    }
+
+    // A tap retains this job even if the source row disappears. Awaiting
+    // its task promotes queued work instead of solving the same route twice.
+    @MainActor final class RowJob {
+        fileprivate let key: DetailPreparation
+        fileprivate let task: Task<Prepared, Error>
+        fileprivate private(set) var value: Prepared?
+
+        fileprivate init(_ key: DetailPreparation) {
+            self.key = key
+            let worker = Task(priority: .utility) { try await Prefetch.shared.run(key) }
+            task = worker
+            Task(priority: .utility) { [weak self] in
+                let prepared = try? await worker.value
+                self?.value = prepared
+            }
+        }
+
+        deinit { task.cancel() }
+    }
+
+    struct VisibleRow: ViewModifier {
+        let train: Train
+        @Environment(\.tripExpansion) private var expansion
+        @Environment(\.colorScheme) private var scheme
+        @Environment(RailNetworkStore.self) private var network: RailNetworkStore?
+        @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
+        @Environment(AppLocalization.self) private var localization
+
+        func body(content: Content) -> some View {
+            if case .measuring(let row) = expansion {
+                let key = DetailPreparation(request: DetailRequest(train: train), badges: network?.badges,
+                    language: localization.language, pending: itineraries?.pendingConfirmationIDs.contains(train.id) == true,
+                    showsIdentity: false, dark: scheme == .dark)
+                content
+                    .task(id: key) {
+                        if !Task.isCancelled, row.detail?.key != key { row.detail = RowJob(key) }
+                    }
+                    .onDisappear { row.detail = nil }
+            } else {
+                content
+            }
+        }
+    }
+    #endif
 
     private enum RebuildPhase: Equatable {
         case idle
@@ -229,7 +310,7 @@ struct RideDetailContent: View {
 
     @ScaledMetric(relativeTo: .subheadline) private var timeColumnWidth: CGFloat = 52
 
-    private struct DetailRequest: Equatable {
+    fileprivate struct DetailRequest: Equatable, Sendable {
         let train: Train
 
         static func == (lhs: Self, rhs: Self) -> Bool {
@@ -241,9 +322,21 @@ struct RideDetailContent: View {
         }
     }
 
+    private var loadingIndicator: some View {
+        ProgressView(localization.journeyText("ios.journey.loadingTitle"))
+            .frame(maxWidth: .infinity)
+            .padding(RailSpacing.screenInset)
+    }
+
     var body: some View {
-        Group {
-            if let prepared, DetailRequest(train: prepared.train) == DetailRequest(train: train) {
+        let key = DetailPreparation(
+            request: DetailRequest(train: train), badges: network?.badges,
+            language: localization.language, pending: pendingConfirmationIDs.contains(train.id),
+            showsIdentity: includesIdentity, dark: colorScheme == .dark
+        )
+        return Group {
+            if let prepared = (result ?? (seed?.key == key ? seed : nil))?.snapshot,
+               DetailRequest(train: prepared.train) == key.request {
                 if scrolls {
                     ScrollView { cards(prepared) }
                         .accessibilityIdentifier("rideDetailScrollView")
@@ -251,58 +344,73 @@ struct RideDetailContent: View {
                     cards(prepared)
                 }
             } else {
-                ProgressView(localization.journeyText("ios.journey.loadingTitle"))
-                    .frame(maxWidth: .infinity)
-                    .padding(RailSpacing.screenInset)
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                if !scrolls && !includesIdentity, case .card = tripExpansion {
+                    Color.clear.frame(height: 0).preference(key: TripTimelinePending.self, value: true)
+                } else {
+                    loadingIndicator
+                }
+                #else
+                loadingIndicator
+                #endif
             }
         }
-        .task(id: DetailPreparation(
-            request: DetailRequest(train: train), badges: network?.badges,
-            language: localization.language, pending: pendingConfirmationIDs.contains(train.id),
-            showsIdentity: includesIdentity, dark: colorScheme == .dark
-        )) {
-            let train = train
-            let pending = pendingConfirmationIDs.contains(train.id)
-            let dark = colorScheme == .dark
-            let badges = network?.badges
-            let showSummary = includesIdentity && !pendingConfirmationIDs.contains(train.id)
-            let worker = Task.detached(priority: .userInitiated) {
-                try Task.checkCancellation()
-                let result = JourneyDetailSnapshot(train: train)
-                try Task.checkCancellation()
-                let lines = RailPackStore.shared.riddenLines(for: train, badges: badges)
-                try Task.checkCancellation()
-                let summary = showSummary ? JourneyBranding.routeText(of: train, sequence: lines, badges: badges) : ""
-                // Prepare the recorded timeline once, off the UI thread.
-                // Scrolling, closing and other body updates reuse these arrays.
-                let region = Region.resolved(train)
-                var record = train
-                if pending { record.routeConfirmation = .pending }
-                let sequence = pending ? RiddenLineSequence(train: record) : lines
-                let visits = train.stops.enumerated().map {
-                    TripTimelineVisit(stop: $0.element, recordedIndex: $0.offset)
+        .task(id: key) {
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            if !scrolls, !includesIdentity, case .card(let motion) = tripExpansion,
+               let job = motion.initialDetail, job.key == key {
+                if let value = try? await job.task.value {
+                    guard !Task.isCancelled else { return }
+                    result = value
+                    return
                 }
-                let intervals = TripTimelineStyle(train: train, region: region.code, badges: badges,
-                                                  dark: dark).intervals(sequence, visits: visits)
-                let overnight = Dates.dayBreaks(train).first.flatMap { boundary in
-                    train.stops.indices.first { $0 > boundary.index && train.stops[$0].stopType != "pass_through" }
-                }
-                return (result, region, lines, summary,
-                        RecordedTimeline(visits: visits, intervals: intervals, overnight: overnight))
             }
+            #endif
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .userInitiated) { try Self.prepare(key) }
             do {
-                let result = try await withTaskCancellationHandler {
+                let value = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
-                prepared = result.0
-                detailRegion = result.1
-                detectedLines = result.2
-                routeSummary = result.3
-                recorded = result.4
+                result = value
             } catch { }
         }
     }
+
+    nonisolated private static func prepare(_ key: DetailPreparation) throws -> Prepared {
+        let train = key.request.train
+        let (pending, dark, badges) = (key.pending, key.dark, key.badges)
+        let showSummary = key.showsIdentity && !pending
+        try Task.checkCancellation()
+        let result = JourneyDetailSnapshot(train: train)
+        try Task.checkCancellation()
+        let lines = RailPackStore.shared.riddenLines(for: train, badges: badges)
+        try Task.checkCancellation()
+        let summary = showSummary ? JourneyBranding.routeText(of: train, sequence: lines, badges: badges) : ""
+        // Prepare the recorded timeline once, off the UI thread.
+        // Scrolling, closing and other body updates reuse these arrays.
+        let region = Region.resolved(train)
+        var record = train
+        if pending { record.routeConfirmation = .pending }
+        let sequence = pending ? RiddenLineSequence(train: record) : lines
+        let visits = train.stops.enumerated().map {
+            TripTimelineVisit(stop: $0.element, recordedIndex: $0.offset)
+        }
+        let intervals = TripTimelineStyle(train: train, region: region.code, badges: badges,
+                                          dark: dark).intervals(sequence, visits: visits)
+        let overnight = Dates.dayBreaks(train).first.flatMap { boundary in
+            train.stops.indices.first { $0 > boundary.index && train.stops[$0].stopType != "pass_through" }
+        }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        let company = train.company.map(JourneyBranding.companyText)
+        #else
+        let company: String? = nil
+        #endif
+        return Prepared(key: key, snapshot: result, region: region, lines: lines, summary: summary, company: company,
+                        timeline: RecordedTimeline(visits: visits, intervals: intervals, overnight: overnight))
+    }
+
 
     private func cards(_ detail: JourneyDetailSnapshot) -> some View {
         LazyVStack(spacing: RailSpacing.s16) {
@@ -366,12 +474,7 @@ struct RideDetailContent: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(RailSpacing.cardPadding)
-        .background(
-            surface,
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.cardCornerRadius,
-                style: .continuous))
+        .rideDetailSurface(surface)
         .accessibilityElement(children: .combine)
     }
 
@@ -453,12 +556,7 @@ struct RideDetailContent: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(RailSpacing.cardPadding)
-        .background(
-            surface,
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.cardCornerRadius,
-                style: .continuous))
+        .rideDetailSurface(surface)
     }
 
     private func stationSummary(
@@ -592,12 +690,7 @@ struct RideDetailContent: View {
             }
             localTimeNote
         }
-        .padding(RailSpacing.cardPadding)
-        .background(
-            surface,
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.cardCornerRadius,
-                style: .continuous))
+        .rideDetailSurface(surface)
         .accessibilityLabel(localization.countryText("table.stopsLabel", fallback: "Stops table"))
         .accessibilityIdentifier("rideDetailStops")
     }
@@ -766,7 +859,7 @@ struct RideDetailContent: View {
     }
 
     private func contextLineIDs(around index: Int) -> Set<String> {
-        let sections = prepared?.sections ?? []
+        let sections = (result ?? seed)?.snapshot.sections ?? []
         var ids: Set<String> = []
         for sectionIndex in [index - 1, index] {
             guard sections.indices.contains(sectionIndex) else { continue }
@@ -901,65 +994,38 @@ struct RideDetailContent: View {
         }
     }
 
-    /// The prominent half of the ride confirmation, shown only while the
-    /// journey is not being counted.
-    ///
-    /// Written the way ``hiddenCard`` is, and placed in the same slot, because
-    /// it is the same kind of statement: a record is in a state that changes
-    /// what the rest of the app shows, and the action out of that state is the
-    /// primary one while it lasts. The copy has to carry the whole rule — that
-    /// nothing is wrong, that the mileage is simply not counted, and that a
-    /// date will never decide this — because this card is the only place the
-    /// reader meets it.
     private var notRiddenCard: some View {
-        VStack(alignment: .leading, spacing: RailSpacing.s8) {
-            Label(
-                localization.text("ios.detail.notRiddenTitle"),
-                systemImage: "circle.dashed"
-            )
-            .railText(.cardTitle)
-            Text(localization.text("ios.detail.notRiddenDetail"))
-                .railText(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let onSetRidden {
-                Button(localization.text("ios.detail.confirmRidden")) { onSetRidden(true) }
-                    .modifier(DetailActionSizing(prominent: true, visualHeight: actionButtonHeight))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(RailSpacing.cardPadding)
-        .background(
-            surface,
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.cardCornerRadius,
-                style: .continuous))
+        statusCard(
+            title: "ios.detail.notRiddenTitle", icon: "circle.dashed",
+            detail: "ios.detail.notRiddenDetail",
+            action: "ios.detail.confirmRidden", enable: onSetRidden)
     }
 
-    // MARK: - 4b. Hidden (§8.5)
-
     private var hiddenCard: some View {
+        statusCard(
+            title: "ios.detail.hiddenTitle", icon: "eye.slash",
+            detail: "ios.detail.hiddenDetail",
+            action: "ios.detail.showOnMap", enable: onSetVisible)
+    }
+
+    /// Both notices remain visible on read-only surfaces without an action.
+    private func statusCard(
+        title: String, icon: String, detail: String,
+        action: String, enable: ((Bool) -> Void)?
+    ) -> some View {
         VStack(alignment: .leading, spacing: RailSpacing.s8) {
-            Label(
-                localization.text("ios.detail.hiddenTitle"),
-                systemImage: "eye.slash"
-            )
-            .railText(.cardTitle)
-            Text(localization.text("ios.detail.hiddenDetail"))
+            Label(localization.text(title), systemImage: icon)
+                .railText(.cardTitle)
+            Text(localization.text(detail))
                 .railText(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            // §8.5: showing it again is the primary action while hidden.
-            if let onSetVisible {
-                Button(localization.text("ios.detail.showOnMap")) { onSetVisible(true) }
+            if let enable {
+                Button(localization.text(action)) { enable(true) }
                     .modifier(DetailActionSizing(prominent: true, visualHeight: actionButtonHeight))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(RailSpacing.cardPadding)
-        .background(
-            surface,
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.cardCornerRadius,
-                style: .continuous))
+        .rideDetailSurface(surface)
     }
 
     // MARK: - 4c. Route state (§5.5)
@@ -1000,7 +1066,7 @@ struct RideDetailContent: View {
             if let company = train.company, !company.isEmpty {
                 LabeledContent(
                     localization.countryText("field.company", fallback: "Operator"),
-                    value: JourneyBranding.companyText(company))
+                    value: (result ?? seed)?.company ?? JourneyBranding.companyText(company))
             }
             if let type = train.trainType, !type.isEmpty {
                 LabeledContent(
@@ -1054,12 +1120,7 @@ struct RideDetailContent: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(RailSpacing.cardPadding)
-        .background(
-            surface,
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.cardCornerRadius,
-                style: .continuous))
+        .rideDetailSurface(surface)
     }
 
     // MARK: - 6. Advanced record details
@@ -1098,12 +1159,7 @@ struct RideDetailContent: View {
             Text(localization.text("ios.detail.advanced")).railText(.cardTitle)
         }
         .accessibilityIdentifier("rideDetailAdvancedToggle")
-        .padding(RailSpacing.cardPadding)
-        .background(
-            surface,
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.cardCornerRadius,
-                style: .continuous))
+        .rideDetailSurface(surface)
     }
 
     private var routePolicySummary: String {
@@ -1234,12 +1290,7 @@ private struct RideRouteStateCard: View {
             actions
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(RailSpacing.cardPadding)
-        .background(
-            surface,
-            in: RoundedRectangle(
-                cornerRadius: RailStyle.cardCornerRadius,
-                style: .continuous))
+        .rideDetailSurface(surface)
     }
 
     private var header: some View {
@@ -1465,125 +1516,6 @@ private struct RideRouteStateCard: View {
         case .needsReview: RailStatusKind.warning.tint
         case .unavailable: RailStatusKind.error.tint
         default: .primary
-        }
-    }
-}
-
-/// The journey detail and its exported image use the same marker and rail.
-struct TripTimelineRail: View {
-    let evidence: StopCallEvidence
-    let terminal: Bool
-    let overnight: Bool
-    let markerColor: Color
-    let segments: [Color]
-    let ridden: Bool
-
-    var body: some View {
-        Color.clear
-            .frame(width: 18)
-            .overlay {
-                if !segments.isEmpty {
-                    connection(segments)
-                        .opacity(ridden ? 1 : 0.2)
-                }
-            }
-            .overlay(alignment: .top) {
-                visitSymbol(evidence, terminal: terminal, overnight: overnight, color: markerColor)
-                    .opacity(ridden ? 1 : 0.4)
-                    .frame(width: 18, height: 18)
-            }
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private func visitSymbol(_ evidence: StopCallEvidence, terminal: Bool, overnight: Bool, color: Color) -> some View {
-        if overnight {
-            Image(systemName: "moon.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.yellow)
-                .frame(width: 17, height: 17)
-                .background(Color(red: 0.11, green: 0.15, blue: 0.36), in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white, lineWidth: 1))
-        } else if evidence == .onRouteUnknown {
-            Circle().fill(color).frame(width: 6, height: 6)
-        } else if evidence == .recordedPass {
-            Rectangle().fill(Color(white: 0.12))
-                .overlay(Rectangle().strokeBorder(.white, lineWidth: 1))
-                .frame(width: 8, height: 8)
-                .rotationEffect(.degrees(45))
-        } else {
-            Circle().fill(.white)
-                .overlay(Circle().strokeBorder(Color(white: 0.12), lineWidth: 1.6))
-                .overlay {
-                    if terminal { Circle().fill(Color(white: 0.12)).frame(width: 5, height: 5) }
-                }
-                .frame(width: terminal ? 15 : 12, height: terminal ? 15 : 12)
-        }
-    }
-
-    /// Equal portions between marker centres. A visible junction is
-    /// already an interval boundary, so its colour changes at the marker.
-    private func connection(_ segments: [Color]) -> some View {
-        let colors = segments.reduce(into: [Color]()) { result, color in
-            if result.last != color { result.append(color) }
-        }
-        return VStack(spacing: 0) {
-            ForEach(colors.indices, id: \.self) { index in
-                Rectangle().fill(colors[index]).frame(maxHeight: .infinity)
-            }
-        }
-        .frame(width: 3)
-        .offset(y: 9)
-        .accessibilityHidden(true)
-    }
-}
-
-struct TripTimelineStyle: Sendable {
-    typealias Line = (name: String, color: Color)
-    let train: Train
-    let region: String
-    let badges: RouteBadgeIndex?
-    let dark: Bool
-
-    func intervals(_ sequence: RiddenLineSequence, visits: [TripTimelineVisit]) -> [[Line]] {
-        let solvedIDs = Set(sequence.resolvedLineIDs).union(visits.compactMap { $0.outgoing?.lineID })
-        // Expansion can add hundreds of consecutive visits on one line.
-        // Resolve each unique line once for this language, palette and render.
-        var styles: [RiddenLineSequence.Line: [(name: String, color: Color)]] = [:]
-        return visits.dropLast().map { visit in
-            if let line = visit.outgoing {
-                if let cached = styles[line] { return cached }
-                let resolved = timelineLines(([line], []), solvedIDs: solvedIDs)
-                styles[line] = resolved
-                return resolved
-            }
-            return timelineLines(sequence.stopInterval(visit.recordedIndex ?? -1), solvedIDs: solvedIDs)
-        }
-    }
-
-    /// Each connecting straight line follows its run's railway palette, so a
-    /// through service changes colour at its changeover station. A stop
-    /// interval that runs through several lines (東横線 → みなとみらい線)
-    /// displays each colour in travel order on a single stroke.
-    private func timelineLines(
-        _ runs: (runs: [RiddenLineSequence.Line], boundaries: [RiddenLineSequence.Boundary]),
-        solvedIDs: Set<String>
-    ) -> [(name: String, color: Color)] {
-        return JourneyLineText.folded(runs, preserveOperatorChanges: true) {
-            JourneyBranding.lineLabel($0, region: region, badges: badges)
-        }.map { shown in
-            let line = shown.line
-            // A line id from a solved route is trusted; a recorded run's id
-            // only when the package names it the same as the run.
-            let trustedID = line.lineID.flatMap {
-                solvedIDs.contains($0) || badges?.lineName(lineID: $0) == line.name ? $0 : nil
-            }
-            let colorHex = trustedID.flatMap { badges?.color(lineID: $0, dark: dark) }
-                ?? line.operatorName.flatMap {
-                    badges?.color(region: region, operatorName: $0, lineName: line.name, dark: dark)
-                }
-                ?? badges?.color(region: region, operatorName: nil, lineName: line.name, dark: dark)
-            return (shown.name, colorHex.flatMap { Color(hex: $0) } ?? JourneyBranding.color(of: train))
         }
     }
 }

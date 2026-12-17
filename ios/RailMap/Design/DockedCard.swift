@@ -44,6 +44,9 @@ struct DockedCard<Content: View>: View {
             .scrollContentBackground(.hidden)
             .railPanelViewport()
             .clipShape(shape)
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .contentShape(.interaction, shape)
+            #endif
             .railGlass(in: shape)
             .onAppear { syncMorph() }
             .onChange(of: height) { _, _ in syncMorph() }

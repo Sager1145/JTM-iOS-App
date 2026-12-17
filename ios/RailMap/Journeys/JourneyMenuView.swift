@@ -18,6 +18,7 @@ struct WorkspaceJourneyMenu: View {
     @State private var isSaving = false
     @State private var saveFailureDetail: String?
     #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Namespace private var groupOrigin
     @State private var showsGroups = false
     private var groupAction: (() -> Void)? { { showsGroups = true } }
     #else
@@ -168,10 +169,12 @@ struct WorkspaceJourneyMenu: View {
                         _ = save(updated)
                     })
                     #if os(iOS) && !targetEnvironment(macCatalyst)
+                    .environment(\.groupOrigin, groupOrigin)
                     .sheet(isPresented: $showsGroups) {
                         JourneyGroupAssignmentView(
                             train: train, groups: itineraries.orderedJourneyGroups,
                             editing: JourneyEditing(itineraries: itineraries, library: library))
+                            .groupArrival(in: groupOrigin, reduced: reduceMotion)
                             .environment(\.closePanelSurface, nil)
                     }
                     #endif
@@ -193,6 +196,7 @@ struct WorkspaceJourneyMenu: View {
                     .overlay {
                         if host == .panel, showsDetails {
                             ArrivingJourneyCard(reduceMotion: reduceMotion) { detailsPage(train) }
+                                .railLevel(.presentation)
                         }
                     }
             }

@@ -7,9 +7,10 @@ import UIKit
 ///
 /// A window of its own, above every app window and sheet. The window is
 /// exactly the ball's frame while collapsed and the panel's frame while
-/// expanded, so it never needs to pass touches through: everything outside
-/// it reaches the app untouched. Dragging snaps the ball to the nearer side
-/// edge; side, height, expanded state and page are kept in UserDefaults.
+/// expanded; on native iOS it also passes through transparent corners
+/// outside the collapsed circle and expanded rounded panel while respecting
+/// presented popovers. Dragging snaps the ball to the nearer side edge;
+/// side, height, expanded state and page are kept in UserDefaults.
 ///
 /// Hidden by `RAILMAP_DEVTOOLS=0`, and by default for any UI-test launch
 /// (a `RAILMAP_UI_TEST_*` key) unless `RAILMAP_DEVTOOLS=1` says otherwise,
@@ -82,8 +83,8 @@ final class DevToolsController {
     func setVisible(_ visible: Bool) {
         isVisible = visible
         if visible { attachIfNeeded() }
-        if !visible, let window, window.isKeyWindow {
-            window.windowScene?.windows.first(where: { $0 !== window && !$0.isHidden })?.makeKey()
+        if !visible, let window {
+            restoreAppKeyWindowIfNeeded(from: window)
         }
         window?.isHidden = !visible
         updateSampling()
@@ -121,10 +122,18 @@ final class DevToolsController {
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
         if let window, window.windowScene === scene { return }
         let window = DevToolsWindow(windowScene: scene)
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        window.windowLevel = RailLayer.hudWindowLevel
+        #else
         window.windowLevel = .alert + 100
+        #endif
         window.backgroundColor = .clear
         let host = DevToolsHostingController(rootView: DevToolsRootView(controller: self))
         host.onSizeChange = { [weak self] in self?.layout(animated: false) }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // The window frame already excludes the scene's container insets.
+        host.safeAreaRegions = .keyboard
+        #endif
         host.view.backgroundColor = .clear
         host.sizingOptions = []
         window.rootViewController = host
@@ -139,7 +148,13 @@ final class DevToolsController {
 
     private var bounds: CGRect {
         guard let scene = window?.windowScene else { return .zero }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        let insets = scene.windows.first {
+            $0 !== window && !$0.isHidden && $0.windowLevel == .normal
+        }?.safeAreaInsets ?? .zero
+        #else
         let insets = scene.windows.first(where: { $0 !== window })?.safeAreaInsets ?? .zero
+        #endif
         return scene.coordinateSpace.bounds.inset(by: insets)
     }
 
@@ -173,12 +188,34 @@ final class DevToolsController {
         guard let window else { return }
         let frame = isExpanded ? panelFrame() : ballFrame()
         window.panGesture?.isEnabled = !isExpanded
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if isExpanded && !window.isExpanded {
+            window.previousKey = window.windowScene?.windows.first { $0 !== window && $0.isKeyWindow }
+        }
+        window.isExpanded = isExpanded
+        #endif
         window.allowsKey = isExpanded
-        if !isExpanded, window.isKeyWindow {
-            window.windowScene?.windows.first(where: { $0 !== window && !$0.isHidden })?.makeKey()
+        if !isExpanded {
+            restoreAppKeyWindowIfNeeded(from: window)
         }
         let apply = { window.frame = frame }
         if animated { UIView.animate(withDuration: 0.22, animations: apply) } else { apply() }
+    }
+
+    private func restoreAppKeyWindowIfNeeded(from window: DevToolsWindow) {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        window.endEditing(true)
+        guard window.isKeyWindow else { return }
+        let candidates = window.windowScene?.windows.filter {
+            $0 !== window && !$0.isHidden && $0.canBecomeKey
+        } ?? []
+        let previous = candidates.first { $0 === window.previousKey }
+        (previous ?? candidates.first { $0.windowLevel == .normal })?.makeKey()
+        #else
+        if window.isKeyWindow {
+            window.windowScene?.windows.first(where: { $0 !== window && !$0.isHidden })?.makeKey()
+        }
+        #endif
     }
 
     private func snap() {
@@ -208,6 +245,12 @@ final class DevToolsWindow: UIWindow {
     var panGesture: UIPanGestureRecognizer?
     var onDragEnded: (() -> Void)?
 
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    weak var previousKey: UIWindow?
+    static let panelShape = RoundedRectangle(cornerRadius: 18)
+    var isExpanded = false
+    #endif
+
     @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: self)
         frame = frame.offsetBy(dx: translation.x, dy: translation.y)
@@ -219,5 +262,39 @@ final class DevToolsWindow: UIWindow {
     /// the collapsed ball never takes focus from the app.
     var allowsKey = false
     override var canBecomeKey: Bool { allowsKey }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hitView = super.hitTest(point, with: event) else { return nil }
+        // Respect presented alerts, share sheets, and popovers hosted on this window.
+        if rootViewController?.presentedViewController != nil {
+            return hitView
+        }
+        guard let hostView = rootViewController?.view else { return hitView }
+        // Respect auxiliary UIKit subviews (such as popover/menu containers) outside the SwiftUI host view.
+        if hitView !== self && !hitView.isDescendant(of: hostView) {
+            return hitView
+        }
+        let localPoint = convert(point, to: hostView)
+        return containsHUDPoint(localPoint, in: hostView) ? hitView : nil
+    }
+
+    private func containsHUDPoint(_ point: CGPoint, in hostView: UIView) -> Bool {
+        // A freshly collapsed host can still report the full window's
+        // status-bar inset. The actual floating surface owns these bounds.
+        let contentRect = hostView.bounds
+        guard !contentRect.isEmpty else { return false }
+        if isExpanded {
+            return Self.panelShape.path(in: contentRect).contains(point)
+        } else {
+            let diameter = min(DevToolsController.ballSize, min(contentRect.width, contentRect.height))
+            let radius = diameter / 2
+            guard radius > 0 else { return false }
+            let dx = point.x - contentRect.midX
+            let dy = point.y - contentRect.midY
+            return dx * dx + dy * dy <= radius * radius
+        }
+    }
+    #endif
 }
 #endif

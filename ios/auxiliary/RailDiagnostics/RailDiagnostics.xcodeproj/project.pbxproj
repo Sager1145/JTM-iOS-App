@@ -21,6 +21,7 @@
 		107F2A50E42FE4A7A8B5BB7C /* JourneyMenuView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 153B181A980528619C074738 /* JourneyMenuView.swift */; };
 		11979C716C7F324E35B971FF /* PassportStatistics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C710042E911D8C51CDF4DBED /* PassportStatistics.swift */; };
 		13270A3521AEEA48B8F59E24 /* RideDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C33DC348E3F280849BFDE445 /* RideDetailView.swift */; };
+		753EF47BAF8A42D7B11201B4 /* TripTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5AB9D7C3D994CB9BE8ABCF2 /* TripTimeline.swift */; };
 		133A4183B28499A0A82B783B /* EditorStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7519A24B5ED7E48957B2E05E /* EditorStrings.swift */; };
 		1454B0D4CEE1F04C5D34B7D0 /* UtilityDestination.swift in Sources */ = {isa = PBXBuildFile; fileRef = 163C56014B45DD6F61ACE542 /* UtilityDestination.swift */; };
 		16C32CA39C57AB6994A009B7 /* ScrollableIfNeeded.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F768F70440743DF88A90046 /* ScrollableIfNeeded.swift */; };
@@ -221,7 +222,6 @@
 		C3112B8971B43C51140BDED4 /* RailMapApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B3A37C75AC69FF800622DD /* RailMapApp.swift */; };
 		C366E589F1820BED5D5B7563 /* EditorStationsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 822C8B556819AD4284B84465 /* EditorStationsSection.swift */; };
 		C557C9C5DA4F1289F279D007 /* MapControlBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81762E089BB66C9D4D68BA53 /* MapControlBar.swift */; };
-		C5E45EED0F9A9473DCFEBEB7 /* WorkspaceUtilityMenuItems.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1437DC0B31F270C702918F /* WorkspaceUtilityMenuItems.swift */; };
 		C6BE97EDE2F123C091139B49 /* RailwayLineCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CC03421FDB472439D129682 /* RailwayLineCardView.swift */; };
 		C7416B83142E3FA75AFB1359 /* JourneyEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BA1698735BBD062668E90C /* JourneyEditing.swift */; };
 		CA037E723DAD94FBFB41EC69 /* AppControlHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3F7C62370FA6EE21E749FBE /* AppControlHost.swift */; };
@@ -427,7 +427,6 @@
 		79BDE74EE8A4F12932E79AA3 /* EditorCatalogLoading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorCatalogLoading.swift; sourceTree = "<group>"; };
 		7C5D252BC80B2C06F33AADD3 /* DevPerfSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevPerfSampler.swift; sourceTree = "<group>"; };
 		7CC7DF9879254545D2A55E08 /* BaseMapDimming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BaseMapDimming.swift; sourceTree = "<group>"; };
-		7D1437DC0B31F270C702918F /* WorkspaceUtilityMenuItems.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceUtilityMenuItems.swift; sourceTree = "<group>"; };
 		7D381153823961DCA716334A /* ServicePatternPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServicePatternPickerView.swift; sourceTree = "<group>"; };
 		7DA3B2CC20B360287B026FB2 /* MapInteractionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapInteractionCoordinator.swift; sourceTree = "<group>"; };
 		7DE00DD389D017CE13384B78 /* TripHideFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripHideFilter.swift; sourceTree = "<group>"; };
@@ -505,6 +504,7 @@
 		C2C0D02DEB9C48A19B99F7F7 /* DiagnosticReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticReview.swift; sourceTree = "<group>"; };
 		C2E89AF741F770E6C3A32E73 /* WorkspaceLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceLayout.swift; sourceTree = "<group>"; };
 		C33DC348E3F280849BFDE445 /* RideDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideDetailView.swift; sourceTree = "<group>"; };
+		E5AB9D7C3D994CB9BE8ABCF2 /* TripTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripTimeline.swift; sourceTree = "<group>"; };
 		C359D5850C1A717096F5FB14 /* TripNotePlaceNaming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripNotePlaceNaming.swift; sourceTree = "<group>"; };
 		C4FC004E191D5E65A73EE177 /* DiagnosticCaptureGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticCaptureGallery.swift; sourceTree = "<group>"; };
 		C59A522BD51A0547FAF02E86 /* RouteGuideStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteGuideStrings.swift; sourceTree = "<group>"; };
@@ -795,6 +795,7 @@
 				A50C0C997F5B567E9C14B736 /* RideCard.swift */,
 				AE62FE46B2A8002C4ECEC2D4 /* RideChooserView.swift */,
 				C33DC348E3F280849BFDE445 /* RideDetailView.swift */,
+				E5AB9D7C3D994CB9BE8ABCF2 /* TripTimeline.swift */,
 				52BC568D4B86ECCCEDB1141D /* RideSheet.swift */,
 				D0BC5BEE01933F2C513461D7 /* RouteGlyph.swift */,
 				E0A193461E9B5D1225F70498 /* SearchPreferences.swift */,
@@ -1082,7 +1083,6 @@
 				B18DD89CCF628141C9F5F5D0 /* WorkspacePresentations.swift */,
 				85831BAB8062A4E28452785D /* WorkspaceSheetContent.swift */,
 				BB604E17A80B9AA350312820 /* WorkspaceTabs.swift */,
-				7D1437DC0B31F270C702918F /* WorkspaceUtilityMenuItems.swift */,
 			);
 			path = Workspace;
 			sourceTree = "<group>";
@@ -1447,6 +1447,7 @@
 				3B894BCBEC461413017F8998 /* RideCard.swift in Sources */,
 				CF3F75B1D64774512DAEEB7D /* RideChooserView.swift in Sources */,
 				13270A3521AEEA48B8F59E24 /* RideDetailView.swift in Sources */,
+				753EF47BAF8A42D7B11201B4 /* TripTimeline.swift in Sources */,
 				5EAAB25FC510A68947A629B3 /* RideLibrary.swift in Sources */,
 				A8593FC7EA71B7DBA2CE59AD /* RidePersistenceQueue.swift in Sources */,
 				501678F4FD4E32283A56DEF8 /* RideSheet.swift in Sources */,
@@ -1543,7 +1544,6 @@
 				57532C9D68AEA80B393BF5D0 /* WorkspacePresentations.swift in Sources */,
 				7069DBE06CF0FA26B95369D5 /* WorkspaceSheetContent.swift in Sources */,
 				1E1D9FE828A5F25E3C3411FC /* WorkspaceTabs.swift in Sources */,
-				C5E45EED0F9A9473DCFEBEB7 /* WorkspaceUtilityMenuItems.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

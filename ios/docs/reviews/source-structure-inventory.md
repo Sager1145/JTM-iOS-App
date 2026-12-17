@@ -1,5 +1,7 @@
 # Swift source organization inventory — 2026-10-10
 
+> 当前路径更新：WorkspaceUtilityMenuItems 已并入 WorkspacePanelActions.swift。行程预览和线路样式见 [TripTimeline.swift](../../RailMap/Journeys/TripTimeline.swift)。其余统计保留原审计快照。
+
 > **Historical (2026-10-10).** Paths are as of that date. Since then tests moved into feature subfolders, the three workbenches moved under `ios/auxiliary/RailDiagnostics/Modules/`, and some files were deleted; see [the 2026-11-05 structure review](../../../docs/maintenance/2026-11-05-codebase-structure-review.md). Not regenerated.
 
 This is a declaration/function-section inventory, not a full behavior audit. Production dependency/body review and completed extractions are documented in source-structure.md and source-structure-railkit-review.md. Native regression files are included for filename/type/helper organization; their cases were not run.
@@ -507,12 +509,11 @@ This is a declaration/function-section inventory, not a full behavior audit. Pro
 | `RailMap/Workspace/UtilityDestination.swift` | 112 | UtilityDestination, UtilityDestinationView | 0 |
 | `RailMap/Workspace/WorkspaceDerived.swift` | 423 | ArrayGeneration, WorkspaceDerived | 13 |
 | `RailMap/Workspace/WorkspaceLayout.swift` | 83 | PlaybackBarHeightKey, WorkspaceMenuMetrics, WorkspacePanelHeading, WorkspaceLayoutMetrics | 3 |
-| `RailMap/Workspace/WorkspacePanelActions.swift` | 46 | WorkspacePanelActions | 0 |
+| `RailMap/Workspace/WorkspacePanelActions.swift` | 49 | WorkspacePanelActions, WorkspaceUtilityMenuItems | 0 |
 | `RailMap/Workspace/WorkspacePanelPage.swift` | 227 | WorkspacePanelPage, WorkspacePanelViewport, SystemTabBarScrollClearance, SystemTabBarOcclusionReader, SystemTabBarContentEdge, TabHostTransparency | 16 |
 | `RailMap/Workspace/WorkspacePresentations.swift` | 92 | WorkspaceDialog, WorkspacePresentations | 1 |
 | `RailMap/Workspace/WorkspaceSheetContent.swift` | 196 | WorkspaceSheet, WorkspaceSheetContent | 0 |
 | `RailMap/Workspace/WorkspaceTabs.swift` | 72 | WorkspaceTabs, WorkspacePage | 1 |
-| `RailMap/Workspace/WorkspaceUtilityMenuItems.swift` | 32 | WorkspaceUtilityMenuItems | 0 |
 | `RailMapUITests/AppTypographyPolicyTests.swift` | 51 | AppTypographyPolicyTests | 5 |
 | `RailMapUITests/BasemapRenderingTests.swift` | 225 | BasemapRenderingTests | 9 |
 | `RailMapUITests/ConsoleSweepTests.swift` | 389 | ConsoleSweepTests | 14 |

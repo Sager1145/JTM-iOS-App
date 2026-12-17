@@ -180,7 +180,7 @@ struct RouteLogoSquare: View {
         .frame(width: side, height: side)
         .clipShape(Self.shape(side: side))
         .overlay {
-            Self.shape(side: side).strokeBorder(Color(.separator), lineWidth: 0.5)
+            Self.shape(side: side).strokeBorder(Color(.separator), lineWidth: 0.5).railPassThrough()
         }
         // The mark is never the only thing saying which route this is — every
         // surface that draws it spells the line, the operator or both beside

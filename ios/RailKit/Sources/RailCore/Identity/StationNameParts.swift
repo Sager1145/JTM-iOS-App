@@ -61,6 +61,12 @@ public struct StationNameDirectory: Hashable, Sendable {
     /// and full-width brackets folded. Two different names that fold together match nothing.
     public func parts(forOfficialName name: String) -> StationNameRecord? {
         if let exact = bracketedNames[name] { return exact }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // After an exact miss, only a source or result of foldBrackets can match.
+        guard name.unicodeScalars.contains(where: { "()<>（）〈〉＜＞".unicodeScalars.contains($0) }) else {
+            return nil
+        }
+        #endif
         let folded = Self.foldBrackets(name)
         let hits = bracketedNames.filter { Self.foldBrackets($0.key) == folded }
         guard hits.count == 1, let record = hits.values.first else { return nil }
