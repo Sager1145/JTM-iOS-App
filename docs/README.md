@@ -9,7 +9,7 @@ for their recorded inputs; they are not current execution instructions.
 | Build, sign, release and recover | [Runbook](guides/runbook.md) |
 | Native setup and constraints | [iOS README](../ios/README.md), [verification policy](../ios/VERIFICATION.md) |
 | Feature and file ownership | [Features](../ios/docs/features.md), [source structure](../ios/docs/source-structure.md) |
-| Actual feature interfaces and simplification review | [Main-thread and interface review (2026-12)](architecture/main-thread-and-interface-review-2026-12.md), [feature interface audit](architecture/feature-interface-audit.md), [function interface map](reference/function-interface-map.md) |
+| Actual feature interfaces and simplification review | [Main-thread and interface review (2026-12)](architecture/main-thread-and-interface-review-2026-12.md), [PR #2 change report](architecture/pr-2-change-report-2026-12.md), [feature interface audit](architecture/feature-interface-audit.md), [function interface map](reference/function-interface-map.md) |
 | Shared Swift/JavaScript behavior | [Porting guide](../ios/docs/porting.md) |
 | Package API | [RailKit reference](reference/api-reference.md) |
 | Service branding and data contracts | [Branding](reference/train-service-branding.md), [database checklist](reference/train-service-database-checklist.md), [rail history](reference/rail-history.md) |
