@@ -77,6 +77,19 @@ struct JourneyListRow: View {
             set: { showsGroupAssignment = $0 })
     }
 
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Environment(DisplaySettings.self) private var display: DisplaySettings?
+    @Environment(RailNetworkStore.self) private var network: RailNetworkStore?
+    #endif
+
+    private var highlightsSelection: Bool {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        false // The map selection outlives the tap.
+        #else
+        editing.itineraries.selectedTrainID == train.id
+        #endif
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: RailSpacing.s8) {
             // The workspace highlights the route and presents a separate journey
@@ -86,7 +99,7 @@ struct JourneyListRow: View {
             } label: {
                 JourneySummaryRow(
                     train: train,
-                    isSelected: editing.itineraries.selectedTrainID == train.id,
+                    isSelected: highlightsSelection,
                     showsDate: showsDate,
                     isOverdue: isOverdue)
                     .environment(\.tripExpansion, tracksExpansion ? .measuring(measurements) : .idle)
@@ -104,10 +117,16 @@ struct JourneyListRow: View {
             // has already lifted.
             .buttonStyle(RailRowPressStyle())
             .accessibilityIdentifier("journeyRow-\(train.id)")
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            .inspectBounds(control: true)
+            #endif
 
             if isOverdue { overduePrompt }
         }
         .alignmentGuide(.listRowSeparatorLeading) { _ in RailSize.listLogo + RailSpacing.s12 }
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        .inspectBounds()
+        #endif
         .listRowSeparator(.visible, edges: .bottom)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets(top: 0,
@@ -115,7 +134,24 @@ struct JourneyListRow: View {
                                  bottom: 0,
                                  trailing: WorkspaceMenuMetrics.horizontalInset))
         // §5.1: the row does not expose every verb. Swipe and context menu do.
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous))
+        .contextMenu { contextMenuItems } preview: {
+            JourneySummaryRow(
+                train: train, isSelected: false, showsDate: showsDate, isOverdue: isOverdue)
+                // UIKit hosts previews outside the list's environment.
+                .environment(localization)
+                .environment(editing.itineraries)
+                .environment(display)
+                .environment(network)
+                .frame(width: measurements.row.width > 0 ? measurements.row.width : nil)
+                .padding(.horizontal, RailSpacing.s8)
+                .background(.background)
+                .clipShape(RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous))
+        }
+        #else
         .contextMenu { contextMenuItems }
+        #endif
         .sheet(isPresented: systemGroupAssignment) {
             JourneyGroupAssignmentView(
                 train: train,

@@ -23,7 +23,6 @@ struct JourneySearchField: View {
 
     @Environment(AppLocalization.self) private var localization
     @Environment(PanelMorph.self) private var morph: PanelMorph?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = Capsule()
@@ -32,12 +31,22 @@ struct JourneySearchField: View {
                 .railGlyph(.inline)
                 .foregroundStyle(RailPalette.detail)
                 .accessibilityHidden(true)
-            TextField(text: $query) {
-                (prompt ?? Text(localization.countryText(
-                    "ph.search", fallback: "Train, station, or identifier")))
-                    .foregroundStyle(RailPalette.detail)
-            }
+            let hint = prompt ?? Text(localization.countryText(
+                "ph.search", fallback: "Train, station, or identifier"))
+            TextField(text: $query, prompt: Text("")) { hint }
                 .textFieldStyle(.plain)
+                // Draw the resting label in the same SwiftUI layout as the
+                // icon. The native editor retains focus and caret handling.
+                .foregroundStyle(isFocused ? Color.primary : Color.clear)
+                .background(alignment: .leading) {
+                    if query.isEmpty || !isFocused {
+                        (query.isEmpty ? hint : Text(verbatim: query))
+                            .foregroundStyle(query.isEmpty ? RailPalette.detail : Color.primary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .focused($isFocused)
                 .submitLabel(.search)
                 .onSubmit {
@@ -48,20 +57,17 @@ struct JourneySearchField: View {
                 .textInputAutocapitalization(.never)
                 .accessibilityIdentifier(fieldID)
             if !query.isEmpty {
-                clearButton.transition(RailMotion.anchoredTransition(reduceMotion: reduceMotion, anchor: .center))
+                clearButton
             }
         }
         .padding(.horizontal, WorkspaceMenuMetrics.fieldHorizontalInset)
         .frame(minHeight: WorkspaceMenuMetrics.touchSide)
         .background(RailPalette.field, in: shape)
         .overlay {
-            if isFocused {
-                shape.strokeBorder(RailPalette.accent, lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
+            shape.strokeBorder(RailPalette.accent, lineWidth: 1.5)
+                .animation(RailMotion.replace) { $0.opacity(isFocused ? 1 : 0) }
+                .allowsHitTesting(false)
         }
-        .railAnimation(RailMotion.replace, value: isFocused, reduceMotion: reduceMotion)
-        .railAnimation(RailMotion.selection, value: query.isEmpty, reduceMotion: reduceMotion)
         .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
         .padding(.top, WorkspaceMenuMetrics.contentTopInset)
         .padding(.bottom, WorkspaceMenuMetrics.contentSpacing)

@@ -287,6 +287,9 @@ final class RideLibrary {
             return completion
         }
         let batch = SaveBatch(store)
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.persistence, "save started")
+        #endif
         let revision = deletionRevision
         saveSequence += 1
         let sequence = saveSequence
@@ -298,16 +301,25 @@ final class RideLibrary {
             do {
                 let date = try await write.value
                 guard deletionRevision == revision else {
+                    #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                    RailEvents.record(.persistence, "write superseded", .warning)
+                    #endif
                     return SaveResult(saved: false,
                         error: "This saved snapshot was superseded by deleting saved journeys.")
                 }
                 savedStoreDate = date
                 hasSavedStore = true
                 if sequence == saveSequence { lastSaveError = nil }
+                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                RailEvents.record(.persistence, "saved")
+                #endif
                 return SaveResult(saved: true, error: nil)
             } catch {
                 let message = error.localizedDescription
                 if deletionRevision == revision, sequence == saveSequence { lastSaveError = message }
+                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                RailEvents.record(.persistence, "save failed", .error)
+                #endif
                 return SaveResult(saved: false, error: message)
             }
         }
@@ -338,6 +350,9 @@ final class RideLibrary {
             try await write.value
             backup = meta
         } catch {
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.persistence, "backup failed", .error)
+            #endif
             // Failed publication retains the previous complete generation
             // (or the supported legacy pair). Re-read its metadata so the
             // recovery card describes the bytes restoreBackup will read.
@@ -389,7 +404,13 @@ final class RideLibrary {
         let sequence = saveSequence
         do {
             try await enqueue { try await $0.removeStore() }.value
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.persistence, "store cleared")
+            #endif
         } catch {
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.persistence, "delete failed", .error)
+            #endif
             await refreshSavedState()
             if deletionRevision == revision, saveSequence == sequence {
                 lastSaveError = error.localizedDescription
@@ -437,6 +458,9 @@ final class RideLibrary {
                 hasSavedStore = true
             }
         } catch {
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.persistence, "migration failed", .error)
+            #endif
             lastSaveError = error.localizedDescription
         }
     }

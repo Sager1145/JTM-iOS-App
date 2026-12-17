@@ -579,6 +579,7 @@ struct QuietActionGroup: View {
     /// the one-row layout (icon-only, after Edit) and a labelled button in the
     /// stacked layout, so the action is never lost at any text size.
     var addNote: (() -> Void)?
+    var openGroups: (() -> Void)? = nil
     var perform: (JourneyPresentation.PrimaryAction) -> Void
     var performSecondary: (SecondaryAction) -> Void
 
@@ -621,7 +622,7 @@ struct QuietActionGroup: View {
             //      allows (フォーカス). The user's decision of 2026-11-15: the
             //      label goes only when no labelled candidate fits
             //
-            // Add note is the fifth control, a circle, in every candidate.
+            // The extra action (Groups or Add Note) uses the same circle in each candidate.
             // There is deliberately no stacked candidate at these text
             // sizes. A stacked group in a 300-point landscape sidebar puts its
             // second row under the floating tab bar, so "it fitted" was true
@@ -697,8 +698,16 @@ struct QuietActionGroup: View {
                         .layoutPriority(1)
                 }
             }
-            if addNote != nil { journeyRowAddNoteButton(compact: compact) }
-            if !more.isEmpty {
+            if let openGroups {
+                Button(action: openGroups) { journeyRowIcon("folder", compact: compact) }
+                    .buttonStyle(RailPressStyle())
+                    .accessibilityLabel(Text(localization.text("ios.journeyGroup.title")))
+                    .accessibilityIdentifier("rideGroups")
+                    #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                    .inspectBounds(control: true)
+                    #endif
+            } else if addNote != nil { journeyRowAddNoteButton(compact: compact) }
+            if !more.isEmpty || (openGroups != nil && addNote != nil) {
                 moreMenu(more) { journeyRowIcon("ellipsis", compact: compact) }
             }
         }
@@ -748,14 +757,14 @@ struct QuietActionGroup: View {
             VStack(alignment: .leading, spacing: RailSpacing.s8) {
                 ForEach(quiet, id: \.self) { quietButton($0, multiline: true) }
                 addNoteButton(multiline: true)
-                if !more.isEmpty { moreMenu(more) { SheetIconLabel(systemImage: "ellipsis") } }
+                if !more.isEmpty || (openGroups != nil && addNote != nil) { moreMenu(more) { SheetIconLabel(systemImage: "ellipsis") } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(spacing: RailSpacing.s8) {
                 ForEach(quiet, id: \.self) { quietButton($0) }
                 addNoteButton(multiline: false)
-                if !more.isEmpty { moreMenu(more) { SheetIconLabel(systemImage: "ellipsis") } }
+                if !more.isEmpty || (openGroups != nil && addNote != nil) { moreMenu(more) { SheetIconLabel(systemImage: "ellipsis") } }
             }
         }
     }
@@ -814,6 +823,9 @@ struct QuietActionGroup: View {
         .buttonStyle(RailPressStyle())
         .accessibilityLabel(Text(appearance.label))
         .accessibilityIdentifier(action == .edit ? "journeyMenuEdit" : "journeySecondary-\(action)")
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        .inspectBounds(control: true)
+        #endif
     }
 
     private var addNoteLabel: String { localization.text("ios.tripNotes.add") }
@@ -835,7 +847,12 @@ struct QuietActionGroup: View {
     /// Stacked layouts have the room for the words, so the action keeps them.
     @ViewBuilder
     private func addNoteButton(multiline: Bool) -> some View {
-        if let addNote {
+        if let openGroups {
+            Button(action: openGroups) {
+                Label(localization.text("ios.journeyGroup.title"), systemImage: "folder")
+            }
+            .accessibilityIdentifier("rideGroups")
+        } else if let addNote {
             Button(action: addNote) {
                 Label(addNoteLabel, systemImage: "exclamationmark.bubble")
                     .font(.footnote.weight(.semibold)) // ui-token-ok: compact action label
@@ -877,6 +894,10 @@ struct QuietActionGroup: View {
         _ actions: [SecondaryAction], @ViewBuilder label: () -> LabelView
     ) -> some View {
         Menu {
+            if openGroups != nil, let addNote {
+                Button(action: addNote) { Label(addNoteLabel, systemImage: "exclamationmark.bubble") }
+                    .accessibilityIdentifier("tripNotesAdd")
+            }
             menuItems(actions)
         } label: {
             label()

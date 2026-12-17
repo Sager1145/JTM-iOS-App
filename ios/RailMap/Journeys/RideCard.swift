@@ -53,6 +53,7 @@ struct RideCard: View {
     /// card; the card only starts an add and lists what exists.
     var tripNoteFlow: TripNoteFlow?
     var previewGroup: JourneyGroup?
+    var openGroups: (() -> Void)? = nil
     var changeMemberships: (([JourneyGroup]) -> Void)?
     @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
 
@@ -206,11 +207,13 @@ struct RideCard: View {
                                     presentation: presentation,
                                     arrangesJourneyControlsInOneRow: true,
                                     addNote: tripNoteFlow.map { flow in { flow.beginAdd(train: train) } },
+                                    openGroups: openGroups,
                                     perform: onPrimary,
                                     performSecondary: onSecondary
                                 )
                                 .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
 
+                                #if !os(iOS) || targetEnvironment(macCatalyst)
                                 if let itineraries, let changeMemberships {
                                     if let previewGroup {
                                         let member = train.belongs(to: previewGroup.id)
@@ -257,6 +260,7 @@ struct RideCard: View {
                                     .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
                                 }
 
+                                #endif
                                 // The stop timeline and the service metadata — L3 and
                                 // L4 (§3.1), below the Hero that answers L1 and L2.
                                 //

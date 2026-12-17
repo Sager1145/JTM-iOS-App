@@ -96,11 +96,14 @@ final class DevToolsController {
         updateSampling()
     }
 
-    /// Sampling (and the signpost recorder) run only while the Performance
-    /// page is on screen, or while something else asked for the recorder.
+    /// iOS keeps metrics visible across pages. Signposts are opt-in elsewhere.
     private func updateSampling() {
         let showing = isVisible && isExpanded
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if showing { sampler.start() } else { sampler.stop() }
+        #else
         if showing && page == .performance { sampler.start() } else { sampler.stop() }
+        #endif
         SignpostRecorder.shared.isActive = recorderRequested
             || (showing && (page == .performance || page == .state))
     }

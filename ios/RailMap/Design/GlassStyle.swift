@@ -47,7 +47,14 @@ extension View {
             .scrollContentBackground(.hidden)
             .toolbarBackground(.hidden, for: .navigationBar)
             .railPanelViewport()
-            .clipped()
+            .railScrollViewportClip()
+    }
+
+    /// Keep scrolling rows out of the header, but let the native scroll
+    /// view draw to the sheet edge. Only the mask extends below the safe
+    /// area, so the last row still scrolls clear of the home indicator.
+    private func railScrollViewportClip() -> some View {
+        mask { Rectangle().ignoresSafeArea(.container, edges: .bottom) }
     }
 
     /// Navigation titles and pinned bars sit outside the scroll viewport.
@@ -70,7 +77,7 @@ extension View {
             if edge == .top { bar().layoutPriority(1) }
             self.railPanelViewport()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .clipped()
+                .railScrollViewportClip()
             if edge == .bottom { bar().layoutPriority(1) }
         }
     }

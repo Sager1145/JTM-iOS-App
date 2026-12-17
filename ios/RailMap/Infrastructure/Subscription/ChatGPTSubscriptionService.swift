@@ -33,7 +33,14 @@ final class ChatGPTSubscriptionService {
         let clientVersion = version.prefix(3).joined(separator: ".")
         for attempt in 0...1 {
             let request = try await request(path: "/models?client_version=" + clientVersion, refresh: attempt == 1)
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.network, "request started")
+            #endif
             let (data, response) = try await session.data(for: request)
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            RailEvents.record(.network, "HTTP \(status)", (200..<300).contains(status) ? .info : .warning)
+            #endif
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
             if http.statusCode == 401, attempt == 0 { continue }
@@ -54,7 +61,14 @@ final class ChatGPTSubscriptionService {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.network, "request started")
+            #endif
             let (bytes, response) = try await session.bytes(for: request)
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            RailEvents.record(.network, "HTTP \(status)", (200..<300).contains(status) ? .info : .warning)
+            #endif
             guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
             if http.statusCode == 401, attempt == 0 { continue }
             if !(200..<300).contains(http.statusCode) {

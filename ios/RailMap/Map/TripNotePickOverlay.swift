@@ -29,6 +29,13 @@ struct TripNotePickOverlay: View {
 
     var body: some View {
         let feedback = controller.tripNotePickFeedback
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        let top = feedback?.topInset ?? controller.mapView?.safeAreaInsets.top ?? 0
+        let bottom = feedback?.barBottom ?? max(controller.notePickerBottom, RailSpacing.mapChromeInset)
+        #else
+        let top = feedback?.topInset ?? 0
+        let bottom = feedback?.barBottom ?? RailSpacing.mapChromeInset
+        #endif
         ZStack(alignment: .top) {
             if let feedback {
                 pin(snapped: feedback.anchor != nil)
@@ -37,10 +44,10 @@ struct TripNotePickOverlay: View {
             }
             VStack(spacing: 0) {
                 banner(feedback)
-                    .padding(.top, (feedback?.topInset ?? 0) + RailSpacing.s8)
+                    .padding(.top, top + RailSpacing.s8)
                 Spacer(minLength: 0)
                 bar(feedback)
-                    .padding(.bottom, feedback?.barBottom ?? RailSpacing.mapChromeInset)
+                    .padding(.bottom, bottom)
             }
             .padding(.horizontal, RailSpacing.s16)
 #if DEBUG

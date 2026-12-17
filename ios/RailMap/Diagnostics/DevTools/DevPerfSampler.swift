@@ -6,7 +6,7 @@ import SwiftUI
 
 /// FPS, main-thread hitches, memory footprint and CPU, one sample a second.
 ///
-/// Runs only while the developer panel's Performance page is on screen
+/// Runs while the panel is expanded (Performance page only on Catalyst)
 /// (`start`/`stop`); collapsed, nothing is scheduled at all.
 @MainActor @Observable
 final class DevPerfSampler {
@@ -18,6 +18,7 @@ final class DevPerfSampler {
         var longestFrameMs: Double
         var memoryMB: Double
         var cpuPercent: Double
+        var rssMB: Double = 0
     }
 
     static let historyLength = 120
@@ -79,7 +80,13 @@ final class DevPerfSampler {
             id: nextID, time: Date(), fps: Double(frames) / elapsed, hitches: hitches,
             longestFrameMs: longest * 1000, memoryMB: memory, cpuPercent: Self.cpuPercent())
         nextID += 1
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        var measured = sample
+        measured.rssMB = Self.footprintMB(resident: true)
+        samples.append(measured)
+        #else
         samples.append(sample)
+        #endif
         if samples.count > Self.historyLength { samples.removeFirst(samples.count - Self.historyLength) }
         frames = 0
         hitches = 0
@@ -99,7 +106,9 @@ final class DevPerfSampler {
         })
     }
 
-    static func footprintMB() -> Double {
+    static func footprintMB() -> Double { footprintMB(resident: false) }
+
+    private static func footprintMB(resident: Bool) -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
         let status = withUnsafeMutablePointer(to: &info) {
@@ -107,7 +116,7 @@ final class DevPerfSampler {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+        return status == KERN_SUCCESS ? Double(resident ? info.resident_size : info.phys_footprint) / 1_048_576 : 0
     }
 
     /// Sum of every thread's CPU usage, as a percentage of one core.

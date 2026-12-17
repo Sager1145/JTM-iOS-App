@@ -17,7 +17,7 @@ final class TripNotesUITests: XCTestCase {
 
         let app = launch(selecting: true)
         waitForRoutes(in: app)
-        let add = app.buttons["tripNotesAdd"]
+        let add = cardAddNote(in: app)
         XCTAssertTrue(add.waitForExistence(timeout: 30))
         add.tap()
         XCTAssertTrue(waitForPickCount(in: app))
@@ -42,7 +42,7 @@ final class TripNotesUITests: XCTestCase {
 
     func testAddingAPickShowsBannerBeforeFormThenFullNoteLifecycle() {
         let app = launch(selecting: true)
-        let add = app.buttons["tripNotesAdd"]
+        let add = cardAddNote(in: app)
         XCTAssertTrue(add.waitForExistence(timeout: 30))
         XCTAssertFalse(element("tripNoteMarker", in: app).exists)
         XCTAssertFalse(element("tripNotesCard", in: app).exists, "No notes: no list card.")
@@ -130,7 +130,7 @@ final class TripNotesUITests: XCTestCase {
     func testCentrePinConfirmPlacesAnIntervalNote() {
         let app = launch(selecting: true)
         waitForRoutes(in: app)
-        app.buttons["tripNotesAdd"].tap()
+        cardAddNote(in: app).tap()
         XCTAssertTrue(waitForPickCount(in: app))
         let banner = element("tripNotePickBanner", in: app)
         let confirm = element("tripNotePickConfirm", in: app)
@@ -168,7 +168,7 @@ final class TripNotesUITests: XCTestCase {
     func testMyLocationPlacesANote() {
         let app = launch(selecting: true, location: "35.6750,139.7630")
         waitForRoutes(in: app)
-        app.buttons["tripNotesAdd"].tap()
+        cardAddNote(in: app).tap()
         XCTAssertTrue(waitForPickCount(in: app))
         let mine = element("tripNotePickMyLocation", in: app)
         XCTAssertTrue(mine.waitForExistence(timeout: 10))
@@ -193,7 +193,7 @@ final class TripNotesUITests: XCTestCase {
     func testTimePickerExistsHidesWithNoTimeAndDefaultSurvivesSave() {
         let app = launch(selecting: true)
         waitForRoutes(in: app)
-        app.buttons["tripNotesAdd"].tap()
+        cardAddNote(in: app).tap()
         XCTAssertTrue(waitForPickCount(in: app))
         chooseStation(named: "Tokyo", in: app)
         XCTAssertTrue(element("tripNoteForm", in: app).waitForExistence(timeout: 10))
@@ -283,7 +283,7 @@ final class TripNotesUITests: XCTestCase {
     func testUndatedTripPastMidnightNoteGetsDay2() {
         let app = launch(selecting: true, selectID: undatedID)
         waitForRoutes(in: app)
-        let add = app.buttons["tripNotesAdd"]
+        let add = cardAddNote(in: app)
         XCTAssertTrue(add.waitForExistence(timeout: 30))
         add.tap()
         XCTAssertTrue(waitForPickCount(in: app))
@@ -323,7 +323,17 @@ final class TripNotesUITests: XCTestCase {
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
     }
 
-    /// The details sheet's own toolbar button; the trip card behind it has one with the same id.
+    private func cardAddNote(in app: XCUIApplication) -> XCUIElement {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        let more = app.buttons["journeyMoreActions"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 30))
+        more.tap()
+        return app.buttons["Add note"].firstMatch
+        #else
+        return app.buttons["tripNotesAdd"].firstMatch
+        #endif
+    }
+
     private func tapDetailsAdd(in app: XCUIApplication) {
         let add = app.navigationBars.buttons.matching(identifier: "tripNotesAdd").firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10), "Details toolbar has Add note.")
@@ -368,7 +378,9 @@ final class TripNotesUITests: XCTestCase {
         let more = app.buttons["journeyMoreActions"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 20), "More menu missing.")
         more.tap()
-        // The card's own Add note button (id tripNotesAdd) is not a menu item.
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if label == "Add note" { return app.buttons[label].firstMatch }
+        #endif
         let item = app.buttons.matching(NSPredicate(
             format: "label CONTAINS[c] %@ AND identifier != %@", label, "tripNotesAdd")).firstMatch
         return item.waitForExistence(timeout: 5) ? item : nil
@@ -428,7 +440,23 @@ final class TripNotesUITests: XCTestCase {
                 EditorLaunchSupport.stop("Shinagawa", code: "004092", type: "destination", arrival: "24:40"),
             ],
         ]
-        let store: [String: Any] = ["schema_version": "1.3", "trains": [train, other, undated]]
+        // Use the same Tokyo–Shinagawa section as the bundled timetable.
+        let trains = [train, other, undated].map { record in
+            var record = record
+            record["route_sections"] = [[
+                "from": "Tokyo", "to": "Shinagawa",
+                "from_n02_station_code": "003768", "to_n02_station_code": "004092",
+                "from_station_id": "st:jp:4249", "to_station_id": "st:jp:1444",
+                "line_names": ["東海道新幹線"], "operator_names": ["東海旅客鉄道"]
+            ] as [String: Any]]
+            record["stops"] = (record["stops"] as? [[String: Any]])?.map { stop in
+                var stop = stop
+                stop["station_id"] = stop["name"] as? String == "Tokyo" ? "st:jp:4249" : "st:jp:1444"
+                return stop
+            }
+            return record
+        }
+        let store: [String: Any] = ["schema_version": "1.3", "trains": trains]
         return try! JSONSerialization.data(withJSONObject: store, options: [.sortedKeys])
             .base64EncodedString()
     }

@@ -145,14 +145,23 @@ struct JourneyGroupAssignmentView: View {
             return
         }
         current.journeyGroups = selection
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.group, "assignment requested")
+        #endif
         let result = editing.replaceAndPersist(current, replacing: train.id)
         guard let persistence = result.persistence else { failed = true; return }
         saving = true
         Task { @MainActor in
             if await persistence.value.saved {
+                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                RailEvents.record(.group, "assignment saved")
+                #endif
                 close()
             } else {
                 _ = result.rollback?()
+                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                RailEvents.record(.group, "assignment failed", .error)
+                #endif
                 failed = true
             }
             saving = false

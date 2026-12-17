@@ -208,6 +208,9 @@ final class ItineraryStore {
         guard store != nil, !isImporting, !group.name.isEmpty,
               !orderedJourneyGroups.contains(where: { $0.name == group.name }) else { return nil }
         keepGroups(orderedJourneyGroups + [group])
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.group, "created")
+        #endif
         return group
     }
 
@@ -215,6 +218,9 @@ final class ItineraryStore {
     /// An unrelated edit during the save must never be overwritten on rollback.
     func changeGroup(_ group: JourneyGroup, trainID: String? = nil,
                      moveTo destination: JourneyGroup? = nil, deleting: Bool = false) async -> Bool {
+                         #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                         RailEvents.record(.group, deleting ? "delete requested" : "membership change requested")
+                         #endif
         guard !isImporting, !loadInFlight, let original = store,
               orderedJourneyGroups.contains(group), deleting || trainID != nil else { return false }
         if let destination, destination.id == group.id || !orderedJourneyGroups.contains(destination) { return false }
@@ -335,6 +341,9 @@ final class ItineraryStore {
     /// in memory; `save` reports it.
     @discardableResult
     func replace(_ train: Train, replacing originalID: String) -> Commit<SaveOutcome> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "edit requested")
+        #endif
         // A running import owns the store (§8.7): an edit committed against
         // the pre-import trains would be overwritten seconds later without a
         // trace of what happened to it.
@@ -378,6 +387,9 @@ final class ItineraryStore {
     /// never leaves a blank journey in the store.
     @discardableResult
     func add(_ train: Train) -> Commit<String?> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "add requested")
+        #endif
         let filed = Self.filedOnAdd(train, now: Date())
         let commit = mutate(region: Region.resolved(train)) { workspace in
             StoreOperations.addTrain(filed.taggingRegion(), in: &workspace)
@@ -389,6 +401,9 @@ final class ItineraryStore {
     /// An empty result publishes nothing and does not write.
     @discardableResult
     func add(_ trains: [Train]) -> Commit<[String]> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "batch add requested")
+        #endif
         guard !isImporting, let store, let first = trains.first else { return .refused([]) }
         var workspace = StoreOperations.Workspace(
             store: store,
@@ -426,6 +441,9 @@ final class ItineraryStore {
 
     @discardableResult
     func duplicate(_ id: String) -> Commit<String?> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "duplicate requested")
+        #endif
         let commit = mutate(region: region(of: id)) { workspace in
             StoreOperations.duplicateTrain(id, in: &workspace)
         }
@@ -434,6 +452,9 @@ final class ItineraryStore {
 
     @discardableResult
     func delete(_ id: String) -> Commit<Bool> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "delete requested")
+        #endif
         let commit = mutate(region: region(of: id)) { workspace in
             StoreOperations.deleteTrain(id, in: &workspace)
         }
@@ -442,6 +463,9 @@ final class ItineraryStore {
 
     @discardableResult
     func toggleVisibility(_ id: String) -> Commit<Bool> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "visibility requested")
+        #endif
         let commit = mutate(region: region(of: id)) { workspace in
             StoreOperations.toggleTrainVisibility(id, in: &workspace)
         }
@@ -485,6 +509,9 @@ final class ItineraryStore {
     /// rewritten. The route store is the caller's; this type does not keep one.
     @discardableResult
     func rebuildRoute(_ id: String, routes: RiddenRouteStore? = nil) -> RebuildOutcome? {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "route rebuild requested")
+        #endif
         guard let train = workingTrain(id: id) else { return nil }
         var rebuilt = train
         rebuilt.routeSections = TrainValidation.normalizeExportTrain(
@@ -498,6 +525,9 @@ final class ItineraryStore {
 
     @discardableResult
     func move(_ id: String, by offset: Int) -> Commit<Bool> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "reorder requested")
+        #endif
         let commit = mutate(region: region(of: id)) { workspace in
             StoreOperations.moveTrain(id, by: offset, in: &workspace)
         }
@@ -573,6 +603,9 @@ final class ItineraryStore {
         onProgress: @MainActor (ImportProgress) async -> Void,
         onCommit: @MainActor () -> Void = {}
     ) async throws -> ImportSummary {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "import started")
+        #endif
         if let library { attach(library) }
         // A progress callback on this task may apply a newer product import.
         // Every other caller still stops at the busy check.
@@ -672,6 +705,9 @@ final class ItineraryStore {
     /// which publishes that same candidate and then queues one save.
     @discardableResult
     func deleteAll() -> Commit<Bool> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "clear requested")
+        #endif
         let commit = mutate(region: .jp, persisting: false) { workspace in
             StoreOperations.deleteAllTrains(in: &workspace)
         }
@@ -685,6 +721,9 @@ final class ItineraryStore {
     /// before this; this queues the one save of the emptied working set.
     @discardableResult
     func deleteAll(clearing library: RideLibrary) -> Commit<Bool> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "clear store requested")
+        #endif
         attach(library)
         let cleared = deleteAll()
         guard cleared.outcome, let snapshot = store else { return cleared }
@@ -702,6 +741,9 @@ final class ItineraryStore {
     /// nil when the store refused (an import owns it) or nothing matched.
     @discardableResult
     func removeTrains(withIDs ids: Set<String>, clearing library: RideLibrary) -> Commit<Int?> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "batch delete requested")
+        #endif
         attach(library)
         var removed = 0
         let commit = mutate(region: .jp) { workspace in
@@ -782,6 +824,9 @@ final class ItineraryStore {
     /// own store means anything. The samples are on the data screen, one
     /// region at a time, and loading one is an action.
     func load(from library: RideLibrary) {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.persistence, "load requested")
+        #endif
         attach(library)
         state = .loading
         loadInFlight = true
@@ -856,9 +901,15 @@ final class ItineraryStore {
                 // rewriting it on every launch would be a file touched for
                 // nothing.
                 if store != saved { _ = enqueueSave(self.store ?? store) }
+                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                RailEvents.record(.persistence, "loaded")
+                #endif
                 loadInFlight = false
             } catch {
                 // A failure from a load nobody is waiting on any more must not
+                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                RailEvents.record(.persistence, "load failed", .error)
+                #endif
                 // replace a working set that arrived while it was reading.
                 loadInFlight = false
                 guard generation == storeGeneration else { return }
@@ -882,6 +933,9 @@ final class ItineraryStore {
     func merge(
         _ incoming: TrainStore, into library: RideLibrary, legacySampleIDs: [String: String] = [:]
     ) async throws -> Commit<MergeOutcome> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "merge requested")
+        #endif
         // Placed BEFORE the fold, not corrected after it. Every bundled sample
         // is a web-app store with no `region` in it, and outside Japan its
         // codes name no region on their face — so a sample folded in untagged
@@ -919,6 +973,9 @@ final class ItineraryStore {
     /// meaning survives.
     @discardableResult
     func replaceAll(with incoming: TrainStore, into library: RideLibrary) async throws -> Commit<MutationOutcome> {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.trip, "import requested")
+        #endif
         // As `merge`: a running import owns the store.
         guard !isImporting else { return .refused(.refused) }
         let next = try await MergedStore.regionTagged(incoming)
@@ -1002,6 +1059,9 @@ final class ItineraryStore {
     func saveWorkingSet() -> Task<RideLibrary.SaveResult, Never> {
         guard let store else {
             let message = Self.unavailableSave
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.persistence, "store unavailable", .error)
+            #endif
             return Task { RideLibrary.SaveResult(saved: false, error: message) }
         }
         return enqueueSave(store)
@@ -1051,6 +1111,9 @@ final class ItineraryStore {
                 // A newer mutation owns the next publish.
             } catch {
                 guard ticket == groupingTicket else { return }
+                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                RailEvents.record(.trip, "regroup failed", .error)
+                #endif
                 state = .failed(error.localizedDescription)
             }
         }

@@ -11,8 +11,13 @@ struct DevToolsRootView: View {
     var body: some View {
         Group {
             if controller.isExpanded {
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                RailDebugPanel(controller: controller)
+                    .transition(.opacity)
+                #else
                 DevToolsPanel(controller: controller)
                     .transition(.opacity)
+                #endif
             } else {
                 DevToolsBall(controller: controller)
             }
@@ -78,7 +83,7 @@ private struct DevToolsPanel: View {
 }
 
 /// Always visible in the panel; red whenever the real ride store is in use.
-private struct StorageBanner: View {
+struct StorageBanner: View {
     var body: some View {
         let real = DevStorage.isReal
         HStack(spacing: 6) {
@@ -98,13 +103,14 @@ private struct StorageBanner: View {
 
 // MARK: - Performance
 
-private struct PerformancePage: View {
+struct PerformancePage: View {
     let sampler: DevPerfSampler
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 let samples = sampler.samples
+                #if !os(iOS) || targetEnvironment(macCatalyst)
                 let last = samples.last
                 HStack {
                     metric("FPS", last.map { String(format: "%.0f", $0.fps) })
@@ -112,6 +118,7 @@ private struct PerformancePage: View {
                     metric("CPU", last.map { String(format: "%.0f%%", $0.cpuPercent) })
                     metric("Hitch/s", last.map { "\($0.hitches)" })
                 }
+                #endif
                 chart("FPS", samples, \.fps, color: .green)
                 chart("Memory MB", samples, \.memoryMB, color: .orange)
                 chart("CPU %", samples, \.cpuPercent, color: .cyan)
@@ -185,7 +192,7 @@ private struct SignpostList: View {
 
 // MARK: - Triggers
 
-private struct TriggersPage: View {
+struct TriggersPage: View {
     let controller: DevToolsController
     @State private var confirmFreshStore = false
     private var host: AppControlHost { .shared }
@@ -295,7 +302,7 @@ private struct ResultsList: View {
 
 // MARK: - State
 
-private struct StatePage: View {
+struct StatePage: View {
     @State private var caches: [(String, String)] = []
 
     var body: some View {
@@ -366,7 +373,7 @@ enum DevJSONRows {
 
 // MARK: - Tools
 
-private struct ToolsPage: View {
+struct ToolsPage: View {
     let controller: DevToolsController
     @State private var relaunch: String?
     private var host: AppControlHost { .shared }

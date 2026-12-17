@@ -148,6 +148,7 @@ private struct CardScene: View {
                 }
             }
         }
+        .environment(\.railOnDockSurface, true)
         .frame(width: 400, height: 670)
     }
 }

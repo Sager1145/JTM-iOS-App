@@ -304,9 +304,14 @@ extension RailMapView.Surface {
             let visibilityChanged = showsNetwork != self.showsNetwork || layers != self.layers
             let dateChanged = selectedDate != self.selectedDate || showFullCrossDay != self.showFullCrossDay
 
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            let noteGeometryChanged = !ArrayGeneration.same(rides, self.rides)
+            #else
+            let noteGeometryChanged = rides.count != self.rides.count
+            #endif
             guard tripsAreLoading != wasLoadingTrips || workingSetTrainIDs != lastInventory
                     || tripTrainsChanged || selectionChanged || visibilityChanged || dateChanged
-                    || focusRequest != nil || rides.count != self.rides.count else { return }
+                    || focusRequest != nil || noteGeometryChanged else { return }
 
             wasLoadingTrips = tripsAreLoading
             lastInventory = workingSetTrainIDs

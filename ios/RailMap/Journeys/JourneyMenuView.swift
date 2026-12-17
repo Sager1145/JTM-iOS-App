@@ -17,6 +17,13 @@ struct WorkspaceJourneyMenu: View {
     @State private var recordID: String
     @State private var isSaving = false
     @State private var saveFailureDetail: String?
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @State private var showsGroups = false
+    private var groupAction: (() -> Void)? { { showsGroups = true } }
+    #else
+    private var groupAction: (() -> Void)? { nil }
+    private var showsGroups: Bool { false }
+    #endif
     @State private var showsDetails = false
     @State private var cardMorph = PanelMorph()
     @State private var menuMeasurements = MenuMeasurements()
@@ -154,11 +161,20 @@ struct WorkspaceJourneyMenu: View {
                     onSetRidden: { _ = save(RideLedger.setRidden(train, $0)) },
                     tripNoteFlow: tripNoteFlow,
                     previewGroup: previewGroup,
+                    openGroups: groupAction,
                     changeMemberships: { groups in
                         var updated = train
                         updated.journeyGroups = groups
                         _ = save(updated)
                     })
+                    #if os(iOS) && !targetEnvironment(macCatalyst)
+                    .sheet(isPresented: $showsGroups) {
+                        JourneyGroupAssignmentView(
+                            train: train, groups: itineraries.orderedJourneyGroups,
+                            editing: JourneyEditing(itineraries: itineraries, library: library))
+                            .environment(\.closePanelSurface, nil)
+                    }
+                    #endif
                     .tripNotesPresentation(
                         flow: tripNoteFlow, host: host, train: train,
                         trains: itineraries.loaded?.trains ?? [],
@@ -181,9 +197,17 @@ struct WorkspaceJourneyMenu: View {
                     }
             }
         }
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        .onChange(of: showsGroups) { _, active in
+            RailEvents.record(.menu, active ? "assignment opened" : "assignment closed")
+        }
+        .onChange(of: showsDetails) { _, active in
+            RailEvents.record(.menu, active ? "details opened" : "details closed")
+        }
+        #endif
         .panelNestedSurface(
             host == .panel
-                && (showsDetails || tripNoteFlow.screen != nil || detailsNoteFlow.screen != nil))
+                && (showsGroups || showsDetails || tripNoteFlow.screen != nil || detailsNoteFlow.screen != nil))
         .onGeometryChange(for: MenuMeasurements.self) { proxy in
             MenuMeasurements(height: proxy.size.height, bottomInset: proxy.safeAreaInsets.bottom)
         } action: { measurements in

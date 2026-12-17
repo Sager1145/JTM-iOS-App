@@ -62,6 +62,9 @@ enum WorkspaceSheet: Identifiable {
 
     /// Where this sheet is presented, by `WorkspaceSurfacePolicy`.
     func host(mode: WorkspaceLayoutMode, isHinged: Bool) -> WorkspaceSurfaceHost {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if case .detail = self, mode == .compactOverlay, !isHinged { return .panel }
+        #endif
         guard let kind = surfaceKind else { return .systemSheet }
         return WorkspaceSurfacePolicy.host(for: kind, mode: mode, isHinged: isHinged)
     }

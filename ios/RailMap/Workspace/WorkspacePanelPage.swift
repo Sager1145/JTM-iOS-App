@@ -46,8 +46,10 @@ private struct WorkspacePanelViewport<Content: View>: View {
                     height: geometry.size.height,
                     alignment: .top)
                 .modifier(clearance)
-                // Keep the content mounted, including its scroll position.
-                // Compact leaves this viewport under the system tab bar.
+                // The glass bar is transparent. Fade the mounted page in
+                // over the first fifth of the drag so the collapsed sheet
+                // never shows a partial search field behind the tabs.
+                .opacity(min(1, max(0, (morph?.expansion ?? 1) * 5)))
                 .allowsHitTesting(showsContent)
                 // Disabled only AT the compact stop, not whenever compact is
                 // the nearest stop: disabled rows draw at 0.35 opacity, and

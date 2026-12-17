@@ -141,6 +141,10 @@ final class RailMapController {
     /// The trip a note place is being picked on, while the note editor waits
     /// for it. Nil when no pick is in progress. While it is set the map draws
     /// only that trip, holds its selection, and shows the centre pin.
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    // Trips without drawable geometry still offer the station picker.
+    var notePickerBottom: CGFloat = 0
+    #endif
     private(set) var tripNotePickTrainID: String?
     /// Bumped by each ``beginTripNotePick(trainID:initial:onFinish:)``, so the
     /// map frames a new pick exactly once.
@@ -168,6 +172,9 @@ final class RailMapController {
         tripNotePickInitial = initial
         tripNotePickHandler = onFinish
         tripNotePickRevision &+= 1
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        notePickerBottom = tripNotePickBarBottom
+        #endif
         tripNotePickTrainID = trainID
     }
 

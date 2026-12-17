@@ -1,0 +1,194 @@
+#if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+import SwiftUI
+
+struct RailDebugPanel: View {
+    @Bindable var controller: DevToolsController
+    private let green = Color(red: 0.25, green: 0.83, blue: 0.43)
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Image(systemName: "terminal").foregroundStyle(green)
+                Text("RailMap").font(.headline)
+                Text("DEBUG").font(.caption2.monospaced().bold()).foregroundStyle(green)
+                Spacer()
+                Button { controller.setExpanded(false) } label: {
+                    Image(systemName: "chevron.down").frame(width: 36, height: 32)
+                }
+                .accessibilityLabel("Collapse")
+                .accessibilityIdentifier("devToolsCollapse")
+            }
+            StorageBanner()
+            LiveReadout(sampler: controller.sampler)
+            Picker("Page", selection: $controller.page) {
+                ForEach(DevToolsController.Page.allCases) { page in
+                    Text(page == .state ? "Modes" : page.rawValue).tag(page)
+                }
+            }.pickerStyle(.segmented)
+            Group {
+                switch controller.page {
+                case .performance: PerformancePage(sampler: controller.sampler)
+                case .triggers: PanelCommands(controller: controller)
+                case .state: PanelModes()
+                case .tools: ToolsPage(controller: controller)
+                case .logs: EventConsole()
+                }
+            }.frame(maxHeight: .infinity, alignment: .top)
+        }
+        .font(.caption)
+        .foregroundStyle(.white)
+        .tint(green)
+        .padding(14)
+        .background(Color(red: 0.05, green: 0.07, blue: 0.09), in: RoundedRectangle(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.18)).allowsHitTesting(false) }
+    }
+}
+
+private struct LiveReadout: View {
+    let sampler: DevPerfSampler
+    var body: some View {
+        let s = sampler.samples.last
+        HStack(spacing: 0) {
+            value("FPS", s?.fps)
+            value("CPU %", s?.cpuPercent)
+            value("RSS MB", s?.rssMB)
+            value("Hitches", s.map { Double($0.hitches) })
+            value("Max ms", s?.longestFrameMs)
+        }
+        .padding(.vertical, 9)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+    }
+    private func value(_ label: String, _ number: Double?) -> some View {
+        VStack(spacing: 4) {
+            Text(number.map { String(format: "%.0f", $0) } ?? "–")
+                .font(.callout.monospacedDigit().bold())
+                .foregroundStyle(label == "Hitches" && (number ?? 0) > 0 ? Color.orange : .white)
+            Text(label).foregroundStyle(.secondary).font(.caption2)
+        }.lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: .infinity)
+    }
+}
+
+private struct PanelCommands: View {
+    let controller: DevToolsController
+    @State private var advanced = false
+    var body: some View {
+        if advanced {
+            VStack {
+                Button("Back to menu triggers") { advanced = false }
+                TriggersPage(controller: controller)
+            }
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(PanelInspector.shared.state).font(.body.monospaced())
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
+                        ForEach(PanelInspector.Action.allCases, id: \.self) { action in
+                            Button {
+                                NotificationCenter.default.post(name: PanelInspector.command, object: action)
+                            } label: { Text(action.rawValue).frame(maxWidth: .infinity, minHeight: 28) }
+                        }
+                        Button("Test warning") { RailEvents.record(.debug, "test warning", .warning) }
+                        Button("Test error") { RailEvents.record(.debug, "test error", .error) }
+                    }.buttonStyle(.bordered)
+                    Button("More developer actions…") { advanced = true }
+                }
+            }
+        }
+    }
+}
+
+private struct PanelModes: View {
+    @Bindable private var inspector = PanelInspector.shared
+    @State private var details = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(inspector.state).font(.body.monospaced())
+            if details {
+                Button("Back to modes") { details = false }
+                StatePage()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Toggle("Trip row bounds", isOn: $inspector.layout)
+                        Toggle("Control hit boxes", isOn: $inspector.hitBoxes)
+                        Text("Trip spring speed")
+                        Picker("Speed", selection: $inspector.speed) {
+                            ForEach([0.25, 0.5, 1, 2], id: \.self) { speed in
+                                Text(String(format: "%g×", speed)).tag(speed)
+                            }
+                        }.pickerStyle(.segmented)
+                        HStack {
+                            Button("Inspect app state") { details = true }
+                            Spacer()
+                            Button("Reset modes") { inspector.reset() }
+                        }.buttonStyle(.bordered)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct EventConsole: View {
+    @State private var area: RailEvents.Area?
+    @State private var level: RailEvents.Level?
+    private var visible: [RailEvents.Entry] {
+        RailEvents.shared.entries.reversed().filter {
+            (area == nil || area == $0.area) && (level == nil || level == $0.level)
+        }
+    }
+    private func export(_ entries: [RailEvents.Entry]) -> String {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(entries) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    var body: some View {
+        let entries = visible
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Menu {
+                    Picker("Area", selection: $area) {
+                        Text("All areas").tag(nil as RailEvents.Area?)
+                        ForEach(RailEvents.Area.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                    }
+                } label: {
+                    Label(area?.rawValue ?? "Area", systemImage: "line.3.horizontal.decrease")
+                }.accessibilityIdentifier("debugArea")
+                Menu {
+                    Picker("Level", selection: $level) {
+                        Text("All levels").tag(nil as RailEvents.Level?)
+                        ForEach(RailEvents.Level.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                    }
+                } label: {
+                    Label(level?.rawValue ?? "Level", systemImage: "chevron.down")
+                }.accessibilityIdentifier("debugLevel")
+                Spacer(minLength: 0)
+                ShareLink(item: export(entries)) { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel("Export JSON")
+                Button { RailEvents.shared.clear() } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("Clear console")
+            }.buttonStyle(.bordered).lineLimit(1).minimumScaleFactor(0.72)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 7) {
+                    ForEach(entries) { entry in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(entry.time, format: .dateTime.hour().minute().second())
+                                Text(entry.area.rawValue).foregroundStyle(.cyan)
+                                Spacer()
+                                Text(entry.level.rawValue).foregroundStyle(entry.level == .info ? Color.green : entry.level == .warning ? .orange : .red)
+                            }.font(.caption2.monospaced())
+                            Text(entry.event).font(.caption.monospaced())
+                        }
+                        Divider()
+                    }
+                    if entries.isEmpty { Text("No matching events").foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+}
+#endif

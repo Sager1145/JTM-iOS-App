@@ -67,6 +67,11 @@ struct ResidentMapChrome<MapContent: View, Controls: View, Menu: View>: View {
     private func syncMeasurements() {
         let height = measurements.height
         controller.bottomObstruction = !hidesMenu && height > 0 ? height + bottomInset : 0
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if controller.tripNotePickTrainID != nil {
+            controller.notePickerBottom = controller.tripNotePickBarBottom
+        }
+        #endif
         // Before the first measurement, the requested stop stands in for the
         // sheet: the panel's contents are enabled only off the compact stop.
         let shown = height > 0 ? height : metrics.height(of: metrics.available(selectedStage))

@@ -174,6 +174,9 @@ final class RailNetworkStore {
     func loadAll() {
         guard !badgesLoaded else { return }
         badgesLoaded = true
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        RailEvents.record(.network, "rail headers loading")
+        #endif
         let regions = Region.enabledOrdered
         Task.detached(priority: .utility) {
             var merged = RouteBadgeIndex()
@@ -181,12 +184,20 @@ final class RailNetworkStore {
                 guard let url = Bundle.main.url(forResource: region.packageResource, withExtension: "json"),
                       let data = try? Data(contentsOf: url, options: .mappedIfSafe),
                       let headers = try? JSONDecoder().decode(CompactPackage.Headers.self, from: data)
-                else { continue }
+                else {
+                    #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                    await RailEvents.record(.network, "rail headers unavailable", .warning)
+                    #endif
+                    continue
+                }
                 merged.merge(RouteBadgeIndex(region: region, headers: headers))
             }
             let built = merged
             await MainActor.run { [weak self] in
                 self?.badges = built
+                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                RailEvents.record(.network, "rail headers published")
+                #endif
             }
         }
     }

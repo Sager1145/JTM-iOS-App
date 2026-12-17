@@ -464,11 +464,22 @@ private struct TripCardSurface: View {
 
     func expand() {
         guard phase == .initial else { return }
-        withAnimation(RailMotion.card, completionCriteria: .logicallyComplete) {
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        let spring = RailMotion.card.speed(PanelInspector.shared.speed)
+        #else
+        let spring = RailMotion.card
+        #endif
+        withAnimation(spring, completionCriteria: .logicallyComplete) {
             phase = .opening
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.menu, "opening")
+            #endif
         } completion: {
             guard self.phase == .opening else { return }
             self.phase = .expanded
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.menu, "expanded")
+            #endif
             self.detailsReady = true
         }
     }
@@ -478,8 +489,23 @@ private struct TripCardSurface: View {
         // A resizable dock can move while its list is hidden. Resolve the
         // return frames at dismissal and freeze them for the entire spring.
         if !measurements.row.isEmpty { snapshot = measurements.snapshot() }
-        withAnimation(RailMotion.cardReturn, completionCriteria: .logicallyComplete) {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // Hand back to the real row as the outline lands. A spring's long
+        // settling tail otherwise leaves an empty title-only row on screen.
+        let landing = Animation.easeOut(duration: 0.23)
+        #if DEBUG
+        let spring = landing.speed(PanelInspector.shared.speed)
+        #else
+        let spring = landing
+        #endif
+        #else
+        let spring = RailMotion.cardReturn
+        #endif
+        withAnimation(spring, completionCriteria: .logicallyComplete) {
             phase = .closing
+            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            RailEvents.record(.menu, "closing")
+            #endif
         } completion: {
             completion()
         }
@@ -492,7 +518,17 @@ struct TripListLayer: ViewModifier {
     let isTop: Bool
     let motion: TripCardMotion?
 
+    @Environment(\.railOnDockSurface) private var docked
+
     func body(content: Content) -> some View {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        layer(content)
+        #else
+        if docked { layer(content) } else { content }
+        #endif
+    }
+
+    private func layer(_ content: Content) -> some View {
         content
             .residentLayer(isTop: isTop || motion != nil)
             .allowsHitTesting(isTop)
@@ -500,8 +536,10 @@ struct TripListLayer: ViewModifier {
             .mask {
                 if let motion, let row = motion.snapshot.frames[.row] {
                     TripCardSurface(row: row, mask: true, inverse: true, progress: motion.phase.open ? 1 : 0)
+                        .ignoresSafeArea(.container, edges: docked ? [] : .bottom)
                 } else {
-                    Rectangle()
+                    // The phone tab bar extends into the bottom safe area.
+                    Rectangle().ignoresSafeArea(.container, edges: docked ? [] : .bottom)
                 }
             }
     }
