@@ -73,10 +73,14 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
     }
 
     @ViewBuilder private var recordRouteRows: some View {
-        let sequence = savedLines ?? RiddenLineSequence(train: model.draft, continuations: nil)
-        let lines = sequence.sections.contains { $0.source == .recorded || $0.source == .geometry || $0.source == .solved }
-            ? JourneyLineText.summary(sequence) { JourneyBranding.lineLabel($0, region: model.region.code, badges: nil) }
-            : ""
+        // The lines come from the one off-main derivation below; until it
+        // lands the row reads "Saved route" rather than deriving a second,
+        // provisional sequence on the main thread every body.
+        let lines = savedLines.flatMap { sequence in
+            sequence.sections.contains { $0.source == .recorded || $0.source == .geometry || $0.source == .solved }
+                ? JourneyLineText.summary(sequence) { JourneyBranding.lineLabel($0, region: model.region.code, badges: nil) }
+                : nil
+        } ?? ""
         VStack(alignment: .leading, spacing: RailSpacing.s4) {
             Text(lines.isEmpty ? text("savedRoute", fallback: "Saved route") : lines)
                 .font(.body.weight(.semibold))

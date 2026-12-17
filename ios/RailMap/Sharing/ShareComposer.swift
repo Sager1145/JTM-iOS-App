@@ -85,6 +85,25 @@ struct ShareComposer: View {
     @State private var showLineNames = true
     @State private var timeline: ShareTimeline?
     @State private var journeyContent: ShareCardContent?
+    /// The list selection counted once per selection, statistics publish and
+    /// drawn geometry; the summary card and the ticket only format it.
+    @State private var listTotals: ShareCardBuilder.ListTotals?
+
+    private struct ListTotalsKey: Equatable {
+        let routes: RouteKey?
+        let statistics: Int
+        let language: Localization.Language
+    }
+
+    private var listTotalsKey: ListTotalsKey {
+        ListTotalsKey(routes: scope == .list ? preparedKey : nil,
+                      statistics: statistics.publishGeneration, language: localization.language)
+    }
+
+    private func updateListTotals() {
+        guard scope == .list, let key = preparedKey, !key.trains.isEmpty else { listTotals = nil; return }
+        listTotals = builder.listTotals(key.trains)
+    }
 
     private struct TimelineKey: Equatable {
         let routes: RouteKey
@@ -165,7 +184,7 @@ struct ShareComposer: View {
     private var content: ShareCardContent? {
         switch scope {
         case .journey: journeyContent
-        case .list: listTrains.isEmpty ? nil : builder.list(listTrains, title: listTitle)
+        case .list: listTotals.map { builder.list($0, title: listTitle) }
         case .statistics:
             activeStatistics.flatMap {
                 builder.statistics(store: $0, scopeTitle: statsRegion == .all ? statisticsTitle : statsRegion.title(localization))
@@ -256,6 +275,7 @@ struct ShareComposer: View {
         .onChange(of: stationNames) { updateJourney() }
         .onChange(of: localization.stationNamingGeneration) { updateJourney() }
         .onChange(of: showLineNames) { updateJourney() }
+        .onChange(of: listTotalsKey, initial: true) { updateListTotals() }
         .task(id: previewKey) {
             let key = previewKey
             displayedKey = nil
@@ -432,9 +452,9 @@ struct ShareComposer: View {
     }
 
     @ViewBuilder private func card(_ content: ShareCardContent, map: UIImage?) -> some View {
-        if let poster {
+        if let poster, let listTotals {
             JourneyPosterView(poster: poster, ticket: builder.listTicket(
-                listTrains, region: listRegion, terminals: stationTicket ? geometry.terminals : nil,
+                listTotals, region: listRegion, terminals: stationTicket ? geometry.terminals : nil,
                 customTitle: ticketTitle, customScope: ticketNote), image: map)
                 .environment(\.colorScheme, look)
         } else {

@@ -2203,18 +2203,6 @@ struct RailWorkspaceView: View {
         return derived.listDays(days, ahead: aheadIDs, wantsAhead: list == .upcoming)
     }
 
-    /// Whether the other list has a match for a query this list has none
-    /// for. Only asked once this list's search came back empty.
-    private func otherListMatches(_ query: String, in list: WorkspaceTab) -> Bool {
-        guard itineraries.loaded != nil else { return false }
-        let ahead = aheadIDs
-        return scopedTrains.contains { train in
-            ahead.contains(train.id) == (list == .upcoming)
-                && JourneySearchMatcher.matches(
-                    train, query: query, alsoNamed: localization.localizedStationNames(of:))
-        }
-    }
-
     /// Under the search field: recent searches and the most ridden stations in
     /// an empty box; with text, the top completion and, for a query this list
     /// has no match for, up to three of the engine's corrections drawn from
@@ -2908,7 +2896,7 @@ struct RailWorkspaceView: View {
                 } else if days.isEmpty, !searchQuery.isEmpty,
                           partition != .stats,
                           case let other = (partition == .upcoming ? WorkspaceTab.history : WorkspaceTab.upcoming),
-                          otherListMatches(searchQuery, in: other) {
+                          journeySearch.otherListHasMatch {
                     // Pass 3: each list searches itself. When the other list
                     // has the match, say so and offer it, keeping the query.
                     VStack(spacing: RailSpacing.s8) {
@@ -3222,9 +3210,12 @@ struct RailWorkspaceView: View {
     private var journeySearchRequest: JourneySearch.Request {
         let all = itineraries.loaded.map { tripHide.scoped($0).days } ?? []
         let list = listTab(for: selection)
+        let ahead = aheadIDs
         let days = list == .stats ? all
-            : derived.listDays(all, ahead: aheadIDs, wantsAhead: list == .upcoming)
-        return .init(days: days, date: selectedDate,
+            : derived.listDays(all, ahead: ahead, wantsAhead: list == .upcoming)
+        let otherDays = list == .stats ? []
+            : derived.listDays(all, ahead: ahead, wantsAhead: list != .upcoming)
+        return .init(days: days, otherDays: otherDays, date: selectedDate,
             query: selection == .search ? query.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             naming: localization.stationNamingGeneration, wantsFrequent: selection == .search)
     }
@@ -3233,12 +3224,11 @@ struct RailWorkspaceView: View {
         for tab: PrimaryTab, in loaded: ItineraryStore.Loaded
     ) -> [String] {
         let list = listTab(for: tab)
-        return WorkspaceJourneyRules.journeyDates(
+        return derived.journeyDates(
             trains: scopedTrains, regionCode: regionScope?.code, upcoming: list == .upcoming,
             history: list == .history,
-            todayByRegion: Dictionary(
-                uniqueKeysWithValues: todayByRegion().map { ($0.key.code, $0.value) }),
-            manualDates: manualDates.dates, rule: Region.scopeRule)
+            today: Dictionary(uniqueKeysWithValues: todayByRegion().map { ($0.key.code, $0.value) }),
+            manualDates: manualDates.dates)
     }
 
     /// The entries both spellings of the date filter show.

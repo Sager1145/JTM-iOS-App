@@ -112,6 +112,11 @@ final class MileageStatisticsStore {
     private(set) var progress: Progress?
     /// Changes whenever a view or passport answer is published.
     private(set) var publishGeneration = 0
+    /// The dashboard's line-detail sections for one published answer. They
+    /// filter, label and sort every line of the network, so the dashboard
+    /// reads them once per publish rather than once per body.
+    @ObservationIgnored private var lineCoverageCache: (
+        generation: Int, sections: [(category: Statistics.Category, rows: [StatisticsLineCoverage.Row])])?
 
     /// The statistics screen's own date bucket, in the same vocabulary the
     /// date bar uses: `Dates.allDates`, `Dates.undated`, or `YYYY-MM-DD`.
@@ -899,6 +904,22 @@ extension MileageStatisticsStore {
         ]
         return (displays, fields, StatisticsFormat.issuedSpan(trains: trains, localization: localization),
                 pending, allPending)
+    }
+
+    /// The line-detail rows of each category, for the published ``view``.
+    /// ``lineTotals`` and ``view`` change only together with
+    /// ``publishGeneration``, so the generation is the whole key.
+    func lineCoverage(_ view: Statistics.MileageStatsView)
+        -> [(category: Statistics.Category, rows: [StatisticsLineCoverage.Row])] {
+        if let cached = lineCoverageCache, cached.generation == publishGeneration { return cached.sections }
+        let sections = view.categories.compactMap { category -> (category: Statistics.Category, rows: [StatisticsLineCoverage.Row])? in
+            let rows = StatisticsLineCoverage.rows(
+                mask: category.mask, totals: lineTotals,
+                operators: lineOperators, ridden: view.overall.lineRidByCat)
+            return rows.isEmpty ? nil : (category, rows)
+        }
+        lineCoverageCache = (publishGeneration, sections)
+        return sections
     }
 
     private func riddenOperatorCount(_ stats: Statistics.MileageStats) -> Int {

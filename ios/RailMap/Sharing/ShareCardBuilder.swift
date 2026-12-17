@@ -220,28 +220,72 @@ struct ShareCardBuilder {
     }
 
 
+    /// A list selection counted once. The summary card and the ticket both
+    /// format these figures, so editing the ticket's words or switching the
+    /// card style never walks the journeys again.
+    struct ListTotals {
+        let rides: Int
+        let stops: Int
+        let distance: Double
+        let duration: Double
+        /// A plan remains upcoming until its last planned ride is filed.
+        let upcoming: Bool
+        /// The one region every journey belongs to, if there is one.
+        let region: Region?
+        let confirmsRoute: Bool
+        let days: Int
+        let operators: Int
+        let firstDate: String?
+        let lastDate: String?
+        let issuedSpan: String?
+        let accentHex: String?
+    }
+
+    func listTotals(_ trains: [Train]) -> ListTotals {
+        let now = Date()
+        let dates = trains.compactMap(\.date)
+        let regions = Set(trains.map { RouteScope($0).code })
+        return ListTotals(
+            rides: trains.count,
+            stops: trains.reduce(0) { $0 + $1.stops.count },
+            distance: trains.compactMap { km($0) }.reduce(0, +),
+            duration: trains.compactMap { listMinutes($0) }.reduce(0, +),
+            upcoming: trains.contains { TripListRules.isUpcoming($0, today: $0.journeyClock.today(at: now)) },
+            region: regions.count == 1 ? Region.enabledOrdered.first { regions.contains($0.code) } : nil,
+            confirmsRoute: trains.contains(where: \.requiresRouteConfirmation),
+            days: Set(dates).count,
+            operators: Set(trains.compactMap(\.company)).count,
+            firstDate: dates.min(),
+            lastDate: dates.max(),
+            issuedSpan: StatisticsFormat.issuedSpan(trains: trains, localization: l),
+            accentHex: trains.first?.displayColorHex)
+    }
+
     /// Use the statistics ticket with totals computed from this share selection.
     /// The active dashboard can be showing an unrelated year or group.
     func listTicket(_ trains: [Train], region selection: ShareRegion = .all,
                     terminals: JourneyPoster.Terminals? = nil,
                     customTitle: String = "", customScope: String = "") -> TicketFaceCard {
-        // Mixed groups keep all rides. A plan remains upcoming until its last planned ride is filed.
-        let now = Date()
-        let upcoming = trains.contains { TripListRules.isUpcoming($0, today: $0.journeyClock.today(at: now)) }
+        listTicket(listTotals(trains), region: selection, terminals: terminals,
+                   customTitle: customTitle, customScope: customScope)
+    }
+
+    func listTicket(_ totals: ListTotals, region selection: ShareRegion = .all,
+                    terminals: JourneyPoster.Terminals? = nil,
+                    customTitle: String = "", customScope: String = "") -> TicketFaceCard {
         let title = terminals == nil
-            ? l.text(upcoming ? "ios.tab.upcoming" : "ios.tab.history")
+            ? l.text(totals.upcoming ? "ios.tab.upcoming" : "ios.tab.history")
             : l.text("ios.journeyShare.stationTicketTitle")
-        let distance = trains.compactMap { km($0) }.reduce(0, +)
-        let duration = trains.compactMap { listMinutes($0) }.reduce(0, +)
-        let regions = Set(trains.map { RouteScope($0).code })
-        let region = regions.count == 1 ? Region.enabledOrdered.first { regions.contains($0.code) } : nil
+        let distance = totals.distance
+        let duration = totals.duration
+        let region = totals.region
         func field(_ key: String, _ count: Int, _ unitKey: String? = nil) -> TicketField {
             let unit = unitKey.map { l.text($0) } ?? ""
             let value = count.formatted()
             return TicketField(label: l.text(key), value: value, unit: unit,
                                spoken: StatisticsFormat.ticketSpoken(value, unit), magnitude: Double(count))
         }
-        let label = trains.contains(where: \.requiresRouteConfirmation)
+        let label = totals.confirmsRoute
             ? l.text("ios.routeGuide.confirmedDistance") : l.text("ios.ticket.label.distance")
         let heading = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = customScope.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -252,8 +296,8 @@ struct ShareCardBuilder {
         let time = StatisticsFormat.duration(duration, l)
         let displays: [TicketDisplay]
         var fields = [
-            field("ios.ticket.label.rides", trains.count, "ios.ticket.unit.rides"),
-            field("ios.stops", trains.reduce(0) { $0 + $1.stops.count }, "ios.ticket.unit.stops")
+            field("ios.ticket.label.rides", totals.rides, "ios.ticket.unit.rides"),
+            field("ios.stops", totals.stops, "ios.ticket.unit.stops")
         ]
         if let terminals {
             displays = [
@@ -272,8 +316,8 @@ struct ShareCardBuilder {
                 StatisticsFormat.ticketRideTime(duration, localization: l)
             ]
             fields += [
-                field("ios.stats.days", Set(trains.compactMap(\.date)).count),
-                field("ios.stats.operatorsLabel", Set(trains.compactMap(\.company)).count, "ios.ticket.unit.operators")
+                field("ios.stats.days", totals.days),
+                field("ios.stats.operatorsLabel", totals.operators, "ios.ticket.unit.operators")
             ]
         }
         return TicketFaceCard(
@@ -281,22 +325,21 @@ struct ShareCardBuilder {
             scope: note.isEmpty ? defaultScope : note,
             displays: displays,
             fields: fields,
-            span: StatisticsFormat.issuedSpan(trains: trains, localization: l),
+            span: totals.issuedSpan,
             issued: StatisticsFormat.ticketIssued(region: region, localization: l))
     }
 
-    func list(_ trains: [Train], title: String) -> ShareCardContent {
-        let dated = trains.compactMap(\.date).sorted()
+    func list(_ totals: ListTotals, title: String) -> ShareCardContent {
         let span: String? = {
-            guard let first = dated.first, let last = dated.last else { return nil }
+            guard let first = totals.firstDate, let last = totals.lastDate else { return nil }
             let a = StatisticsFormat.dayLabel(first, localization: l)
             let b = StatisticsFormat.dayLabel(last, localization: l)
             return a == b ? a : "\(a) – \(b)"
         }()
-        let km = trains.compactMap { self.km($0) }.reduce(0, +)
-        let minutes = trains.compactMap { listMinutes($0) }.reduce(0, +)
+        let km = totals.distance
+        let minutes = totals.duration
         var facts: [ShareCardContent.Fact] = [
-            .init(id: "count", value: trains.count.formatted(),
+            .init(id: "count", value: totals.rides.formatted(),
                   label: l.text("ios.share.fact.journeys", fallback: "Journeys")),
         ]
         if km > 0 {
@@ -308,7 +351,7 @@ struct ShareCardBuilder {
                                label: l.text("ios.share.fact.time", fallback: "On board")))
         }
         return ShareCardContent(
-            accentHex: trains.first?.displayColorHex,
+            accentHex: totals.accentHex,
             eyebrow: l.text("ios.share.scope.list"),
             title: title,
             subtitle: span,

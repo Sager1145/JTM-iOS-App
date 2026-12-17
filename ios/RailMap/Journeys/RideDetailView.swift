@@ -202,7 +202,18 @@ struct RideDetailContent: View {
     @State private var rebuild: RebuildPhase = .idle
     @State private var prepared: JourneyDetailSnapshot?
     @State private var expansionRequest: DetailRequest?
-    @State private var expansion: (request: DetailRequest, visits: [TripTimelineVisit], partial: Bool)?
+    /// What the expanded timeline was prepared for. Its interval colours
+    /// depend on the badges, the look, the region and the detected lines, so
+    /// a change to any of them prepares it again off the UI thread.
+    private struct ExpansionKey: Equatable {
+        let request: DetailRequest
+        let badges: RouteBadgeIndex?
+        let dark: Bool
+        let region: String
+        let linesReady: Bool
+    }
+    @State private var expansion: (key: ExpansionKey, visits: [TripTimelineVisit],
+                                   intervals: [[TripTimelineStyle.Line]], partial: Bool)?
     private struct RecordedTimeline: Sendable {
         let visits: [TripTimelineVisit]
         let intervals: [[TripTimelineStyle.Line]]
@@ -545,13 +556,14 @@ struct RideDetailContent: View {
     private func timelineCard(_ detail: JourneyDetailSnapshot, recorded: RecordedTimeline) -> some View {
         let request = DetailRequest(train: train)
         let enabled = expansionRequest == request && !pendingConfirmationIDs.contains(train.id)
-        let ready = expansion?.request == request
-        let expanded = enabled && ready ? expansion?.visits ?? [] : []
+        let key = ExpansionKey(request: request, badges: network?.badges, dark: colorScheme == .dark,
+                               region: detailRegion.code, linesReady: detectedLines != nil)
+        let ready = expansion?.key == key
+        let current = enabled && ready ? expansion : nil
+        let expanded = current?.visits ?? []
         let visits = expanded.isEmpty ? recorded.visits : expanded
         let overnight = recorded.overnight
-        let intervals = expanded.isEmpty ? recorded.intervals :
-            TripTimelineStyle(train: train, region: detailRegion.code, badges: network?.badges,
-                              dark: colorScheme == .dark).intervals(lineSequence, visits: visits)
+        let intervals = expanded.isEmpty ? recorded.intervals : current?.intervals ?? recorded.intervals
         return LazyVStack(alignment: .leading, spacing: 0) {
             Text(localization.countryText("sec.stops", fallback: "Stops"))
                 .railText(.cardTitle)
@@ -561,14 +573,18 @@ struct RideDetailContent: View {
             ))
             .disabled(train.requiresRouteConfirmation || pendingConfirmationIDs.contains(train.id))
             .accessibilityIdentifier("rideDetailAutoPasses")
-            .task(id: enabled ? request : nil) {
+            .task(id: enabled ? key : nil) {
                 guard enabled, !ready else { return }
-                let train = train, badges = network?.badges
+                let train = train, sequence = detectedLines
+                let badges = key.badges, region = key.region, dark = key.dark
                 let worker = Task.detached(priority: .userInitiated) {
-                    RailPackStore.shared.timelineVisits(for: train, badges: badges)
+                    let rows = RailPackStore.shared.timelineVisits(for: train, badges: badges)
+                    let intervals = TripTimelineStyle(train: train, region: region, badges: badges, dark: dark)
+                        .intervals(sequence ?? RiddenLineSequence(train: train), visits: rows.visits)
+                    return (rows.visits, intervals, rows.partial)
                 }
                 let rows = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-                if !Task.isCancelled { expansion = (request, rows.visits, rows.partial) }
+                if !Task.isCancelled { expansion = (key, rows.0, rows.1, rows.2) }
             }
             .padding(.vertical, RailSpacing.s8)
             if enabled {

@@ -38,8 +38,7 @@ struct RouteLogoSquare: View {
     /// The loaded packages, which is where a journey's mark comes from.
     ///
     /// Optional for the same reason `DataManagerView` declares it optional: a
-    /// preview installs no store, and a badge that cannot be looked up falls
-    /// back to the operator rule rather than to nothing.
+    /// preview installs no store. The tile then draws its colour and glyph.
     @Environment(RailNetworkStore.self) private var network: RailNetworkStore?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -59,12 +58,12 @@ struct RouteLogoSquare: View {
 
     private var mark: (path: String?, glyph: String?) {
         guard let train else { return (explicitPath, systemImage) }
-        if let network {
-            let logo = network.logo(for: train)
-            return (logo.path, logo.glyph)
-        }
-        return (JourneyBranding.logoPath(of: train, in: nil),
-                TrainServiceBranding.isLimitedExpress(train) ? "train.side.front.car" : "tram.fill")
+        // One resolver: the store's cached, off-main lookup. Without a store
+        // (a preview) the tile shows its colour and the default glyph rather
+        // than repeating the catalog scan synchronously in `body`.
+        guard let network else { return (nil, "tram.fill") }
+        let logo = network.logo(for: train)
+        return (logo.path, logo.glyph)
     }
 
     /// The proportion the old 52-point tile used (36 of 52), kept as a ratio
