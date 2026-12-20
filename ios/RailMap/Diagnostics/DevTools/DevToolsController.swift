@@ -175,6 +175,15 @@ final class DevToolsController {
     }
 
     #if targetEnvironment(macCatalyst)
+    func viewportResized(in view: UIView) {
+        guard isVisible, let scene = view.window?.windowScene, window?.windowScene === scene else { return }
+        // Wait for the scene coordinate space to catch up with the map layout.
+        DispatchQueue.main.async { [weak self, weak scene] in
+            guard let self, let scene, self.window?.windowScene === scene, self.isVisible else { return }
+            self.layout(animated: false)
+        }
+    }
+
     func obstruction(in view: UIView) -> CGRect? {
         guard isExpanded, let window, !window.isHidden, let host = view.window,
               host.windowScene === window.windowScene else { return nil }
@@ -243,8 +252,7 @@ final class DevToolsController {
     }
 }
 
-/// Re-places the ball after a rotation. (On Mac Catalyst a window resize keeps
-/// the ball's last frame until the next drag or scene activation.)
+/// Re-places the ball after a rotation. Catalyst also reports map viewport resizes.
 final class DevToolsHostingController: UIHostingController<DevToolsRootView> {
     var onSizeChange: (() -> Void)?
 

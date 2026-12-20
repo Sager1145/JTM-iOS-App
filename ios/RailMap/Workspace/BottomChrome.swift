@@ -61,7 +61,18 @@ struct BottomChromeMetrics: Equatable {
     var tripMinimum: CGFloat? = nil
     /// Keep the source row stationary until the first drag from a half-height list.
     var keepsTripSourceHeight = false
-    private var listHeight: CGFloat { max(Self.minimumCompact + 1, screenHeight * Self.mediumFraction + 8) }
+    private var listHeight: CGFloat {
+        let half = max(Self.minimumCompact + 1, screenHeight * Self.mediumFraction + 8)
+        #if targetEnvironment(macCatalyst)
+        // In a tiled Mac window half the available height can be consumed
+        // entirely by the header, search field and tab bar. Reserve space for
+        // search, a day heading and a complete journey row at the middle stop.
+        let readingFloor = compactRow + 4 * WorkspaceMenuMetrics.touchSide
+        return min(screenHeight, max(half, readingFloor))
+        #else
+        return half
+        #endif
+    }
     var hasTripSourceStop: Bool {
         keepsTripSourceHeight && (tripMinimum ?? listHeight) < listHeight - 1
     }
@@ -155,6 +166,9 @@ struct BottomChromeMetrics: Equatable {
     var stages: [SheetStage] {
         if hasTripSourceStop { return [.compact, .medium, .expanded] }
         if tripMinimum != nil { return [.medium, .expanded] }
+        #if targetEnvironment(macCatalyst)
+        if medium >= screenHeight { return minimumStage == .medium ? [.expanded] : [.compact, .expanded] }
+        #endif
         if minimumStage == .medium { return isAccessibilitySize ? [.expanded] : [.medium, .expanded] }
         return isAccessibilitySize ? [.compact, .expanded] : [.compact, .medium, .expanded]
     }

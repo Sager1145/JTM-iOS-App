@@ -458,6 +458,52 @@ final class RailMapUITests: XCTestCase {
     }
 
     #if targetEnvironment(macCatalyst)
+    func testMacTripActionsAndReturnToHistory() throws {
+        let app = launch(tab: "history", stage: "expanded", sample: "train-store",
+                         launchArguments: ["-AppleLanguages", "(en)", "-interface-language", "en"])
+        let id = "journey_A9554752F257CDA52831A6C0EED248AF"
+        let row = element("journeyRow-" + id, in: app)
+        let close = element("journeyBackToList", in: app)
+        let groups = element("rideGroups", in: app)
+        let edit = element("journeyMenuEdit", in: app)
+        let cancel = app.buttons["Cancel"].firstMatch
+        for cycle in 0..<2 {
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 30))
+            row.click()
+            XCTAssertTrue(close.waitForExistence(timeout: 10))
+            XCTAssertTrue(groups.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(edit.isHittable)
+            XCTAssertEqual(groups.frame.midY, edit.frame.midY, accuracy: 3)
+            XCTAssertGreaterThan(groups.frame.midX, edit.frame.midX)
+            if cycle == 0 {
+                groups.click()
+                XCTAssertTrue(element("createJourneyGroup", in: app).waitForExistence(timeout: 10))
+                XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+                cancel.click()
+                XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 10))
+                edit.click()
+                for key in ["newTripOrigin", "newTripDestination"] {
+                    let endpoint = element(key, in: app)
+                    XCTAssertTrue(endpoint.waitForExistence(timeout: 15))
+                    XCTAssertFalse(endpoint.label.contains("Choose station"), endpoint.label)
+                    XCTAssertFalse(endpoint.label.isEmpty)
+                }
+                XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+                cancel.click()
+                XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            }
+            let header = element("selectedJourney-" + id, in: app)
+            XCTAssertTrue(header.waitForExistence(timeout: 10))
+            dragHeader(header, by: 280)
+            XCTAssertTrue(close.isHittable)
+            XCTAssertFalse(element("newTripForm", in: app).exists)
+            close.click()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertFalse(element("newTripForm", in: app).exists)
+        }
+    }
+
     func testMacMenuToggleKeepsOrdinaryTitleStable() throws {
         try assertRepeatedHeaderDrags(isDocked: true)
     }

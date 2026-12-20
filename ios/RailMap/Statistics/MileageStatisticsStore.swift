@@ -836,6 +836,19 @@ final class MileageStatisticsStore {
 }
 
 extension MileageStatisticsStore {
+    /// The renderer and mileage breakdown must agree on private/JR, subway,
+    /// and high-speed lines even when their names are localized for display.
+    nonisolated static func mapCategories(for entry: RailPackStore.Entry) -> [Int32: String] {
+        var result = [Int32: String]()
+        for (id, number) in entry.pack.allLineIDs() where result[number] == nil {
+            let parts = PackTextSimilarity.parseLineKey(id)
+            let mask = PackStatisticsEngine.classifyMask(country: entry.country, op: parts.operatorToken,
+                                                         lineName: parts.name.isEmpty ? id : parts.name)
+            result[number] = Statistics.filterCategoryForMask(mask, country: entry.country)
+        }
+        return result
+    }
+
     func recordTicketContent(
         trains: [Train], localization: AppLocalization
     ) -> (displays: [TicketDisplay], fields: [TicketField], span: String?,
@@ -966,7 +979,7 @@ private enum PackStatisticsEngine {
         "筑豊電気鉄道", "京福電気鉄道",
     ]
 
-    private static func classifyMask(country: String, op: String, lineName: String) -> Int {
+    fileprivate static func classifyMask(country: String, op: String, lineName: String) -> Int {
         switch country {
         case "tw":
             if lineName.contains("高鐵") || op.contains("高鐵") || op.contains("高速鐵路") { return Statistics.maskHSR }

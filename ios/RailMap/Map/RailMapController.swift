@@ -478,6 +478,26 @@ final class RailMapController {
             camera, animated: RailMotion.cameraAnimated(reduceMotion: reduceMotion))
     }
 
+    // New-trip previews can jump between countries. Discard returns to the
+    // map the reader left, unless they have since moved it themselves.
+    struct DraftCamera {
+        fileprivate let camera: MKMapCamera
+        fileprivate let moves: Int
+    }
+
+    func captureDraftCamera() -> DraftCamera? {
+        guard let mapView, mapView.userTrackingMode == .none, isMapReady,
+              let camera = mapView.camera.copy() as? MKMapCamera else { return nil }
+        return DraftCamera(camera: camera, moves: readerCameraMoves)
+    }
+
+    func restoreDraftCamera(_ saved: DraftCamera) {
+        guard let mapView, mapView.userTrackingMode == .none,
+              readerCameraMoves == saved.moves else { return }
+        claimCamera()
+        mapView.setCamera(saved.camera, animated: RailMotion.cameraAnimated(reduceMotion: reduceMotion))
+    }
+
     /// Turn the map back to north, keeping the centre and zoom.
     func resetNorth() {
         guard let mapView else { return }

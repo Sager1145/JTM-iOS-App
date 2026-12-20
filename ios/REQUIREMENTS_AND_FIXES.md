@@ -373,3 +373,17 @@ above are from the simulator. The app was left unopened on the phone.
   simulator had station projection errors under 0.001 pt. iPad needed one
   retry for pacing. Peak gaps were 48.0 ms on iPhone and 102.0 ms on iPad.
   These comparisons check settled coordinates, not every presented pixel.
+
+### 2026-12-20 · Mac motion QA follow-up
+
+- Keep Groups beside Edit, return from editing to the selected trip and
+  prevent background Add commands while the trip is open. Preserve recorded
+  station names during catalog loading. Discarding a new draft restores the
+  previous camera unless the reader moved it.
+- Reserve list space in short windows, reposition draft endpoint labels
+  before placing stops and apply railway categories to drawing and hit tests.
+  Reuse compatible journey previews while a new export crop renders.
+- With 201 sample journeys, discarding Taipei → Banqiao restored Osaka at
+  the original zoom with unchanged journeys. The Sakai probe returned
+  3 → 0 → 3 journeys as private railways were toggled off and on.
+  A pointer regression covers Groups, Edit, Cancel, drag and X twice.

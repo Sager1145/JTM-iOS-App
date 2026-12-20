@@ -303,9 +303,19 @@ struct ShareComposer: View {
         .onChange(of: showLineNames) { updateJourney() }
         .task(id: previewKey) {
             let key = previewKey
-            displayedKey = nil
-            mapImage = nil
+            // Keep a compatible route visible during an aspect change. The
+            // previous key remains distinct so export waits for the new crop.
+            if !key.canReuseMap(from: displayedKey) {
+                displayedKey = nil
+                mapImage = nil
+            }
             guard showsMap, preparedKey == routeKey else { return }
+            if key.routes?.scope == .journey, let recent = Self.recentJourneyMap,
+               recent.owner === riddenRoutes, key.canReuseMap(from: recent.key) {
+                mapImage = recent.image
+                displayedKey = recent.key
+                if key == recent.key { return }
+            }
             let layout = scope == .list ? JourneyPoster(
                 geometry: geometry, badges: network.badges, dark: look == .dark,
                 localization: localization, stationNames: stationNames) : nil
@@ -321,6 +331,9 @@ struct ShareComposer: View {
             renderedPoster = layout
             mapImage = image
             displayedKey = key
+            if key.routes?.scope == .journey, let image {
+                Self.recentJourneyMap = RecentMap(owner: riddenRoutes, key: key, image: image)
+            }
         }
         #if !targetEnvironment(macCatalyst)
         .sheet(item: $sharedFile) { file in
@@ -403,8 +416,21 @@ struct ShareComposer: View {
         let naming: StationNamingGeneration
         let stationNames: ShareStationNames
         let badges: RouteBadgeIndex?
+
+        func canReuseMap(from other: Self?) -> Bool {
+            guard let other, routes?.scope == .journey else { return false }
+            return routes == other.routes && network == other.network && look == other.look
+                && naming == other.naming && stationNames == other.stationNames
+        }
     }
 
+    // Bound reuse to a single journey snapshot. No multi-journey reports.
+    private struct RecentMap {
+        weak var owner: RiddenRouteStore?
+        let key: PreviewKey
+        let image: UIImage
+    }
+    @MainActor private static var recentJourneyMap: RecentMap?
     @State private var displayedKey: PreviewKey?
     private var previewKey: PreviewKey {
         PreviewKey(routes: preparedKey, aspect: aspect, look: look,

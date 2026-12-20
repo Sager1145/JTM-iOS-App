@@ -20,12 +20,9 @@ struct WorkspaceJourneyMenu: View {
     @State private var saveFailureDetail: String?
     #if os(iOS) && !targetEnvironment(macCatalyst)
     @Namespace private var groupOrigin
+    #endif
     @State private var showsGroups = false
     private var groupAction: (() -> Void)? { { showsGroups = true } }
-    #else
-    private var groupAction: (() -> Void)? { nil }
-    private var showsGroups: Bool { false }
-    #endif
     @State private var showsDetails = false
     @State private var cardMorph = PanelMorph()
     @State private var menuMeasurements = MenuMeasurements()
@@ -192,21 +189,25 @@ struct WorkspaceJourneyMenu: View {
                         updated.journeyGroups = groups
                         _ = save(updated)
                     }, atMinimum: atActionStop)
-                    #if os(iOS) && !targetEnvironment(macCatalyst)
-                    // Keep the covered card out of the iPad accessibility
-                    // hierarchy until the assignment sheet has closed.
                     .accessibilityHidden(showsGroups)
+                    #if os(iOS) && !targetEnvironment(macCatalyst)
                     .environment(\.groupOrigin, groupOrigin)
+                    #endif
                     .sheet(isPresented: $showsGroups) {
                         JourneyGroupAssignmentView(
                             train: train, groups: itineraries.orderedJourneyGroups,
                             editing: JourneyEditing(itineraries: itineraries, library: library))
+                            // Catalyst may host this sheet outside the trip's environment.
+                            .environment(localization)
+                            .environment(presentationHost)
+                            .environment(itineraries)
+                            #if os(iOS) && !targetEnvironment(macCatalyst)
                             .groupArrival(in: groupOrigin, reduced: reduceMotion)
+                            #endif
                             .environment(\.closePanelSurface, PanelCloseAction(key: "groups-" + train.id) {
                                 showsGroups = false
                             })
                     }
-                    #endif
                     .tripNotesPresentation(
                         flow: tripNoteFlow, host: host, train: train,
                         trains: itineraries.loaded?.trains ?? [],

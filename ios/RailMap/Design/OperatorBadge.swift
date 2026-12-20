@@ -20,6 +20,7 @@ enum OperatorBadge {
 
     @Observable fileprivate final class Entry {
         var artwork: Artwork?
+        var loading = true
     }
 
     private static let cache: NSCache<NSString, Entry> = {
@@ -39,6 +40,7 @@ enum OperatorBadge {
             let result = await Task.detached(priority: .userInitiated) {
                 load(path)
             }.value
+            entry.loading = false
             guard let result else { return }
             entry.artwork = result
             if cache.object(forKey: key) === entry, let cg = result.image.cgImage {
@@ -48,7 +50,12 @@ enum OperatorBadge {
         return entry.artwork
     }
 
-    /// A web path    /// A web path — `/rail/logos/<id>.png` — resolved in the bundle.
+    static func isLoading(_ path: String?) -> Bool {
+        guard let path else { return false }
+        return cache.object(forKey: path as NSString)?.loading == true
+    }
+
+    /// A web path — `/rail/logos/<id>.png` — resolved in the bundle.
     ///
     /// The ported rule returns the path the JavaScript hands to an `<img>`, so
     /// the leading slash is stripped and the rest used as-is. Keeping the web's

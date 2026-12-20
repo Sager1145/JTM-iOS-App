@@ -65,6 +65,12 @@ private struct WorkspacePanelViewport<Content: View>: View {
                     height: geometry.size.height,
                     alignment: .top)
                 .modifier(clearance)
+                #if targetEnvironment(macCatalyst)
+                // A native list can retain its previous intrinsic size for
+                // one layout pass as the window tiles or exits tiling.
+                .clipped()
+                .contentShape(.interaction, Rectangle())
+                #endif
                 .railViewportHits()
                 // The glass bar is transparent. Fade the mounted page in
                 // over the first fifth of the drag so the collapsed sheet

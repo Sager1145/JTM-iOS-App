@@ -1134,6 +1134,15 @@ final class TripDraftModel {
         return chosen
     }
 
+    /// Keep recorded names visible while the catalog loads and for retired
+    /// station codes. These stops are display-only, never planner inputs.
+    func recordedEndpoint(departure: Bool) -> Stop? {
+        guard showsRecordRoute, draft.stops.count >= 2,
+              let stop = departure ? draft.stops.first : draft.stops.last,
+              !stop.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return stop
+    }
+
     /// Finds the saved journey's end stations in the catalog. The saved
     /// stops stay the route until the reader picks another station or via.
     func seedStations(from catalog: EditorCatalog) {

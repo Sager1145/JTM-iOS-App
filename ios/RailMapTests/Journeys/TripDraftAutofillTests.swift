@@ -290,6 +290,39 @@ struct TripDraftAutofillTests {
         #expect(train.stops.allSatisfy { $0.actualDeparture == nil && $0.actualArrival == nil })
     }
 
+    @Test func recordedEndpointsSurviveMissingCatalog() {
+        var train = StoreOperations.createBlankTrain(country: "jp")
+        train.region = "jp"
+        train.date = "2026-07-03"
+        train.stops = [
+            Stop(name: "新大阪", departure: "17:18", stopType: "origin"),
+            Stop(name: "三島", arrival: "20:22", stopType: "destination"),
+        ]
+        let model = TripDraftModel(train: train, isNew: false)
+        #expect(model.catalog == nil)
+        #expect(model.recordedEndpoint(departure: true)?.name == "新大阪")
+        #expect(model.recordedEndpoint(departure: false)?.name == "三島")
+        #expect(!model.isDirty(original: train))
+        #expect(model.draft.stops == train.stops)
+        model.draft.stops[1].name = "  "
+        #expect(model.saveBlocker == .chooseDestination)
+        model.commit(confirmedRemoval: false, original: train, existingIDs: []) { _ in
+            Issue.record("An unresolved blank station reached persistence")
+        }
+    }
+
+    @Test func confirmingDisplayedDepartureDayKeepsBothClocks() {
+        let model = newDraft()
+        let departure = model.departure
+        let arrival = model.arrival
+        #expect(!model.dateChosen)
+        model.setDay(departure, isDeparture: true)
+        #expect(model.dateChosen)
+        #expect(model.dayString(model.departure) == model.dayString(departure))
+        #expect(model.clock(model.departure, extraDays: 0) == model.clock(departure, extraDays: 0))
+        #expect(model.arrival == arrival)
+    }
+
     @Test func aSavedTripOpensWithItsActualTimes() {
         var train = StoreOperations.createBlankTrain(country: "jp")
         train.region = "jp"

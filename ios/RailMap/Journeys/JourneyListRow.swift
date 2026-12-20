@@ -167,6 +167,7 @@ struct JourneyListRow: View {
                 train: train,
                 groups: editing.itineraries.orderedJourneyGroups,
                 editing: editing)
+                .environment(localization)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive, action: { [perform = confirmDelete] in RailTrace.mark("Button"); perform() }) {

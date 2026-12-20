@@ -4,6 +4,20 @@ import Testing
 
 @MainActor
 struct TripDetentTests {
+    #if targetEnvironment(macCatalyst)
+    @Test func quarterWindowKeepsAReadableListAndDistinctStops() {
+        let tiled = BottomChromeMetrics(screenHeight: 470, compactRow: 132)
+        #expect(tiled.medium >= 132 + 4 * WorkspaceMenuMetrics.touchSide)
+        #expect(tiled.medium < tiled.screenHeight)
+        #expect(tiled.stages == [.compact, .medium, .expanded])
+        let short = BottomChromeMetrics(screenHeight: 260, compactRow: 132)
+        #expect(short.medium == short.screenHeight)
+        #expect(short.stages == [.compact, .expanded])
+        #expect(short.available(.medium) == .expanded)
+        let trip = BottomChromeMetrics(screenHeight: 470, compactRow: 132, tripMinimum: 245)
+        #expect(trip.medium == 245)
+    }
+    #endif
 
     @Test func fractionalTripMinimumIsPreserved() {
         let measured: CGFloat = 247.33

@@ -11,6 +11,25 @@ import TransitCore
 @MainActor
 @Suite(.serialized)
 struct SystemTripsMetalCompileTests {
+    @Test func draftPinsAvoidClippedEndpointsAndSuppressCrowdedStops() throws {
+        let area = CGRect(x: 10, y: 24, width: 224, height: 86)
+        let size = CGSize(width: 110, height: 80)
+        let origin = CGPoint(x: area.midX, y: area.minY + 1)
+        let destination = CGPoint(x: area.midX + 2, y: area.minY + 2)
+        let frames = DraftStopAnnotationView.placements(
+            [(origin, size, true), (destination, size, true), (origin, size, false)], in: area)
+        let first = try #require(frames[0])
+        let last = try #require(frames[1])
+        #expect(area.contains(first))
+        #expect(area.contains(last))
+        #expect(!first.intersects(last))
+        #expect(frames[2] == nil)
+        let tall = CGRect(x: 10, y: 24, width: 140, height: 300)
+        let expanded = DraftStopAnnotationView.placements(
+            [(origin, size, true), (destination, size, true), (origin, size, false)], in: tall)
+        #expect(expanded.compactMap { $0 }.count == 3)
+    }
+
     @Test func rejectsOldRailDrawableAfterResize() throws {
         let view = MTKView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         view.isPaused = true

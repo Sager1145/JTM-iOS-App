@@ -144,6 +144,7 @@ struct RailWorkspaceView: View {
     }
     /// The journey editor lives in the resident sheet, not a second presentation.
     @State private var journeyEditor: JourneyEditorLaunch?
+    @State private var preDraftCamera: RailMapController.DraftCamera?
     #if targetEnvironment(macCatalyst)
     private struct EditorReturnCard {
         let sheet: WorkspaceSheet
@@ -1150,10 +1151,8 @@ struct RailWorkspaceView: View {
                 WorkspaceJourneyMenu(
                     trainID: id, itineraries: itineraries, library: library, controller: controller,
                     host: host, panelAtMinimum: stageSelection != .expanded, onClose: {
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
                         // A pending save may rename the train before persistence answers.
                         guard journeyEditor == nil else { return }
-                        #endif
                         closeSurface(presented)
                     },
                     previewGroup: groupPreview?.groupID.flatMap { id in
@@ -1368,11 +1367,9 @@ struct RailWorkspaceView: View {
     /// and the tabs stay mounted underneath, hidden and inert, so the list
     /// keeps its scroll position for when it closes.
     @ViewBuilder private func workspaceTabs(panelSheet: WorkspaceSheet? = nil) -> some View {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // Keep the originating card and its source row mounted while editing.
+        // A cancelled edit returns to the exact same dock and list position.
         let editingCard = panelSheet != nil && journeyEditor != nil
-        #else
-        let editingCard = false
-        #endif
         if let launch = journeyEditor, !editingCard {
             ArrivingJourneyCard(reduceMotion: reduceMotion) {
                 journeyEditorPage(launch)
@@ -1441,14 +1438,12 @@ struct RailWorkspaceView: View {
             }
             .background { TripFlightAnchor.Probe(anchor: tripPanelAnchor) }
             .coordinateSpace(name: TripFlightSpace.panel)
-            #if os(iOS) && !targetEnvironment(macCatalyst)
             .residentLayer(isTop: !editingCard)
             .overlay {
                 if editingCard, let launch = journeyEditor {
                     journeyEditorPage(launch).id(launch.id).railLevel(.presentation)
                 }
             }
-            #endif
         }
     }
 
@@ -1533,6 +1528,7 @@ struct RailWorkspaceView: View {
     }
 
     private func presentJourneyEditor(_ launch: JourneyEditorLaunch) {
+        preDraftCamera = launch.isNew ? controller.captureDraftCamera() : nil
         addTripMenuPresented = false
         let returningToCard: Bool
         if case .detail(let id, _) = panelSheet {
@@ -1582,7 +1578,9 @@ struct RailWorkspaceView: View {
         if let entry = current?.entries.first(where: { $0.id == id }) { current?.choose(entry.index) }
     }
 
-    private func closeJourneyEditor() {
+    private func closeJourneyEditor(saved: Bool = false) {
+        let restore = !saved && !controller.draftMap.pins.isEmpty ? preDraftCamera : nil
+        preDraftCamera = nil
         #if targetEnvironment(macCatalyst)
         editorReturnCard = nil
         #endif
@@ -1597,6 +1595,7 @@ struct RailWorkspaceView: View {
         journeySaveAttemptID = nil
         journeySaveFailureDetail = nil
         journeyEditor = nil
+        if let restore { controller.restoreDraftCamera(restore) }
     }
 
     private func commitJourneyEditor(_ train: Train, launch: JourneyEditorLaunch) {
@@ -1643,7 +1642,7 @@ struct RailWorkspaceView: View {
                 sheet = .detail(savedID)
             }
             if launch.isNew { signal(.saved) }
-            closeJourneyEditor()
+            closeJourneyEditor(saved: true)
         }
     }
 
@@ -2583,7 +2582,18 @@ struct RailWorkspaceView: View {
 
     /// The tab bar's value; `tabSelection` and `selection` are kept in step
     /// by the two `onChange` handlers on the workspace root.
-    private var workspaceTabSelection: Binding<WorkspaceTab> { $tabSelection }
+    private var workspaceTabSelection: Binding<WorkspaceTab> {
+        #if targetEnvironment(macCatalyst)
+        // Catalyst can forward native tab selection while a SwiftUI overlay
+        // covers the bar. Never let a release under the card trigger Add.
+        Binding(get: { tabSelection }, set: { tab in
+            guard sheet == nil, journeyEditor == nil else { return }
+            tabSelection = tab
+        })
+        #else
+        $tabSelection
+        #endif
+    }
 
     /// The page each tab shows. Only the selected list can be searching; the
     /// other list shows itself.
@@ -2709,7 +2719,7 @@ struct RailWorkspaceView: View {
     /// The tab bar's Add trip button. Its menu is the one home for adding
     /// trips; the empty state and ⌘N are its shortcuts.
     private func presentAddTrip() {
-        guard journeyEditor == nil else { return }
+        guard journeyEditor == nil, sheet?.surfaceKind != .tripCard else { return }
         importFlow.destination = JourneyGroupDestination()
         searchFocused = false
         sidebarMenuHidden = false
@@ -2997,6 +3007,9 @@ struct RailWorkspaceView: View {
     /// own fields. Workspace ⌘N / ⌘F would land underneath them.
     private var presentedEditorOwnsShortcuts: Bool {
         if journeyEditor != nil || dialog != nil || tripUtility != nil { return true }
+        #if targetEnvironment(macCatalyst)
+        if case .detail = sheet { return true }
+        #endif
         switch sheet {
         case .importData, .transferGuide:
             return true
@@ -3632,7 +3645,9 @@ struct RailWorkspaceView: View {
             // one home for every way of adding trips.
             presentAddTrip()
         case .locate:
-            journeyMenuSelection = nil
+            // Fitting the open card is not a new selection. X still owes
+            // the list its pre-card selection, including no highlight.
+            if journeyMenuSelection?.owner != train?.id { journeyMenuSelection = nil }
             if let train { itineraries.selectedTrainID = train.id }
             if let id = train?.id ?? itineraries.selectedTrainID {
                 controller.requestAutoFocus(.journey(id), enabled: true)
@@ -4154,6 +4169,9 @@ struct RailWorkspaceView: View {
     /// The tap rules of ``WorkspaceSurfacePolicy/mapTapAnswer`` with this
     /// workspace's state.
     private func mapTapAnswer(_ tap: MapTapKind) -> MapTapCardAnswer {
+        // Route comparison is handled before this gate. Ordinary trip taps
+        // must not install a picker or card over an unfinished draft.
+        if journeyEditor != nil { return .blocked }
         if case .detail = sheet { return .blocked }
         return WorkspaceSurfacePolicy.mapTapAnswer(
             tap, cardHost: sheet.map(surfaceHost(of:)), leaseHeld: journeyMenuOwnsSelection,
@@ -4168,6 +4186,7 @@ struct RailWorkspaceView: View {
     }
 
     private func pick(_ train: Train, from row: TripRowMeasurements? = nil, fromMap: Bool = false) {
+        guard journeyEditor == nil else { return }
         #if DEBUG
         RailEvents.record(.trip, "selected")
         #endif

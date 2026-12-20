@@ -170,6 +170,14 @@ struct StatisticsDashboardContent: View {
                             .passportCard(.feature)
                             .accessibilityHidden(updating)
                             .accessibilityIdentifier("statisticsTicket")
+                    } else if !loaded.trains.isEmpty, statistics.failureMessage == nil {
+                        // Reserve the ticket while the first report is calculated.
+                        // The progress indicator still waits for the normal delay.
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(.quaternary)
+                            .frame(height: 132)
+                            .accessibilityLabel(localization.text("ios.stats.calculating"))
+                            .accessibilityIdentifier("statisticsPendingTicket")
                     }
                     if !loaded.trains.isEmpty, let daily = statistics.view?.daily {
                         dailyTicket(daily, trains: loaded.trains)

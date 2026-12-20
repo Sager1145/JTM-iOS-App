@@ -102,6 +102,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         let store: PackTileStore
         /// Shared region `.trippack` + `PackTripSolver` owned by `RailPackStore.shared`.
         let tripEntry: RailPackStore.Entry?
+        let categoryByLine: [Int32: String]
         /// Cached `.railpack` z15 bridge closing physical N02 section breaks along All-Lines tracks.
         let trackBridge: TripTrackBridge
         var tripPack: TripPack? { tripEntry?.pack }
@@ -110,6 +111,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             self.name = name
             self.store = store
             self.tripEntry = tripEntry
+            self.categoryByLine = tripEntry.map { MileageStatisticsStore.mapCategories(for: $0) } ?? [:]
             self.trackBridge = TripTrackBridge(store: store)
         }
     }
@@ -271,13 +273,36 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         return MKMapRect(x: b.minX, y: b.minY, width: max(b.width, 1), height: max(b.height, 1))
     }
 
+    // Use the dominant distance of a compiled ride, as in riddenFeatureCategory.
+    // Keep a selected ride and unclassified records available for inspection.
+    private func visible(_ trip: CompiledTrip, id: String, in slot: PackSlot) -> Bool {
+        let categories = tripLabelLayers.categories
+        guard categories.anyHidden, id != tripSelectedTrainID else { return true }
+        var lengths = [String: Int64]()
+        for ref in trip.refs {
+            guard let category = slot.categoryByLine[ref.n02Line] else { continue }
+            lengths[category, default: 0] += abs(Int64(ref.endCm) - Int64(ref.startCm))
+        }
+        var best: String?
+        var longest: Int64 = 0
+        for key in ["hsr", "metro", "jr", "priv"] {
+            if let length = lengths[key], length > longest {
+                best = key
+                longest = length
+            }
+        }
+        return best.map { categories[$0] } ?? true
+    }
+
     /// An editor preview or replacement import can reuse an ID across regions.
     /// Never interpret the old route's track ordinals against the new pack.
     private func currentGeometry(for input: RiddenRouteStore.PackInput) -> (CompiledTrip, TripPack)? {
-        guard let packEntry = entry(for: input),
+        guard let slot = packSlots.first(where: { $0.name == RailPackStore.stem(for: input.country) }),
+              let packEntry = slot.tripEntry,
               let cached = compiledCache[input.trainID],
               cached.signature == packEntry.packFingerprint(trainFingerprint: input.fingerprint),
-              case .trip(let trip)? = cached.outcome else { return nil }
+              case .trip(let trip)? = cached.outcome,
+              visible(trip, id: input.trainID, in: slot) else { return nil }
         return (trip, packEntry.pack)
     }
 
@@ -427,7 +452,18 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     }
     var tripLabelLayers = MapLayers() {
         didSet {
-            if mobileTripLabels, oldValue != tripLabelLayers {
+            if oldValue.categories != tripLabelLayers.categories {
+                // A layer toggle changes visibility only. Retain all compiled
+                // geometry and invalidate the published mesh and its sources.
+                bumpTripEpoch()
+                inFlightTripKey = nil
+                tripSetRevision &+= 1
+                renderer?.resetZoomTransition()
+                renderer?.tripMesh = nil
+                lastTripMeshKey = nil
+                overlayDirty = true
+                resume()
+            } else if mobileTripLabels, oldValue != tripLabelLayers {
                 invalidateTripLabels()
                 resume()
             }
@@ -997,7 +1033,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         }
         // Selection is a hard visibility boundary, even if the replacement
         // inputs are still being prepared. Never composite the previous mesh.
-        if mobileTripLabels, tripSelectedTrainID != selectedTrainID {
+        if tripSelectedTrainID != selectedTrainID, mobileTripLabels || tripLabelLayers.categories.anyHidden || tripSelectedTrainID != nil {
             renderer?.resetZoomTransition()
             renderer?.tripMesh = nil
             bumpTripEpoch()
@@ -1005,6 +1041,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             inFlightTripKey = nil
             tripInputs = []
             tripInputsSignature = 0
+            overlayDirty = true
             tripSelectedTrainID = selectedTrainID
             tripSetRevision &+= 1
             resume()
@@ -1270,6 +1307,10 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             setHasher.combine(fingerprint)
             guard let cached = compiledCache[input.trainID], cached.signature == fingerprint else {
                 hasStale = true
+                setHasher.combine(false)
+                continue
+            }
+            if case .trip(let trip)? = cached.outcome, !visible(trip, id: input.trainID, in: slot) {
                 setHasher.combine(false)
                 continue
             }

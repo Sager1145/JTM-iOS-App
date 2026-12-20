@@ -122,6 +122,7 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
             stationButton(
                 title: text("from", fallback: "From"),
                 station: model.origin,
+                recorded: model.recordedEndpoint(departure: true),
                 line: endpointLine(departure: true),
                 source: model.filledBy[.origin],
                 identifier: "newTripOrigin") { model.picking = .origin }
@@ -137,6 +138,7 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
             stationButton(
                 title: text("to", fallback: "To"),
                 station: model.destination,
+                recorded: model.recordedEndpoint(departure: false),
                 line: endpointLine(departure: false),
                 source: model.filledBy[.destination],
                 identifier: "newTripDestination") { model.picking = .destination }
@@ -256,12 +258,19 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
     private func stationButton(
         title: String,
         station: CatalogStation?,
+        recorded: Stop?,
         line: CatalogLine?,
         source: TripDraftModel.FillSource? = nil,
         identifier: String,
         choose: @escaping () -> Void
     ) -> some View {
-        Button(action: { [perform = choose] in RailTrace.mark("Button"); perform() }) {
+        let savedTitle = station == nil ? recorded.map { stop in
+            BracketedStationText.title(
+                officialName: stop.name,
+                localizedTitle: localization.stationName(stop.name, code: stop.n02StationCode, region: model.region),
+                regionCode: model.region.code, localization: localization)
+        } : nil
+        return Button(action: { [perform = choose] in RailTrace.mark("Button"); perform() }) {
             HStack(spacing: RailSpacing.s12) {
                 marker(identifier == "newTripOrigin" ? .origin : .destination)
                 VStack(alignment: .leading, spacing: 3) {
@@ -271,9 +280,9 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
                             .foregroundStyle(.secondary)
                         FillSourceBadge(source: source)
                     }
-                    Text(stationTitle(station))
+                    Text(savedTitle ?? stationTitle(station))
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(station == nil ? Color.primary.opacity(0.72) : Color.primary)
+                        .foregroundStyle(station == nil && savedTitle == nil ? Color.primary.opacity(0.72) : Color.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     if showsInsertions, let station, let subtitle = stationSubtitle(station, line: line, includeCountryCode: displaySettings?.showStationCountryCode ?? false) {
                         Text(subtitle)
@@ -292,7 +301,7 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
         .disabled(model.catalog == nil)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(stationAccessibility(title: title, station: station, line: line))
+        .accessibilityLabel(savedTitle.map { title + "，" + $0 } ?? stationAccessibility(title: title, station: station, line: line))
         .accessibilityIdentifier(identifier)
         .contextMenu {
             if let station {

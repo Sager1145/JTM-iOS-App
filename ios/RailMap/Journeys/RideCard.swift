@@ -119,7 +119,6 @@ struct RideCard: View {
     var openGroups: (() -> Void)? = nil
     var changeMemberships: (([JourneyGroup]) -> Void)?
     var atMinimum = false
-    @Environment(ItineraryStore.self) private var itineraries: ItineraryStore?
 
     @Environment(AppLocalization.self) private var localization
     @Environment(DisplaySettings.self) private var display: DisplaySettings?
@@ -282,51 +281,19 @@ struct RideCard: View {
                                 }
 
                                 #if !os(iOS) || targetEnvironment(macCatalyst)
-                                if let itineraries, let changeMemberships {
-                                    if let previewGroup {
-                                        let member = train.belongs(to: previewGroup.id)
-                                        Button {
-                                            RailTrace.mark("Button")
-                                            toggleMembership(previewGroup, update: changeMemberships)
-                                        } label: {
-                                            Label(localization.text(
-                                                member ? "ios.journeyGroup.removeNamed" : "ios.journeyGroup.addNamed",
-                                                params: ["group": .string(previewGroup.name)]),
-                                                  systemImage: member ? "minus.circle" : "plus.circle")
-                                        }
-                                        .buttonStyle(.railSecondary)
-                                        .accessibilityIdentifier("groupPreviewToggle")
-                                        .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
-                                    }
-                                    Menu {
-                                        ForEach(itineraries.orderedJourneyGroups) { group in
-                                            let member = train.belongs(to: group.id)
-                                            Button {
-                                                RailTrace.mark("Button")
-                                                toggleMembership(group, update: changeMemberships)
-                                            } label: {
-                                                Label(group.name, systemImage: member ? "checkmark" : "folder")
-                                            }
-                                        }
-                                        Button { RailTrace.mark("Button"); onSecondary(.edit) } label: {
-                                            Label(localization.text("ios.journeyGroup.create"), systemImage: "folder.badge.plus")
-                                        }
+                                if let changeMemberships, let previewGroup {
+                                    let member = train.belongs(to: previewGroup.id)
+                                    Button {
+                                        RailTrace.mark("Button")
+                                        toggleMembership(previewGroup, update: changeMemberships)
                                     } label: {
-                                        HStack(spacing: RailSpacing.s8) {
-                                            Image(systemName: "folder")
-                                            Text(train.journeyGroups.isEmpty ? localization.text("ios.journeyGroup.none")
-                                                 : train.journeyGroups.map(\.name).joined(separator: " · "))
-                                                .multilineTextAlignment(.leading).foregroundStyle(.primary)
-                                            Spacer()
-                                            Image(systemName: "chevron.up.chevron.down").font(.caption)
-                                        }
-                                        .font(.subheadline)
-                                        .frame(minHeight: RailSize.touch)
-                                        .contentShape(Rectangle())
-                                    }.railTraceTap("Menu")
-                                    .jtmBorderlessAction()
-                                    .menuIndicator(.hidden)
-                                    .accessibilityIdentifier("rideGroups")
+                                        Label(localization.text(
+                                            member ? "ios.journeyGroup.removeNamed" : "ios.journeyGroup.addNamed",
+                                            params: ["group": .string(previewGroup.name)]),
+                                              systemImage: member ? "minus.circle" : "plus.circle")
+                                    }
+                                    .buttonStyle(.railSecondary)
+                                    .accessibilityIdentifier("groupPreviewToggle")
                                     .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
                                 }
 

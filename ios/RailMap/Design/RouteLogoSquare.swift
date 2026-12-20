@@ -171,7 +171,7 @@ struct RouteLogoSquare: View {
                                 .fill(Color(uiColor: OperatorBadge.matte))
                         }
                     }
-            } else if let systemImage = fallbackGlyph {
+            } else if let systemImage = fallbackGlyph, !OperatorBadge.isLoading(path) {
                 Self.shape(side: side)
                     .fill(color)
                 Image(systemName: systemImage)

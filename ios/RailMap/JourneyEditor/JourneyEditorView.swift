@@ -398,8 +398,19 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                             progress
                             if let blocker = model.saveBlocker, step != .basics || model.requiredInput != nil,
                                blocker != .findingRoute || !model.awaitingRouteRequest {
-                                Button { RailTrace.mark("Button"); jump(to: blocker.anchor, proxy: proxy) } label: {
-                                    Label(localization.text(blocker.key), systemImage: "arrow.down.circle")
+                                let confirmDate = blocker == .dateRequired && !model.pendingTimeInput.contains(.date)
+                                Button {
+                                    RailTrace.mark("Button")
+                                    if confirmDate {
+                                        model.setDay(model.departure, isDeparture: true)
+                                    } else {
+                                        jump(to: blocker.anchor, proxy: proxy)
+                                    }
+                                } label: {
+                                    Label(confirmDate
+                                        ? localization.text("ios.editor.useSelectedDate") + " " + model.dayString(model.departure)
+                                        : localization.text(blocker.key),
+                                        systemImage: confirmDate ? "calendar.badge.checkmark" : "arrow.down.circle")
                                         .font(.subheadline.weight(.medium))
                                         .multilineTextAlignment(.leading)
                                         .lineLimit(nil)

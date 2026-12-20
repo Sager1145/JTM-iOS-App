@@ -139,6 +139,10 @@ extension RailMapView.Surface {
 
         func viewportSizeChanged(on mapView: MKMapView) {
             controller?.updateTripLabelViewport()
+            #if DEBUG && targetEnvironment(macCatalyst)
+            DevToolsController.shared.viewportResized(in: mapView)
+            #endif
+            arrangeDraftPins(on: mapView)
             (mapView.superview as? MetalRailHostView)?.resume()
         }
 
@@ -179,6 +183,43 @@ extension RailMapView.Surface {
             }
             draftAnnotations = annotationReconciler.reconcile(
                 desired, replacing: draftAnnotations, on: mapView)
+            arrangeDraftPins(on: mapView)
+        }
+
+        // Distinct coordinates can be only a few points apart at regional zoom.
+        // Reserve space for both endpoints before placing any intermediate stops.
+        private func arrangeDraftPins(on mapView: MKMapView) {
+            guard !draftAnnotations.isEmpty else { return }
+            let area = mapView.bounds.inset(by: mapView.safeAreaInsets).insetBy(dx: 4, dy: 4)
+            guard area.width > 0, area.height > 0 else { return }
+            var ordered = draftAnnotations
+            if ordered.count > 2 {
+                let destination = ordered.removeLast()
+                ordered.insert(destination, at: 1)
+            }
+            var views = [DraftStopAnnotationView]()
+            var items = [(anchor: CGPoint, size: CGSize, endpoint: Bool)]()
+            for (index, annotation) in ordered.enumerated() {
+                guard let view = mapView.view(for: annotation) as? DraftStopAnnotationView else { continue }
+                let anchor = mapView.convert(annotation.coordinate, toPointTo: mapView)
+                guard area.insetBy(dx: -4, dy: -4).contains(anchor) else {
+                    view.isHidden = true
+                    continue
+                }
+                views.append(view)
+                items.append((anchor, view.bounds.size, index < 2))
+            }
+            let frames = DraftStopAnnotationView.placements(items, in: area)
+            for (index, view) in views.enumerated() {
+                guard let frame = frames[index] else {
+                    view.isHidden = true
+                    continue
+                }
+                let anchor = items[index].anchor
+                let offset = CGPoint(x: frame.midX - anchor.x, y: frame.midY - anchor.y)
+                if view.centerOffset != offset { view.centerOffset = offset }
+                view.isHidden = false
+            }
         }
 
         func reconcileTripNotes(_ snapshot: TripNoteMapSnapshot, on mapView: MKMapView) {
@@ -503,11 +544,22 @@ extension RailMapView.Surface {
             diagnostics.cameraChanged(manipulating: isManipulating)
             MapRenderProbe.geometryLevels.cameraZoom = MapProjection.zoomLevel(of: mapView)
 #endif
+            arrangeDraftPins(on: mapView)
             refreshTripNotePickWhileMoving(on: mapView)
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             (mapView.superview as? MetalRailHostView)?.resume()
+            arrangeDraftPins(on: mapView)
+            #if targetEnvironment(macCatalyst)
+            // A wheel zoom can finish without a UIKit layout pass.
+            mapView.setNeedsLayout()
+            for case let scale as MKScaleView in mapView.subviews {
+                scale.invalidateIntrinsicContentSize()
+                scale.setNeedsLayout()
+                scale.setNeedsDisplay()
+            }
+            #endif
             controller?.endFocusFit()
             if controller?.tripNotePickTrainID != nil { refreshTripNotePick(on: mapView) }
             let heading = mapView.camera.heading
@@ -686,6 +738,7 @@ extension RailMapView.Surface {
 
         func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
             annotationReconciler.didAdd(views)
+            if views.contains(where: { $0 is DraftStopAnnotationView }) { arrangeDraftPins(on: mapView) }
         }
 
         func mapView(_ mapView: MKMapView, didSelect annotation: any MKAnnotation) {
@@ -727,6 +780,9 @@ extension RailMapView.Surface {
                     ?? DraftStopAnnotationView(annotation: draft, reuseIdentifier: identifier)
                 view.annotation = draft
                 view.configure(draft)
+                view.onSizeChange = { [weak self, weak mapView] in
+                    if let mapView { self?.arrangeDraftPins(on: mapView) }
+                }
                 annotationReconciler.prepare(view)
                 return view
             }

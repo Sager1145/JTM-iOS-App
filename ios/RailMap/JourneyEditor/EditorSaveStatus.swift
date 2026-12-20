@@ -115,7 +115,9 @@ extension TripDraftModel {
             return timesAllowSave ? nil : .times
         }
         if !routeEdited {
-            if !hasRecordRoute { return .noRoute }
+            if !hasRecordRoute || draft.stops.count < 2 { return .noRoute }
+            if origin == nil && recordedEndpoint(departure: true) == nil { return .chooseOrigin }
+            if destination == nil && recordedEndpoint(departure: false) == nil { return .chooseDestination }
             return timesAllowSave ? nil : .times
         }
         if origin == nil { return .chooseOrigin }
