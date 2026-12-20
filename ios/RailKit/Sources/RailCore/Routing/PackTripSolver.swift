@@ -1748,9 +1748,21 @@ public final class PackTripSolver: @unchecked Sendable {
         // the declared TRA operator even when the shorter path uses THSR.
         let traOnly = region == "tw" && train.operatorID == "op:tw:6"
             && (train.operatorIDs ?? []).allSatisfy { $0 == "op:tw:6" }
+        // Osaka's underground and surface platforms share a station ordinal.
+        // Resolve both sides of the stop using the same dated service, even
+        // when the solver processes them as independent legs in reverse.
+        let underground = "jp-西日本旅客鉄道-東海道線-2@006911:007068"
+        let service = [sections.first?.number, train.number, train.numberEn].compactMap { $0 }
+            .joined(separator: " ").lowercased()
+        let viaUmekita = region == "jp" && edgesByCode[underground] != nil
+            && (dayInt ?? 0) >= 20230318
+            && ["はるか", "haruka", "くろしお", "kuroshio", "おおさか東線"].contains(where: service.contains)
         func eligible(_ edge: Edge) -> Bool {
             if traOnly { return edge.lineKey.hasPrefix("tw-tra-") }
             guard region == "jp" else { return true }
+            if edge.code == underground && !viaUmekita { return false }
+            if viaUmekita && (edge.code == "jp-西日本旅客鉄道-東海道線@006911:007068"
+                || edge.code == "jp-西日本旅客鉄道-大阪環状線@007068:007091") { return false }
             switch network {
             case .highSpeed: return shinkansenKeys.contains(edge.lineKey) || policy.exceptions.contains(edge.code)
             case .conventional: return conventionalKeys.contains(edge.lineKey)

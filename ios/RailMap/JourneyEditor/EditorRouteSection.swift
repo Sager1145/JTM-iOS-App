@@ -10,6 +10,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
     typealias PlannedSection = JourneyEditorView.PlannedSection
 
     @Environment(AppLocalization.self) var localization
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DisplaySettings.self) private var displaySettings: DisplaySettings?
     @Bindable var model: TripDraftModel
     /// The record as the editor opened it.
@@ -491,6 +492,8 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                                 "n": .string(String(index + 1)), "count": .string(String(shownSections.count)),
                                 "from": .string(section.fromName), "to": .string(section.toName)]))
                                 .font(.subheadline.weight(index == shownActiveSection ? .semibold : .regular))
+                                .contentTransition(reduceMotion ? .opacity : .interpolate)
+                                .railAnimation(RailMotion.selection, value: index == shownActiveSection, reduceMotion: reduceMotion)
                                 .foregroundStyle(.primary)
                             Text(sectionStatus(section))
                                 .railText(.tertiary)
@@ -670,6 +673,8 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 VStack(alignment: .leading, spacing: RailSpacing.s4) {
                     Text(corridorLabel(corridor))
                         .font(.body.weight(selected ? .semibold : .regular))
+                        .contentTransition(reduceMotion ? .opacity : .interpolate)
+                        .railAnimation(RailMotion.selection, value: selected, reduceMotion: reduceMotion)
                         .multilineTextAlignment(.leading)
                     if !corridor.operatorNames.isEmpty {
                         Text(corridor.operatorNames.map { JourneyBranding.companyText($0) }.joined(separator: " · "))

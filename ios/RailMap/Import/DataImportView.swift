@@ -16,6 +16,19 @@ struct DataImportView: View {
     @Bindable var itineraries: ItineraryStore
     @Bindable var library: RideLibrary
 
+    @State private var replacement: Replacement?
+    private struct Replacement: Identifiable {
+        let id: UInt64
+        let detail: String
+    }
+
+    private func replacementDetail(_ report: ImportPreflight.Report) -> String {
+        localization.text("data.modeReplaceDetail", params: [
+            "kept": .number(Double(report.replaced)),
+            "count": .number(Double(report.added)),
+        ])
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -26,6 +39,16 @@ struct DataImportView: View {
                 phaseSection
             }
             .accessibilityIdentifier("importForm")
+            .alert(item: $replacement) { request in
+                Alert(
+                    title: Text(localization.text("data.modeReplace")),
+                    message: Text(request.detail),
+                    primaryButton: .destructive(Text(localization.text("data.modeReplace"))) {
+                        flow.commit(itineraries: itineraries, library: library,
+                                    confirmedReplacement: request.id)
+                    },
+                    secondaryButton: .cancel(Text(localization.text("ios.cancel"))))
+            }
             .navigationTitle(localization.text("sec.import", fallback: "Import"))
             .railInlineNavigation()
             .toolbar {
@@ -50,6 +73,10 @@ struct DataImportView: View {
                 RailTrace.record("import.phase", String(describing: kind))
                 #endif
                 switch kind {
+                case .checked:
+                    if case .checked(let report) = flow.phase, let issue = report.issues.first {
+                        announce(localization.text("data.errorImportTitle") + " " + issue.detail, assertive: true)
+                    }
                 case .finished:
                     announce(localization.text("data.importDoneShort"), assertive: false)
                 case .failed:
@@ -236,6 +263,10 @@ struct DataImportView: View {
                             )
                             .railText(.secondary)
                         }
+                        if flow.mode == .replaceAll, library.backup != nil {
+                            Text(localization.text("data.importRecoveryHint"))
+                                .railText(.secondary)
+                        }
                         Text(localization.text("data.routesLater"))
                             .railText(.secondary)
                     }
@@ -324,7 +355,8 @@ struct DataImportView: View {
                 DataErrorCard(
                     title: localization.text("data.errorImportTitle"),
                     detail: localization.text(
-                        "data.importBlocked", params: ["count": .number(Double(report.issues.count))]),
+                        report.issues.count == 1 && localization.language == .en ? "data.importBlockedOne" : "data.importBlocked",
+                        params: ["count": .number(Double(report.issues.count))]),
                     kept: localization.text(
                         "data.errorKept", params: ["count": .number(Double(currentCount))]))
                 ForEach(report.issues.prefix(12)) { issue in
@@ -362,6 +394,18 @@ struct DataImportView: View {
         }
     }
 
+    // The detailed issue list can be below the fold on a short window.
+    private func pinnedIssue(_ detail: String) -> some View {
+        Label {
+            Text(detail).lineLimit(3)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("importPreflightError")
+    }
+
     // MARK: - the one prominent action
 
     @ViewBuilder
@@ -388,10 +432,19 @@ struct DataImportView: View {
                 .disabled(!flow.canCancel)
             case .checked(let report):
                 if report.isCommittable {
+                    if report.mode == .replaceAll && report.replaced > 0 {
+                        Text(replacementDetail(report))
+                            .font(.footnote.bold())
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("importReplacementWarning")
+                    }
                     Button {
                         RailTrace.mark("Button")
-                        flow.commit(
-                            itineraries: itineraries, library: library)
+                        if report.mode == .replaceAll && report.replaced > 0 {
+                            replacement = Replacement(id: flow.reviewRevision, detail: replacementDetail(report))
+                        } else {
+                            flow.commit(itineraries: itineraries, library: library)
+                        }
                     } label: {
                         Text(
                             localization.text(
@@ -404,6 +457,9 @@ struct DataImportView: View {
                     .disabled(!itineraries.canReplace || !flow.destination.isValid(in: itineraries.orderedJourneyGroups))
                     .accessibilityIdentifier("importCommit")
                 } else {
+                    if let issue = report.issues.first {
+                        pinnedIssue(issue.detail)
+                    }
                     // §3.3: an import that failed its preflight gets no
                     // prominent button. Fixing the input is the action.
                     Button {
@@ -420,7 +476,10 @@ struct DataImportView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.railPrimary(fillsWidth: true))
-            case .failed:
+            case .failed(let failure):
+                if !failure.neutral {
+                    pinnedIssue(failure.title)
+                }
                 Button {
                     RailTrace.mark("Button")
                     flow.reset()
@@ -582,14 +641,23 @@ private struct ImportJSONEditor: UIViewRepresentable {
         init(_ binding: Binding<String>) { self.binding = binding }
 
         func textViewDidChange(_ textView: UITextView) {
-            binding.wrappedValue = textView.text
+            if binding.wrappedValue != textView.text { binding.wrappedValue = textView.text ?? "" }
+        }
+    }
+
+    // Catalyst accessibility clients can replace text without an editing event.
+    final class JSONTextView: UITextView {
+        override var text: String! {
+            didSet {
+                if text != oldValue { delegate?.textViewDidChange?(self) }
+            }
         }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator($text) }
 
     func makeUIView(context: Context) -> UITextView {
-        let editor = UITextView()
+        let editor = JSONTextView()
         editor.accessibilityIdentifier = "importText"
         editor.smartQuotesType = .no
         editor.smartDashesType = .no

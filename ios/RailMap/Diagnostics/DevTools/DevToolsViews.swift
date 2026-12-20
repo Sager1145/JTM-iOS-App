@@ -4,6 +4,24 @@ import RailCore
 import RailPresentation
 import SwiftUI
 
+/// The HUD can be in a non-key window over the map. On Catalyst handle
+/// AXPress directly in that window so a background press cannot hit MapKit.
+@MainActor
+private func hudButton<Label: View>(
+    action: @escaping () -> Void, @ViewBuilder label: () -> Label
+) -> some View {
+    let activate = {
+        RailTrace.mark("Button")
+        action()
+    }
+    let button = Button(action: activate, label: label)
+    #if targetEnvironment(macCatalyst)
+    return button.accessibilityAction(.default) { activate() }
+    #else
+    return button
+    #endif
+}
+
 /// The ball, or the expanded panel. Hosted by `DevToolsController`'s window.
 struct DevToolsRootView: View {
     let controller: DevToolsController
@@ -30,7 +48,7 @@ private struct DevToolsBall: View {
     let controller: DevToolsController
 
     var body: some View {
-        Button { RailTrace.mark("Button"); controller.setExpanded(true) } label: {
+        hudButton { controller.setExpanded(true) } label: {
             ZStack {
                 Circle().fill(.black.opacity(0.72))
                 Circle().strokeBorder(DevStorage.isReal ? Color.red : Color.green, lineWidth: 3)
@@ -53,16 +71,35 @@ private struct DevToolsPanel: View {
                 Image(systemName: "ladybug.fill")
                 Text("Developer").font(.headline)
                 Spacer()
-                Button { RailTrace.mark("Button"); controller.setExpanded(false) } label: {
+                hudButton { controller.setExpanded(false) } label: {
                     Image(systemName: "chevron.down.circle.fill").font(.title2)
                 }
                 .accessibilityIdentifier("devToolsCollapse")
+                .accessibilityLabel("Collapse developer tools")
             }
             StorageBanner()
+            #if targetEnvironment(macCatalyst)
+            HStack(spacing: 4) {
+                ForEach(DevToolsController.Page.allCases) { page in
+                    hudButton {
+                        controller.page = page
+                    } label: {
+                        Text(page.rawValue).frame(maxWidth: .infinity, minHeight: 32)
+                            .background(.white.opacity(controller.page == page ? 0.22 : 0.06),
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("devToolsPage" + page.rawValue)
+                    .accessibilityAddTraits(controller.page == page ? .isSelected : [])
+                }
+            }
+            #else
             Picker("Page", selection: ($controller.page).railTraced("Picker")) {
                 ForEach(DevToolsController.Page.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
+            #endif
             Group {
                 switch controller.page {
                 case .performance: PerformancePage(sampler: controller.sampler)
@@ -202,7 +239,8 @@ struct TriggersPage: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                trigger("Load samples (fresh store)", "tray.and.arrow.down") {
+                trigger(DevStorage.isReal ? "Load samples (fresh store)" : "Merge samples into test store",
+                        "tray.and.arrow.down") {
                     if DevStorage.isReal { confirmFreshStore = true } else { run("loadSamples") }
                 }
                 trigger("Rebuild all routes", "arrow.clockwise") { run("reloadAll", ["wait": false, "force": true]) }
@@ -255,7 +293,7 @@ struct TriggersPage: View {
     }
 
     private func trigger(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: { [perform = action] in RailTrace.mark("Button"); perform() }) {
+        hudButton(action: action) {
             Label(title, systemImage: symbol)
                 .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                 .padding(.horizontal, 8)
@@ -390,16 +428,14 @@ struct ToolsPage: View {
                         Text("Next launch: \(pending)").foregroundStyle(.yellow)
                     }
                     HStack {
-                        Button("New isolated store") {
-                            RailTrace.mark("Button")
+                        hudButton {
                             DevStorage.setOverride(UUID().uuidString)
                             relaunch = "Next launch uses a new, empty isolated store."
-                        }
-                        Button("Real store") {
-                            RailTrace.mark("Button")
+                        } label: { Text("New isolated store") }
+                        hudButton {
                             DevStorage.setOverride(nil)
                             relaunch = "Next launch uses the REAL ride store."
-                        }
+                        } label: { Text("Real store") }
                         .tint(.red)
                     }
                     if DevStorage.launch.source == .environment {

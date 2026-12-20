@@ -8,6 +8,15 @@ import Testing
 struct ShareJourneyTests {
     private var builder: ShareCardBuilder { ShareCardBuilder(localization: AppLocalization(), passport: nil) }
 
+    @Test func singleCountryGroupRetainsSelectedShareScope() {
+        let l = AppLocalization()
+        let builder = ShareCardBuilder(localization: l, passport: nil)
+        let rides = [Train(id: "scope", number: "1", origin: "A", destination: "B", stops: [], region: "jp")]
+        #expect(builder.listTicket(rides).scope == ShareRegion.all.title(l))
+        #expect(builder.listTicket(rides, region: .country(.jp)).scope == ShareRegion.country(.jp).title(l))
+        #expect(builder.listTicket(rides, customScope: " My group ").scope == "My group")
+    }
+
     @Test func trimmedBoardingRangeAndMissingFields() {
         let train = Train(id: "share", number: "Express", origin: "A", destination: "E", stops: [
             Stop(name: "A", departure: "20:00", rideSegment: false),
@@ -80,7 +89,42 @@ struct ShareJourneyTests {
         let on = await StatisticsMapSnapshot.networkLines(region: "jp", in: route.bounds)
         #expect(off.isEmpty)
         #expect(!on.isEmpty)
-        #expect(all.canvas(.square, showsMap: true).height > ShareCardAspect.square.size.height)
+        #expect(all.canvas(.square, showsMap: true) == ShareCardAspect.square.size)
+    }
+
+    @Test func twoStopSquareWithRouteCaptionExportsAt1080Pixels() throws {
+        let train = Train(id: "square", number: "Express", origin: "A", destination: "B", stops: [
+            Stop(name: "A", departure: "08:00", stopType: "origin", rideSegment: true),
+            Stop(name: "B", arrival: "09:00", stopType: "destination", rideSegment: true)
+        ], region: "jp")
+        var content = builder.journey(train, stops: .endpoints)
+        try #require(content.rows.count == 2)
+        let station = try #require(content.rows[0].station)
+        content.rows[0].station = ShareCardContent.Station(
+            evidence: station.evidence, overnight: station.overnight, segments: station.segments,
+            captions: [(name: "Line", color: .blue)], ridden: station.ridden)
+        let canvas = content.canvas(.square, showsMap: true)
+        #expect(canvas == CGSize(width: 360, height: 360))
+        let card = ShareCardView(content: content, aspect: .square, mapImage: nil, footer: "", showsMap: true)
+        let image = try #require(ShareComposer.journeyImage(ImageRenderer(content: card), canvas: canvas))
+        #expect(image.cgImage?.width == 1080)
+        #expect(image.cgImage?.height == 1080)
+    }
+
+    @Test func coldPreviewRetainsPinchAndPanWhenFullResolutionArrives() {
+        let size = CGSize(width: 360, height: 360)
+        let view = SharePreviewScrollView(frame: CGRect(origin: .zero, size: size))
+        view.setLiveCard(Color.blue, size: size)
+        view.layoutIfNeeded()
+        #expect(view.bounces && view.bouncesZoom)
+        view.zoomScale = view.maximumZoomScale
+        view.contentOffset = CGPoint(x: 90, y: 120)
+        let offset = view.contentOffset
+        let scale = view.zoomScale
+        view.setImage(UIGraphicsImageRenderer(size: size).image { $0.fill(CGRect(origin: .zero, size: size)) })
+        view.layoutIfNeeded()
+        #expect(view.zoomScale == scale)
+        #expect(view.contentOffset == offset)
     }
 
     @Test func tallPreviewCanZoomBothWaysFromReadingWidth() {
@@ -116,6 +160,14 @@ struct ShareJourneyTests {
                           stops: stops, region: "jp")
         let content = builder.journey(train, stops: .all)
         #expect(content.rows.count == 217)
+        let columns = content.timelineColumns(square: true)
+        #expect(columns.count > 1)
+        #expect(columns.flatMap { $0 } == content.rows)
+        let square = ShareCardView(content: content, aspect: .square, mapImage: nil, footer: "", showsMap: true)
+        let exported = try #require(ShareComposer.journeyImage(ImageRenderer(content: square),
+                                                               canvas: content.canvas(.square, showsMap: true)))
+        #expect(exported.cgImage?.width == 1080)
+        #expect(exported.cgImage?.height == 1080)
         #expect(content.rows.last?.leading == "10:00 (+1)")
         let size = content.canvas(.story, showsMap: false)
         let card = ShareCardView(content: content, aspect: .story, mapImage: nil, footer: "", showsMap: false)
@@ -124,6 +176,16 @@ struct ShareJourneyTests {
         #expect(!png.isEmpty)
         #expect(image.size.height >= 217 * 36)
         #expect(image.size.width >= 359)
+        let view = SharePreviewScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 820))
+        view.setLiveCard(Color.blue, size: size)
+        view.layoutIfNeeded()
+        view.zoomScale = 2.5
+        view.contentOffset = CGPoint(x: 85, y: 1800)
+        let offset = view.contentOffset
+        view.setImage(image, canvas: size)
+        view.layoutIfNeeded()
+        #expect(view.zoomScale == 2.5)
+        #expect(view.contentOffset == offset)
     }
 
     @Test func hiddenStationsPreserveChangesWithoutUnknownLabels() {

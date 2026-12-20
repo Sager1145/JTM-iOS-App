@@ -314,3 +314,45 @@ import Testing
         #expect(RecentSearchStore.load(.journeys, regionCode: "jp", defaults: defaults).isEmpty)
     }
 }
+
+@Suite struct StationAliasRegressionTests {
+    @Test func osakaPickerUsesEnglishDisplayNames() throws {
+        let names = try #require(JapaneseRailNames.shared)
+        #expect(names.line(id: "jp-大阪市高速電気軌道-南港ポートタウン線", name: "南港ポートタウン線") == "Nanko Port Town Line")
+        #expect(OperatorIdentity.englishLabel(forCompanyText: "西日本旅客鉄道") == "JR West")
+    }
+
+    @Test func stationNameDoesNotSilentlySelectTheCompany() {
+        let index = SearchIndex(regionCode: "jp", documents: [
+            SearchDocument(entity: .station("007068"), title: "大阪", names: [.init("Osaka", source: .reading)],
+                           operatorIDs: ["jr"]),
+            SearchDocument(entity: .company("metro"), title: "Osaka Metro",
+                           names: [.init("Osaka", source: .alias)], operatorIDs: ["metro"]),
+            SearchDocument(entity: .station("other"), title: "Namba", operatorIDs: ["metro"])
+        ])
+        for text in ["Osaka", "Osaka Station"] {
+            let result = index.query(text, scope: [.stations, .lines], context: SearchContext(regionCode: "jp"))
+            #expect(result.parsed.applied.isEmpty)
+            #expect(result.results.first?.entity == .station("007068"))
+            #expect(result.parsed.suggested.contains { $0.entity == .company("metro") })
+        }
+        let company = index.query("Osaka Metro", scope: .stations, context: SearchContext(regionCode: "jp"))
+        #expect(company.parsed.applied.contains { $0.entity == .company("metro") })
+    }
+
+    @Test func lineReadingsCanFillMissingGroupsOnlyWhenUnambiguous() throws {
+        let catalog = try Localization.Catalog(data: Data(#"{"sourceLanguage":"en","strings":{},"version":"1"}"#.utf8))
+        let table = Localization.StationReadings(country: "JP", byCode: [
+            "jp-a:007305": .init(ja: "難波", en: "Namba"),
+            "jp-b:007305": .init(ja: "難波", en: "Namba"),
+            "jp-a:007016": .init(ja: "中津", en: "Nakatsu"),
+            "jp-a:000001": .init(en: "First"),
+            "jp-b:000001": .init(en: "Second")
+        ])
+        let names = Localization(catalog: catalog, language: .en, stationReadings: table)
+        #expect(names.stationName("難波", code: "007305", allowNameFallback: false) == "Namba")
+        #expect(names.stationName("中津", code: "007016", allowNameFallback: false) == "Nakatsu")
+        #expect(table.searchNamesByCode["007305"]?.contains("Namba") == true)
+        #expect(!names.hasStationReading(code: "000001"))
+    }
+}

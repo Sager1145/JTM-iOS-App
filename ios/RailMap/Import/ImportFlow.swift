@@ -181,7 +181,7 @@ final class ImportFlow {
     private(set) var phase: Phase = .editing
     private(set) var visibility: ProgressVisibility = .quiet
 
-    private var reviewRevision: UInt64 = 0
+    private(set) var reviewRevision: UInt64 = 0
     private var checkedInput: (text: String, mode: ImportPreflight.Mode, region: Region)?
     /// The working set's generation at the moment `checkedInput` was
     /// captured. `commit` compares this against the store's current
@@ -314,6 +314,11 @@ final class ImportFlow {
             do {
                 let report = try await job.value
                 guard reviewRevision == revision, !Task.isCancelled else { return }
+                if report.documentCount == 0, let issue = report.issues.first, issue.row == nil {
+                    stopVisibilityClock()
+                    phase = .failed(Failure(title: issue.detail, issues: report.issues, keptCount: current.count))
+                    return
+                }
                 checkedInput = (source, checkedMode, region)
                 checkedGeneration = generation
                 stopVisibilityClock()
@@ -341,7 +346,8 @@ final class ImportFlow {
     /// the mode names, then saves.
     func commit(
         itineraries: ItineraryStore,
-        library: RideLibrary
+        library: RideLibrary,
+        confirmedReplacement: UInt64? = nil
     ) {
         let groups = itineraries.orderedJourneyGroups
         let target = destination.group(in: groups)
@@ -357,6 +363,10 @@ final class ImportFlow {
             check(itineraries: itineraries)
             return
         }
+        // A stale confirmation must never authorize a newer document, even
+        // when the new review would not itself require a confirmation.
+        if let confirmedReplacement, confirmedReplacement != reviewRevision { return }
+        if report.mode == .replaceAll, report.replaced > 0, confirmedReplacement == nil { return }
         work?.cancel()
         let source = checkedInput.text
         let region = checkedInput.region

@@ -79,6 +79,29 @@ struct PackTripSolverTests {
         return (point.x, point.y)
     }
 
+    @Test("Haruka uses one Osaka platform in both directions while local trains stay on the surface")
+    func osakaPlatforms() throws {
+        let t = StubTables()
+        t.ords = ["006911": 1, "007068": 2, "007091": 3]
+        let main = "jp-西日本旅客鉄道-東海道線"
+        let loop = "jp-西日本旅客鉄道-大阪環状線"
+        let freight = main + "-2"
+        t.lineInts = [main: 486, freight: 486, loop: 471]
+        for (line, slot, length) in [(main, 10, 3000), (freight, 11, 4000)] {
+            edge(t, line + "@006911:007068", Int32(slot), 486, 0, Int32(length), from: 1, to: 2)
+        }
+        edge(t, loop + "@007068:007091", 12, 471, 0, 1200, from: 2, to: 3)
+        edge(t, freight + "@007068:007091", 13, 486, 0, 1000, from: 2, to: 3)
+        let solver = PackTripSolver(tables: t, region: "jp")
+        let calls = [stop("新大阪", code: "006911"), stop("大阪", code: "007068"), stop("福島", code: "007091")]
+        for stops in [calls, Array(calls.reversed())] {
+            let trip = try requireTrip(solver.compile(train: train(stops: stops, number: "はるか38号")))
+            #expect(trip.refs.map(\.sec) == (stops.first == calls.first ? [11, 13] : [13, 11]))
+        }
+        let local = try requireTrip(solver.compile(train: train(stops: Array(calls.prefix(2)), number: "新快速")))
+        #expect(local.refs.map(\.sec) == [10])
+    }
+
     // MARK: pivot tests
 
     @Test("Direct interval emits one ref with leg-end station stamps")

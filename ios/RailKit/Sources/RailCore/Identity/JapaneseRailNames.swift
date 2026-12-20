@@ -27,6 +27,7 @@ public struct JapaneseRailNames: Decodable, Sendable {
     }
 
     public func line(id: String?, name: String) -> String? {
+        if id == "jp-大阪市高速電気軌道-南港ポートタウン線" { return "Nanko Port Town Line" }
         if let id, id.hasPrefix("jp-") { return lines[id] }
         return lineNames[name]
     }

@@ -174,6 +174,14 @@ final class DevToolsController {
         return CGRect(x: x, y: y, width: size, height: size)
     }
 
+    #if targetEnvironment(macCatalyst)
+    func obstruction(in view: UIView) -> CGRect? {
+        guard isExpanded, let window, !window.isHidden, let host = view.window,
+              host.windowScene === window.windowScene else { return nil }
+        return view.convert(host.convert(window.bounds, from: window), from: host)
+    }
+    #endif
+
     private func panelFrame() -> CGRect {
         let area = bounds.insetBy(dx: Self.margin, dy: Self.margin)
         let width = min(390, area.width)
@@ -199,7 +207,13 @@ final class DevToolsController {
             restoreAppKeyWindowIfNeeded(from: window)
         }
         let apply = { window.frame = frame }
-        if animated { UIView.animate(withDuration: 0.22, animations: apply) } else { apply() }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.92,
+                           initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+                           animations: apply, completion: nil)
+        } else {
+            apply()
+        }
     }
 
     private func restoreAppKeyWindowIfNeeded(from window: DevToolsWindow) {

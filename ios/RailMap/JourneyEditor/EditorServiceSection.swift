@@ -12,6 +12,8 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
     /// History suggestions for this route (`historySuggestions(among:)`).
     let suggestions: [TripDraftModel.Field: String]
 
+    let numberFocus: FocusState<Bool>.Binding
+
     var body: some View {
         Section {
             let typeTitle = text("trainType", fallback: "Train type")
@@ -69,6 +71,7 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
                 EditorInlineTextField(
                     title: text("trainNumber", fallback: "Train number or name"),
                     text: model.readerBinding(.number, get: { model.trainNumber }, set: { model.trainNumber = $0 }))
+                    .focused(numberFocus)
                     .accessibilityIdentifier("newTripNumber")
             }
             let companyTitle = text("company", fallback: "Company")

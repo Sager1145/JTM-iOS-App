@@ -60,7 +60,7 @@ final class IntegratedSharingUITests: XCTestCase {
         waitUntilEnabled(share)
         share.tap()
         XCTAssertTrue(element("shareComposerRoot", in: app).waitForExistence(timeout: 8))
-        let scope = app.segmentedControls["shareScopePicker"]
+        let scope = element("shareScopePicker", in: app)
         XCTAssertTrue(scope.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(scope.buttons["Statistics"].isSelected,
                       "Opening from the Stats header must preselect the Statistics scope.")

@@ -275,6 +275,7 @@ struct StatisticsDashboardContent: View {
                 } label: {
                     Text(localization.text("ios.stats.\(item.rawValue)"))
                         .font(.body.weight(active ? .bold : .medium))
+                        .contentTransition(reduceMotion ? .opacity : .interpolate)
                         .foregroundStyle(Color.primary.opacity(active ? 1 : 0.76))
                         .frame(maxWidth: .infinity, minHeight: RailSize.touch)
                         .overlay(alignment: .bottom) {

@@ -78,7 +78,6 @@ extension TripDraftModel {
     /// elsewhere while the timetable was applied stays theirs.
     func removeTimetable() {
         dismissedMatch = guidanceKey
-        restoreHeaderBeforeTimetable()
         if filledBy[.serviceName] == .timetable {
             limitedExpressName = ""
             filledBy[.serviceName] = nil
@@ -86,13 +85,12 @@ extension TripDraftModel {
         clearTimetable()
     }
 
-    /// Puts the header's fields back as the snapshot kept them. When
-    /// `keepingReaderEdits`, a field the reader set while the timetable was
-    /// applied keeps its value.
-    func restoreHeaderBeforeTimetable(keepingReaderEdits: Bool = false) {
+    /// Restore only values still owned by the applied timetable.
+    private func restoreHeaderBeforeTimetable() {
         guard let header = headerBeforeTimetable else { return }
-        let kept = keepingReaderEdits
-            ? touched.subtracting(header.touched).union(clearedClocks.subtracting(header.cleared)) : []
+        let kept = header.editedAfterApply
+            .union(touched.subtracting(header.touched))
+            .union(clearedClocks.subtracting(header.cleared))
         if !kept.contains(.trainType) { trainType = header.trainType }
         if !kept.contains(.departure), !kept.contains(.date) {
             departure = header.departure
@@ -112,7 +110,7 @@ extension TripDraftModel {
     func clearTimetable() {
         automaticMatch = nil
         clearFormationFill()
-        restoreHeaderBeforeTimetable(keepingReaderEdits: true)
+        restoreHeaderBeforeTimetable()
         headerBeforeTimetable = nil
         appliedTimetableTripID = nil
         timetableTrain = nil
@@ -122,9 +120,37 @@ extension TripDraftModel {
         saveIssues = []
     }
 
+    /// Scope browsing to a known single line. Do not infer a through
+    /// service from coincident station names or from a partial line list.
+    var timetableLineHint: String? {
+        guard region == .jp, vias.isEmpty else { return nil }
+        if let start = originLine, let end = destinationLine {
+            return start.id == end.id ? start.name : nil
+        }
+        let lines = routeLineIDs
+        if lines.count == 1, let line = lines.first, let name = databaseLineName(for: line) {
+            return name
+        }
+        guard !routeEdited, let sections = draft.routeSections, !sections.isEmpty,
+              sections.allSatisfy({ $0.lineNames?.count == 1 }) else { return nil }
+        let names = Set(sections.compactMap { $0.lineNames?.first })
+        return names.count == 1 ? names.first : nil
+    }
+
+    private func rejectsUnrelatedTimetable(_ lines: [String]) -> Bool {
+        guard let hint = timetableLineHint, !lines.isEmpty else { return false }
+        let candidates = [hint] + (originLine?.aliases ?? []) + (destinationLine?.aliases ?? [])
+        let expected = Set(candidates.map(TrainServiceBranding.canonicalLineName))
+        return expected.isDisjoint(with: lines.map(TrainServiceBranding.canonicalLineName))
+    }
+
     /// `automatic` is a timetable a ticket scan found rather than one the
     /// reader picked: it then writes no field the reader set.
     func applyTimetableTrip(_ trip: TrainTimetableDatabase.Trip, automatic: Bool = false) {
+        guard !rejectsUnrelatedTimetable(trip.lineSegments.map(\.lineName)) else {
+            timetableFailed = true
+            return
+        }
         guard var drafted = JourneyDraftWork.timetableDraft(
             from: trip, appliedTo: timetableBase, ridden: riddenOverride ?? true) else {
             timetableFailed = true
@@ -152,6 +178,10 @@ extension TripDraftModel {
     }
 
     func applyPattern(_ pattern: TrainServicePatterns.Pattern, reversed: Bool) {
+        guard !rejectsUnrelatedTimetable(pattern.lines) else {
+            timetableFailed = true
+            return
+        }
         var train = TrainServicePatterns.apply(pattern, to: timetableBase, reversed: reversed, ridden: isRidden)
         train.trainType = EditorServiceGuidance.kind(pattern)
         let accepted = acceptTimetable(train)
@@ -239,12 +269,13 @@ extension TripDraftModel {
             destinationLine = nil
             destinationStationID = applied.stops.last?.stationID
         }
-        if headerBeforeTimetable == nil {
-            headerBeforeTimetable = HeaderSnapshot(
-                trainType: trainType, departure: departure, arrival: arrival,
-                previousDeparture: previousDeparture,
-                touched: touched, filledBy: filledBy, cleared: clearedClocks)
-        }
+        // A second timetable replaces the first. Start its snapshot from the
+        // reader's latest header, without inheriting the first one's field owners.
+        restoreHeaderBeforeTimetable()
+        headerBeforeTimetable = HeaderSnapshot(
+            trainType: trainType, departure: departure, arrival: arrival,
+            previousDeparture: previousDeparture,
+            touched: touched, filledBy: filledBy, cleared: clearedClocks)
         timetableTrain = applied
         timetableRideSpan = span
         timetableTrainTypeChanged = false

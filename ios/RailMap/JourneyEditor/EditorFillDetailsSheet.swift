@@ -108,6 +108,7 @@ struct EditorFillDetailsSheet: View, JourneyEditorLabelling {
             ServicePatternPickerView(
                 region: model.region.code,
                 rideDate: model.dayString(model.departure),
+                initialLine: model.timetableLineHint,
                 onSelectDate: { day in
                     if let day, let date = model.timetableDate(day, time: "00:00") {
                         model.setDay(date, isDeparture: true)

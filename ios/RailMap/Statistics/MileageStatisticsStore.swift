@@ -949,7 +949,12 @@ private enum PackStatisticsEngine {
         let lineOperator: Statistics.OrderedDictionary<String, String>
     }
 
-    private static let cacheLock = OSAllocatedUnfairLock<[String: PackCatalog]>(initialState: [:])
+    private struct CatalogKey: Hashable {
+        let country: String
+        let categoryCountry: String
+    }
+
+    private static let cacheLock = OSAllocatedUnfairLock<[CatalogKey: PackCatalog]>(initialState: [:])
 
     private static let jpMetroOperators: Set<String> = [
         "東京地下鉄", "大阪市高速電気軌道", "東京都",
@@ -995,10 +1000,11 @@ private enum PackStatisticsEngine {
         }
     }
 
-    private static func catalog(for country: String) -> PackCatalog? {
+    private static func catalog(for country: String, combined: Bool) -> PackCatalog? {
+        let key = CatalogKey(country: country, categoryCountry: combined ? Region.jp.code : country)
         guard let name = RailPackStore.stem(for: country) else { return nil }
         return cacheLock.withLock { (cache) -> PackCatalog? in
-            if let existing = cache[country] { return existing }
+            if let existing = cache[key] { return existing }
             guard let entry = RailPackStore.shared.entry(for: country) else { return nil }
             let pack = entry.pack
 
@@ -1007,7 +1013,11 @@ private enum PackStatisticsEngine {
                 let parts = PackTextSimilarity.parseLineKey(lineID)
                 let op = parts.operatorToken
                 let nm = parts.name.isEmpty ? lineID : parts.name
-                let mask = classifyMask(country: country, op: op, lineName: nm)
+                // In combined scope Conventional includes every non-HSR section.
+                // Keep the operator category too, and share this mask between
+                // the network, line denominators and ridden edge slices.
+                var mask = classifyMask(country: country, op: op, lineName: nm)
+                if combined && mask & Statistics.maskHSR == 0 { mask |= Statistics.maskCONV }
                 lineMetaByInt[lineInt] = LineMeta(name: nm, operatorName: op, mask: mask)
             }
 
@@ -1052,7 +1062,7 @@ private enum PackStatisticsEngine {
             }
 
             // Build network coverage denominators once from physical section lengths.
-            let cats = Statistics.categories(country: country)
+            let cats = Statistics.categories(country: key.categoryCountry)
             var totalKm = 0.0
             var totalsByMask: [Int: Double] = [:]
             for c in cats { totalsByMask[c.mask] = 0 }
@@ -1101,7 +1111,7 @@ private enum PackStatisticsEngine {
                 lineMetaByInt: lineMetaByInt, primaryLineBySec: primaryLineBySec,
                 totalKm: totalKm, totalsByMask: totalsByMask,
                 lineTotByCat: lineTotByCat, lineOperator: lineOperator)
-            cache[country] = created
+            cache[key] = created
             return created
         }
     }
@@ -1119,7 +1129,9 @@ private enum PackStatisticsEngine {
         try Task.checkCancellation()
         let activeCountries = countries.filter { RailPackStore.stem(for: $0) != nil }
         let catalogs: [String: PackCatalog] = Dictionary(
-            uniqueKeysWithValues: activeCountries.compactMap { c in catalog(for: c).map { (c, $0) } })
+            uniqueKeysWithValues: activeCountries.compactMap { c in
+                catalog(for: c, combined: countries.count > 1).map { (c, $0) }
+            })
 
         // Merge network denominators across the scoped countries.
         var totalKm = 0.0

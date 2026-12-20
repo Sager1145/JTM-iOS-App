@@ -320,12 +320,32 @@ struct PopupMenuHeader<Actions: View>: View {
 
 // MARK: - Trip list → ride card
 
+// A floating sheet and its nested tab controller have different global
+// origins. Measure the row, mask and traveling fields in the same panel.
+enum TripFlightSpace: Hashable, Sendable { case panel }
+
+/// A row can be hosted by a separate UIKit controller inside TabView.
+/// Convert between the two actual views at tap and release, including the
+/// floating sheet margins, without publishing scroll updates to SwiftUI.
+@MainActor final class TripFlightAnchor {
+    weak var view: UIView?
+
+    struct Probe: UIViewRepresentable {
+        let anchor: TripFlightAnchor
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            view.isUserInteractionEnabled = false
+            anchor.view = view
+            return view
+        }
+        func updateUIView(_ view: UIView, context: Context) { anchor.view = view }
+    }
+}
+
 enum TripElement: Hashable, Sendable {
     case row, logo, title
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     case date, translation, service, origin, destination, departure, arrival
     case arrow, duration, originDelay, destinationDelay
-    #endif
 }
 
 struct TripRowSnapshot: Sendable {
@@ -336,6 +356,8 @@ struct TripRowSnapshot: Sendable {
 /// a long list doesn't publish a new set of frames to the workspace every tick.
 @MainActor final class TripRowMeasurements {
     let space = UUID()
+    let anchor = TripFlightAnchor()
+    weak var panel: TripFlightAnchor?
     #if os(iOS) && !targetEnvironment(macCatalyst)
     var detail: RideDetailContent.RowJob?
     #endif
@@ -343,6 +365,11 @@ struct TripRowSnapshot: Sendable {
     var labels: [TripElement: CGRect] = [:]
 
     func snapshot() -> TripRowSnapshot {
+        var row = self.row
+        if let source = anchor.view, let destination = panel?.view,
+           source.window != nil, source.window === destination.window, !source.bounds.isEmpty {
+            row = source.convert(source.bounds, to: destination)
+        }
         var result = labels.mapValues { $0.offsetBy(dx: row.minX, dy: row.minY) }
         result[.row] = row
         return TripRowSnapshot(frames: result)
@@ -352,40 +379,23 @@ struct TripRowSnapshot: Sendable {
 enum TripExpansion: Sendable {
     case idle
     case measuring(TripRowMeasurements)
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     case card(TripCardMotion)
-    #else
-    case card(TripRowSnapshot, phase: TripCardMotion.Phase, detailsReady: Bool)
-    #endif
 
     @MainActor var detailsReady: Bool {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         if case .card(let motion) = self { return motion.detailsReady }
-        #else
-        if case .card(_, _, let ready) = self { return ready }
-        #endif
-        return true
-    }
-
-    @MainActor var showsDetails: Bool {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        if case .card(let motion) = self { return motion.phase.open }
-        #else
-        if case .card(_, let phase, _) = self { return phase.open }
-        #endif
         return true
     }
 }
 
 extension EnvironmentValues {
     @Entry var tripExpansion: TripExpansion = .idle
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     @Entry var tripDetailTravel: CGFloat = 0
-    #endif
 }
 
 private struct TripElementMotion: ViewModifier {
     let element: TripElement
+    let wraps: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.tripExpansion) private var expansion
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -393,73 +403,69 @@ private struct TripElementMotion: ViewModifier {
         case .measuring(let measurements):
             let space = measurements.space
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: {
-                #if os(iOS) && !targetEnvironment(macCatalyst)
                 measurements.labels[element] = $0.isEmpty ? nil : $0
-                #else
-                measurements.labels[element] = $0
-                #endif
             }
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         case .card(let motion):
             if let source = motion.snapshot.frames[element], !source.isEmpty {
+                let changesLine = wraps && motion.snapshot.frames[element == .service ? .title : .service].map {
+                    abs($0.midY - source.midY) < source.height / 2
+                } == true
                 content.modifier(TripLabelFlight(element: element, source: source,
-                    progress: motion.progress))
+                    sourceRatio: motion.typeScale(for: element, size: dynamicTypeSize),
+                    wraps: changesLine, progress: motion.progress))
             } else {
-                content.tripDetailFade(expansion)
+                content.tripDetailMotion(expansion)
             }
-        #else
-        case .card(let snapshot, let phase, _):
-            moving(content, snapshot: snapshot, progress: phase.open ? 1 : 0)
-        #endif
         case .idle:
             content
         }
     }
-
-    #if !os(iOS) || targetEnvironment(macCatalyst)
-    private func moving(_ content: Content, snapshot: TripRowSnapshot, progress: CGFloat) -> some View {
-        let start = snapshot.frames[element]
-        let rest = 1 - progress
-        return content.visualEffect { view, proxy in
-            let target = proxy.frame(in: .global)
-            let source = start ?? target
-            let scale = min(source.width / max(target.width, 1), source.height / max(target.height, 1))
-            return view.scaleEffect(1 + (scale - 1) * rest)
-                .offset(x: (source.midX - target.midX) * rest, y: (source.midY - target.midY) * rest)
-        }
-    }
-    #endif
 }
 
-#if os(iOS) && !targetEnvironment(macCatalyst)
 /// Keep both text layouts fixed. Their glyphs travel about the same center
 /// while the spring blends the original weight and color into the detail style.
-private struct TripLabelFlight: ViewModifier {
+nonisolated struct TripLabelFlight: ViewModifier, Animatable {
+    var textScale: CGFloat {
+        sourceRatio + (1 - sourceRatio) * min(1, max(0, progress))
+    }
+
     let element: TripElement
     let source: CGRect
-    let progress: CGFloat
+    let sourceRatio: CGFloat
+    let wraps: Bool
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
 
     @ViewBuilder func body(content: Content) -> some View {
+        let t = min(1, max(0, progress))
         switch element {
-        case .title, .service, .translation, .date, .departure, .arrival, .origin, .destination:
-            let scale = typeScale
+        case .title, .service, .translation, .date, .departure, .arrival:
+            let targetScale = textScale
             content
-                .scaleEffect(scale + (1 - scale) * progress)
-                .opacity(progress)
+                .scaleEffect(targetScale)
+                .opacity(t)
                 .overlay {
                     rowLabel(content)
                         .frame(width: source.width, height: source.height)
-                        .scaleEffect(1 + (1 / scale - 1) * progress)
-                        .opacity(1 - progress)
+                        .scaleEffect(targetScale / sourceRatio)
+                        .opacity(1 - t)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                .modifier(Travel(source: source, date: element == .date, progress: progress))
+                .modifier(Travel(source: source, date: element == .date, progress: t, wraps: wraps, service: element == .service))
+        case .origin, .destination:
+            // Both endpoint labels already use the same headline style.
+            // Keep the same glyphs rather than dimming identical copies.
+            content.modifier(Travel(source: source, date: false, progress: t))
         default:
             let start = source
-            let rest = 1 - progress
+            let rest = 1 - t
             content.visualEffect { view, proxy in
-                let end = proxy.frame(in: .global)
+                let end = proxy.frame(in: .named(TripFlightSpace.panel))
                 let ratio = min(start.width / max(1, end.width), start.height / max(1, end.height))
                 return view.scaleEffect(1 + (ratio - 1) * rest)
                     .offset(x: (start.midX - end.midX) * rest, y: (start.midY - end.midY) * rest)
@@ -467,126 +473,129 @@ private struct TripLabelFlight: ViewModifier {
         }
     }
 
-    private var typeScale: CGFloat {
-        let styles: (UIFont.TextStyle, UIFont.TextStyle)
-        switch element {
-        case .title, .service: styles = (.footnote, .headline)
-        case .translation: styles = (.caption1, .subheadline)
-        case .date: styles = (.footnote, .subheadline)
-        case .departure, .arrival: styles = (.subheadline, .title3)
-        default: return 1
-        }
-        return AppTypographyPolicy.preferredFont(forTextStyle: styles.0).pointSize
-            / AppTypographyPolicy.preferredFont(forTextStyle: styles.1).pointSize
-    }
-
     @ViewBuilder private func rowLabel(_ content: Content) -> some View {
         switch element {
         case .title, .service, .date:
             content.font(.footnote).foregroundStyle(RailPalette.detail)
         case .translation:
-            content.railText(.tertiary)
+            content.font(.caption).foregroundStyle(.secondary)
         case .departure, .arrival:
-            content.font(.subheadline.weight(.medium))
+            content.font(.subheadline.weight(.medium)).foregroundStyle(.primary)
         default:
             content.multilineTextAlignment(element == .origin ? .leading : .trailing)
         }
     }
 
-    // Only the date takes a curved path, below the train name.
+    // Let a wrapping name clear the service number vertically before
+    // sliding underneath it. Both directions follow the same curve.
     private struct Travel: ViewModifier {
         let source: CGRect
         let date: Bool
         let progress: CGFloat
+        var wraps = false
+        var service = false
 
         func body(content: Content) -> some View {
-            if date {
-                content.modifier(DatePath(source: source, progress: progress))
-            } else {
-                let start = source, rest = 1 - progress
-                content.visualEffect { view, proxy in
-                    let target = proxy.frame(in: .global)
-                    return view.offset(x: (start.midX - target.midX) * rest,
-                                       y: (start.midY - target.midY) * rest)
-                }
-            }
-        }
-    }
-
-    private nonisolated struct DatePath: ViewModifier, Animatable {
-        let source: CGRect
-        var progress: CGFloat
-        var animatableData: CGFloat {
-            get { progress }
-            set { progress = newValue }
-        }
-
-        func body(content: Content) -> some View {
-            let t = min(1, max(0, progress))
-            let source = source
+            let start = source
+            let rest = 1 - progress
+            let squared = progress * progress
+            let name = wraps && !service
+            let horizontal = name ? 1 - squared * squared * progress : (date ? 1 - squared : rest)
+            // Separate the two baselines before their horizontal spans
+            // intersect. The clearance vanishes at both endpoints.
+            let clearance = 4 * progress * rest
+            let lift = wraps && service ? 0.6 * start.height * clearance : 0
+            let lead = name ? 0.75 * start.height * clearance : 0
+            let rise = date ? 2 * start.height * progress : 0
             return content.visualEffect { view, proxy in
-                let target = proxy.frame(in: .global)
-                return view.offset(x: (source.midX - target.midX) * (1 - t * t),
-                                   y: (source.midY - target.midY + 2 * source.height * t) * (1 - t))
+                let target = proxy.frame(in: .named(TripFlightSpace.panel))
+                return view.offset(x: (start.midX - target.midX) * horizontal + lead,
+                                   y: (start.midY - target.midY + rise) * rest - lift)
             }
         }
     }
 }
-#endif
 
-private struct TripDetailFade: ViewModifier {
-    #if os(iOS) && !targetEnvironment(macCatalyst)
+// Keep the badge just below its traveling time. A separate translation
+// based on the entire row height can carry it through the action buttons.
+private nonisolated struct TripPlatformFlight: ViewModifier, Animatable {
+    let timeBottom: CGFloat
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let t = min(1, max(0, progress))
+        let start = timeBottom
+        content.visualEffect { view, proxy in
+            let end = proxy.frame(in: .named(TripFlightSpace.panel))
+            return view.scaleEffect(t, anchor: .top)
+                .offset(y: (start - end.minY) * (1 - t))
+        }
+    }
+}
+
+private struct TripDetailMotion: ViewModifier {
     @Environment(\.tripDetailTravel) private var travel
-    #endif
     let expansion: TripExpansion
     func body(content: Content) -> some View {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        let opacity: CGFloat
-        if case .card(let motion) = expansion { opacity = motion.progress }
-        else { opacity = 1 }
-        let active = expansion.detailsReady && opacity == 1
+        let progress: CGFloat
+        if case .card(let motion) = expansion { progress = motion.progress }
+        else { progress = 1 }
+        let active = expansion.detailsReady && progress == 1
         return content
-            .opacity(opacity)
-            .offset(y: travel * (1 - opacity))
+            // Resolve text, controls and their backgrounds as one layout
+            // before moving it with the shared spring.
+            .geometryGroup()
+            .offset(y: travel * (1 - progress))
             .allowsHitTesting(active)
             .accessibilityHidden(!active)
-        #else
-        let visible = expansion.showsDetails
-        return content.animation(RailMotion.crossfade.delay(visible ? 0.12 : 0)) {
-            $0.opacity(visible ? 1 : 0)
+    }
+}
+
+// Read the spring at the badge, so changing direction does not invalidate
+// the station lookups and both layout alternatives in RouteTimingView.
+private struct TripPlatformMotion: ViewModifier {
+    let expansion: TripExpansion
+    let time: TripElement
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if case .card(let motion) = expansion, let source = motion.snapshot.frames[time] {
+            content.modifier(TripPlatformFlight(timeBottom: source.maxY, progress: motion.progress))
+        } else {
+            content.tripDetailMotion(expansion)
         }
-        #endif
     }
 }
 
 extension View {
-    /// Keep the trailing dismissal target responsive during the spring.
+    /// Keep phase observation at the controls rather than in RideCard.body.
     @ViewBuilder func tripHeaderActions(_ expansion: TripExpansion) -> some View {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         if case .card(let motion) = expansion {
-            let active = motion.phase.open
-            self.opacity(motion.progress)
-                .allowsHitTesting(active)
-                .accessibilityHidden(!active)
+            modifier(TripHitTesting(motion: motion))
         } else { self }
-        #else
-        tripDetailFade(expansion)
-        #endif
     }
 
-    /// Only opacity changes. Don't pass the card's spring into the timeline.
-    func tripDetailFade(_ expansion: TripExpansion) -> some View {
-        modifier(TripDetailFade(expansion: expansion))
+    /// The card mask controls how much of the moving interior is visible.
+    func tripDetailMotion(_ expansion: TripExpansion) -> some View {
+        modifier(TripDetailMotion(expansion: expansion))
     }
 
-    func tripElement(_ element: TripElement) -> some View {
-        modifier(TripElementMotion(element: element))
+    func tripPlatform(_ expansion: TripExpansion, time: TripElement) -> some View {
+        modifier(TripPlatformMotion(expansion: expansion, time: time))
+    }
+
+    func tripElement(_ element: TripElement, wraps: Bool = false) -> some View {
+        modifier(TripElementMotion(element: element, wraps: wraps))
     }
 }
 
 /// Animate the path rather than resizing a stack of views on every frame.
 /// The list uses the same path with an even-odd fill to cut out the card.
-private nonisolated struct TripCardPath: Shape {
+nonisolated struct TripCardPath: Shape {
     let start: CGRect
     let inverse: Bool
     var progress: CGFloat
@@ -616,7 +625,6 @@ private nonisolated struct TripCardPath: Shape {
     }
 }
 
-#if os(iOS) && !targetEnvironment(macCatalyst)
 /// A visible inline timeline holds the source row until its actual data is
 /// ready. Cards without a timeline (including compact panels) need no wait.
 struct TripTimelinePending: PreferenceKey {
@@ -627,13 +635,12 @@ struct TripTimelinePending: PreferenceKey {
     }
 }
 
-/// Hand off at the row itself, including when a swipe reverses. Only the
-/// lightweight masks interpolate, never the scroll view or its station rows.
+/// Keep the moving glyphs fully opaque until they align with the source
+/// within one physical pixel. A wider crossfade doubles the baseline.
 private nonisolated struct TripHandoffMask: View, Animatable {
-    let motion: TripCardMotion
-    let returning: Bool
     let start: CGRect
     let inverse: Bool
+    let displayScale: CGFloat
     var progress: CGFloat
     var animatableData: CGFloat {
         get { progress }
@@ -641,28 +648,21 @@ private nonisolated struct TripHandoffMask: View, Animatable {
     }
 
     var body: some View {
-        // Crossfade the two matching row layouts near the landing,
-        // including the final subpixel travel of a long return.
-        let travel = max(abs(start.minY), abs(start.minX), start.height, 1)
-        let amount = min(1, max(0, progress * travel / RailSpacing.s4))
+        let travel = max(abs(start.minY), abs(start.minX), start.height, start.width, 1)
+        // Two translucent copies composite to less than full coverage.
+        // Exchange ownership once aligned so the text never dims at rest.
+        let landed = abs(progress) * travel * displayScale <= 0.5
         TripCardPath(start: start, inverse: inverse, progress: progress)
             .fill(.white, style: FillStyle(eoFill: inverse))
-            .opacity(inverse ? 1 : amount)
+            .opacity(!inverse && landed ? 0 : 1)
             .background {
-                if inverse { Color.white.opacity(1 - amount) }
-            }
-            // A retargeted spring can settle visually without SwiftUI
-            // delivering its transaction completion. Observe the actual mask.
-            .onChange(of: returning && progress * travel < 0.25) { _, landed in
-                if landed && !inverse {
-                    Task { @MainActor in motion.finishReturn() }
-                }
+                Color.white.opacity(inverse && landed ? 1 : 0)
             }
     }
 }
-#endif
 
 private struct TripCardSurface: View {
+    @Environment(\.displayScale) private var displayScale
     let row: CGRect
     let mask: Bool
     var inverse = false
@@ -671,25 +671,27 @@ private struct TripCardSurface: View {
     var body: some View {
         GeometryReader { proxy in
             let progress = motion.progress
-            let bounds = proxy.frame(in: .global)
+            let bounds = proxy.frame(in: .named(TripFlightSpace.panel))
             let start = row.offsetBy(dx: -bounds.minX, dy: -bounds.minY).insetBy(dx: -RailSpacing.s8, dy: 0)
             let shape = TripCardPath(start: start, inverse: inverse, progress: progress)
             if mask {
-                #if os(iOS) && !targetEnvironment(macCatalyst)
-                TripHandoffMask(motion: motion, returning: motion.phase == .closing,
-                                start: start, inverse: inverse, progress: progress)
-                #else
-                shape.fill(.white, style: FillStyle(eoFill: inverse))
-                #endif
+                TripHandoffMask(start: start, inverse: inverse, displayScale: displayScale, progress: progress)
+                    // Scope completion to the moving mask. A native sheet
+                    // can keep sibling animations in the parent transaction alive.
+                    .transaction(value: progress) { transaction in
+                        guard !inverse, motion.phase == .closing,
+                              transaction.animation != nil else { return }
+                        transaction.addAnimationCompletion(criteria: .removed) {
+                            motion.finishReturn()
+                        }
+                    }
             } else {
                 shape.fill(Color.primary.opacity(0.07))
                     .overlay { shape.stroke(Color.primary.opacity(0.24), lineWidth: 1) }
                     .opacity(1 - progress)
-                    #if os(iOS) && !targetEnvironment(macCatalyst)
                     // Both endpoints are borderless. Fade out the moving
                     // outline before handing the source back to the list.
                     .opacity(progress)
-                    #endif
             }
         }
         .allowsHitTesting(false)
@@ -724,7 +726,68 @@ private struct TripCardSurface: View {
         snapshot = row.snapshot()
     }
 
-    #if os(iOS) && !targetEnvironment(macCatalyst)
+    var progress: CGFloat { phase.open ? 1 : 0 }
+    #if DEBUG
+    @ObservationIgnored private let meter = CardFrameWindow()
+    #endif
+
+    // Endpoint sizes are shared by the title and service, and by both
+    // clocks. Keep the resolved values for the reverse trip as well.
+    @ObservationIgnored private var fontSize: DynamicTypeSize?
+    @ObservationIgnored private var points: [UIFont.TextStyle: CGFloat] = [:]
+
+    fileprivate func typeScale(for element: TripElement, size: DynamicTypeSize) -> CGFloat {
+        if fontSize != size {
+            fontSize = size
+            points.removeAll(keepingCapacity: true)
+        }
+        func pointSize(_ style: UIFont.TextStyle) -> CGFloat {
+            if let cached = points[style] { return cached }
+            let value = AppTypographyPolicy.preferredFont(forTextStyle: style).pointSize
+            points[style] = value
+            return value
+        }
+
+        let styles: (UIFont.TextStyle, UIFont.TextStyle)
+        switch element {
+        case .title, .service: styles = (.footnote, .headline)
+        case .translation: styles = (.caption1, .subheadline)
+        case .date: styles = (.footnote, .subheadline)
+        case .departure, .arrival: styles = (.subheadline, .title3)
+        default: return 1
+        }
+        return pointSize(styles.0) / pointSize(styles.1)
+    }
+
+    private var spring: Animation {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        JTMMotion.speed(RailMotion.tripCard)
+        #else
+        RailMotion.tripCard
+        #endif
+    }
+
+    func expand() {
+        guard phase == .initial else { return }
+        #if DEBUG
+        meter.begin("open")
+        #endif
+        withAnimation(spring, completionCriteria: .removed) {
+            phase = .opening
+            #if DEBUG
+            RailEvents.record(.menu, "opening")
+            #endif
+        } completion: {
+            guard self.phase == .opening, !self.slidingOut else { return }
+            self.phase = .expanded
+            #if DEBUG
+            self.meter.finish()
+            RailEvents.record(.menu, "expanded")
+            #endif
+            self.detailsReady = true
+        }
+    }
+
     @ObservationIgnored private var onReturn: (@MainActor () -> Void)?
 
     func finishReturn() {
@@ -736,81 +799,41 @@ private struct TripCardSurface: View {
         completion()
     }
 
-    var progress: CGFloat { phase.open ? 1 : 0 }
-    #if DEBUG
-    @ObservationIgnored private let meter = CardFrameWindow()
-    #endif
-    #else
-    var progress: CGFloat { phase.open ? 1 : 0 }
-    #endif
-
-    func expand() {
-        guard phase == .initial else { return }
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        #if DEBUG
-        meter.begin("open")
-        #endif
-        let spring = JTMMotion.speed(RailMotion.tripCard)
-        #else
-        let spring = RailMotion.card
-        #endif
-        withAnimation(spring, completionCriteria: .logicallyComplete) {
-            phase = .opening
-            #if DEBUG
-            RailEvents.record(.menu, "opening")
-            #endif
-        } completion: {
-            guard self.phase == .opening else { return }
-            self.phase = .expanded
-            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
-            self.meter.finish()
-            RailEvents.record(.menu, "expanded")
-            #endif
-            self.detailsReady = true
-        }
-    }
-
     func close(slide: Bool = false, completion: @escaping @MainActor () -> Void) {
-        guard !slidingOut else { return }
+        guard !slidingOut, phase != .closing else { return }
+        #if DEBUG
+        meter.begin("close")
+        #endif
         if slide, phase.open {
             // Keep the live card mounted until the slide finishes. Changing
             // the native detents can discard a SwiftUI removal transition.
-            withAnimation(RailMotion.cardReturn, completionCriteria: .logicallyComplete) {
+            withAnimation(RailMotion.cardReturn, completionCriteria: .removed) {
                 slidingOut = true
             } completion: {
+                #if DEBUG
+                self.meter.finish()
+                #endif
                 completion()
             }
             return
         }
-        guard phase != .closing else { return }
         // A resizable dock can move while its list is hidden. Resolve the
         // return frames at dismissal and freeze them for the entire spring.
         if !measurements.row.isEmpty {
             let target = measurements.snapshot()
             if target.frames != snapshot.frames { snapshot = target }
         }
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         onReturn = completion
-        #if DEBUG
-        meter.begin("close")
-        #endif
-        let spring = JTMMotion.speed(RailMotion.cardReturn)
-        #else
-        let spring = RailMotion.cardReturn
-        #endif
-        // The complementary masks have returned the row at perceptual
-        // completion. Avoid blocking taps for the spring's invisible tail.
-        withAnimation(spring, completionCriteria: .logicallyComplete) {
+        // Keep both resident layers mounted until the return spring has
+        // actually left the render tree, including after an interrupted open.
+        withAnimation(spring, completionCriteria: .removed) {
             phase = .closing
+            detailsReady = false
             #if DEBUG
             RailEvents.record(.menu, "closing")
             #endif
         } completion: {
-            #if os(iOS) && !targetEnvironment(macCatalyst)
             self.finishReturn()
-            #else
-            completion()
-            #endif
         }
     }
 }
@@ -820,6 +843,7 @@ private struct TripCardSurface: View {
 struct TripListLayer: ViewModifier {
     let isTop: Bool
     let motion: TripCardMotion?
+    var slidingMapCard = false
 
     @Environment(\.railOnDockSurface) private var docked
 
@@ -833,7 +857,7 @@ struct TripListLayer: ViewModifier {
 
     private func layer(_ content: Content) -> some View {
         content
-            .residentLayer(isTop: isTop || motion != nil)
+            .residentLayer(isTop: isTop || motion != nil || slidingMapCard)
             .allowsHitTesting(isTop)
             .accessibilityHidden(!isTop)
             .mask {
@@ -843,7 +867,11 @@ struct TripListLayer: ViewModifier {
                         .ignoresSafeArea(.container, edges: docked ? [] : .bottom)
                 } else {
                     // The phone tab bar extends into the bottom safe area.
-                    Rectangle().ignoresSafeArea(.container, edges: docked ? [] : .bottom)
+                    // The docked map detail slides over a stationary page.
+                    // Reveal the page from its top as the detail moves down.
+                    Rectangle()
+                        .ignoresSafeArea(.container, edges: docked ? [] : .bottom)
+                        .scaleEffect(y: slidingMapCard ? 0 : 1, anchor: .top)
                 }
             }
     }
@@ -852,20 +880,15 @@ struct TripListLayer: ViewModifier {
 private struct TripHitTesting: ViewModifier {
     let motion: TripCardMotion
     func body(content: Content) -> some View {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         // A render mask never disables the native controls behind it.
         // Disable the whole subtree, including its gesture, during return.
         content.allowsHitTesting(motion.phase.open && !motion.slidingOut)
             .accessibilityHidden(!motion.phase.open || motion.slidingOut)
             .offset(y: motion.slidingOut ? 96 : 0)
             .opacity(motion.slidingOut ? 0 : 1)
-        #else
-        content.allowsHitTesting(motion.phase != .closing)
-        #endif
     }
 }
 
-#if os(iOS) && !targetEnvironment(macCatalyst)
 /// Start on the first display update after mounting the live card. Otherwise
 /// the spring clock can run through the initial SwiftUI layout and skip ahead.
 @MainActor private final class TripFirstFrame: NSObject {
@@ -887,48 +910,33 @@ private struct TripHitTesting: ViewModifier {
         ready.resume()
     }
 }
-#endif
 
 struct ExpandingTripCard<Content: View>: View {
     let motion: TripCardMotion
     var dismiss: (() -> Void)?
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     @Environment(\.railOnDockSurface) private var docked
-    #endif
     @ViewBuilder var content: Content
 
     var body: some View {
         let snapshot = motion.snapshot
         content
-            #if os(iOS) && !targetEnvironment(macCatalyst)
             // Keep the environment stable. The masks, shared fields and
-            // opacity modifiers observe phase, never the entire timetable.
+            // detail modifiers observe phase, never the entire timetable.
             .environment(\.tripExpansion, .card(motion))
-            #else
-            .environment(\.tripExpansion, .card(snapshot, phase: motion.phase, detailsReady: motion.detailsReady))
-            #endif
-            #if !os(iOS) || targetEnvironment(macCatalyst)
-            .modifier(TripHitTesting(motion: motion))
-            #endif
             .background {
                 if let row = snapshot.frames[.row] {
                     TripCardSurface(row: row, mask: false, motion: motion)
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
                         .ignoresSafeArea(.container, edges: docked ? [] : .bottom)
-                        #endif
                 }
             }
             .mask {
                 if let row = snapshot.frames[.row] {
                     TripCardSurface(row: row, mask: true, motion: motion)
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
                         .ignoresSafeArea(.container, edges: docked ? [] : .bottom)
-                        #endif
                 } else {
                     Rectangle()
                 }
             }
-            #if os(iOS) && !targetEnvironment(macCatalyst)
             .contentShape(.interaction, Rectangle())
             .modifier(TripHitTesting(motion: motion))
             // A constant tier survives direction changes and dismissal.
@@ -941,7 +949,7 @@ struct ExpandingTripCard<Content: View>: View {
                         await TripFirstFrame.wait()
                         guard !Task.isCancelled, motion.phase == .initial else { return }
                         motion.expand()
-                        #if DEBUG
+                        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
                         if PanelInspector.shared.interruptNext {
                             PanelInspector.shared.interruptNext = false
                             try? await Task.sleep(for: .milliseconds(90))
@@ -950,8 +958,5 @@ struct ExpandingTripCard<Content: View>: View {
                         #endif
                     }
             }
-            #else
-            .task { motion.expand() }
-            #endif
     }
 }

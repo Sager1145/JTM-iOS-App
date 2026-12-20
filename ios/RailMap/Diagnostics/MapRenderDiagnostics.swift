@@ -28,8 +28,9 @@ final class MapRenderDiagnostics {
     }
 
     func gestureBegan() {
+        guard gestureFrameProbe.start() else { return }
         lastPanCallback = nil
-        gestureFrameProbe.start()
+        maxPanCallbackGapMilliseconds = 0
     }
 
     func gestureEnded() { gestureFrameProbe.stop() }
@@ -41,6 +42,7 @@ final class MapRenderDiagnostics {
 
     func updateLiveStatus(on mapView: MKMapView, camera: MKMapCamera, builtRect: MKMapRect) {
         guard let status else { return }
+        let host = mapView.superview as? MetalRailHostView
         status.text =
             String(
                 format: "camera:%.2f;distance:%.1f;heading:%.1f",
@@ -53,7 +55,10 @@ final class MapRenderDiagnostics {
                 mapView.bounds.width, mapView.bounds.height)
             + ";panCallbacks:\(panCallbacks);panMaxGapMs:\(maxPanCallbackGapMilliseconds)"
             + ";gestureFrames:\(gestureFrameProbe.frames);gestureMaxFrameGapMs:\(Int(gestureFrameProbe.maximumGapMilliseconds))"
+            + ";pinchSequence:\(gestureFrameProbe.sequence);pinchGapMs:\(gestureFrameProbe.latestGapMilliseconds)"
+            + ";pinchOverBudget:\(gestureFrameProbe.overBudget);pinchSamples:\(gestureFrameProbe.samples)"
             + ";covered:\(builtRect.contains(mapView.visibleMapRect) ? 1 : 0)"
+            + ";railTickMs:\(host?.maximumGestureTickMs ?? 0);drawableWaitMs:\(host?.maximumDrawableWaitMs ?? 0)"
             + ";annotationViews:\(mapView.annotations.count)"
     }
 
@@ -81,21 +86,37 @@ final class MapGestureFrameProbe {
     }
 
     private var link: CADisplayLink?
+    private var interval: RailSignpostInterval?
     private var lastTick: CFTimeInterval?
     private(set) var frames = 0
     private(set) var maximumGapMilliseconds = 0.0
 
-    func start() {
-        guard link == nil else { return }
-        lastTick = nil
+    // The cumulative counters support long sweeps. Individual gestures
+    // need separate counters so a slow first pinch cannot mask later ones.
+    private(set) var sequence = 0
+    private(set) var latestGapMilliseconds = 0.0
+    private(set) var overBudget = 0
+    private(set) var samples = 0
+
+    @discardableResult func start() -> Bool {
+        guard link == nil else { return false }
+        sequence += 1
+        latestGapMilliseconds = 0
+        samples = 0
+        overBudget = 0
+        interval = RailSignpost.map.begin("map.gesture")
+        lastTick = CACurrentMediaTime()
         let link = CADisplayLink(target: Target(self), selector: #selector(Target.tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
+        return true
     }
 
     func stop() {
         guard link != nil else { return }
+        RailSignpost.map.end("map.gesture", interval)
+        interval = nil
         link?.invalidate()
         link = nil
         lastTick = nil
@@ -104,7 +125,11 @@ final class MapGestureFrameProbe {
     private func tick() {
         let now = CACurrentMediaTime()
         if let lastTick {
-            maximumGapMilliseconds = max(maximumGapMilliseconds, (now - lastTick) * 1_000)
+            let gap = (now - lastTick) * 1_000
+            maximumGapMilliseconds = max(maximumGapMilliseconds, gap)
+            latestGapMilliseconds = max(latestGapMilliseconds, gap)
+            samples += 1
+            if gap > 1_000.0 / 60 { overBudget += 1 }
         }
         lastTick = now
         frames += 1

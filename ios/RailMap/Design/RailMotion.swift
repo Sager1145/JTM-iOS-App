@@ -28,16 +28,17 @@ enum RailMotion {
     static let navigation = Animation.spring(response: 0.42, dampingFraction: 0.90)
     static let selection = Animation.spring(response: 0.34, dampingFraction: 0.82)
     static let card = Animation.spring(response: 0.42, dampingFraction: 0.84)
-    static let cardReturn = Animation.spring(response: 0.38, dampingFraction: 0.86)
+    static let tripCard = Animation.smooth(duration: 0.44)
+    static let cardReturn = tripCard
     // Stringers’ drum balance spring, scoped to digits on a published report.
     static let statisticsCounter = Animation.spring(response: 0.60, dampingFraction: 0.80)
     static let chart = Animation.spring(response: 0.46, dampingFraction: 0.86)
-    static let press = Animation.easeOut(duration: 0.11)
+    static let press = Animation.interactiveSpring(response: 0.16, dampingFraction: 0.95)
     static let release = Animation.spring(response: 0.36, dampingFraction: 0.86)
-    static let replace = Animation.easeInOut(duration: 0.18)
-    static let crossfade = Animation.easeInOut(duration: 0.16)
+    static let replace = Animation.spring(response: 0.28, dampingFraction: 0.95)
+    static let crossfade = Animation.spring(response: 0.22, dampingFraction: 1)
     static let enter = Animation.spring(response: 0.36, dampingFraction: 0.86)
-    static let reduced = Animation.easeOut(duration: 0.14)
+    static let reduced = Animation.spring(response: 0.16, dampingFraction: 1)
 
     static let pressedScale: CGFloat = 0.96
     #endif

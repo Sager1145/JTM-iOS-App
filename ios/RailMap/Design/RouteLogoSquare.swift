@@ -57,10 +57,17 @@ struct RouteLogoSquare: View {
         self.side = side
     }
 
+    // A package refresh re-resolves the same train asynchronously. Keep
+    // the visible mark while both fields of its new lookup are pending.
+    @State private var previousMark: (id: String, path: String?, glyph: String?)?
+
     private var mark: (path: String?, glyph: String?) {
         guard let train else { return (explicitPath, systemImage) }
         if let network {
             let logo = network.logo(for: train)
+            if logo.path == nil, logo.glyph == nil, let previousMark, previousMark.id == train.id {
+                return (previousMark.path, previousMark.glyph)
+            }
             return (logo.path, logo.glyph)
         }
         return (JourneyBranding.logoPath(of: train, in: nil),
@@ -178,6 +185,11 @@ struct RouteLogoSquare: View {
             }
         }
         .frame(width: side, height: side)
+        .onChange(of: [train?.id, path, fallbackGlyph], initial: true) {
+            if let train, path != nil || fallbackGlyph != nil {
+                previousMark = (train.id, path, fallbackGlyph)
+            }
+        }
         .clipShape(Self.shape(side: side))
         .overlay {
             Self.shape(side: side).strokeBorder(Color(.separator), lineWidth: 0.5).railPassThrough()

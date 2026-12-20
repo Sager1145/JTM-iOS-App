@@ -176,6 +176,7 @@ final class RailCommandBridge {
     var canCreateOrSearch = false
     var canStepDate = false
     var canPresentPanels = false
+    var canOpenSettings = false
 
     @ObservationIgnored var performNewJourney: (@MainActor () -> Void)?
     @ObservationIgnored var performSearch: (@MainActor () -> Void)?
@@ -233,7 +234,7 @@ private struct RailMapCommands: Commands {
                 bridge?.performSettings?()
             }
             .keyboardShortcut(",", modifiers: .command)
-            .disabled(bridge?.canPresentPanels != true)
+            .disabled(bridge?.canOpenSettings != true)
         }
         #endif
         CommandGroup(replacing: .newItem) {
@@ -318,7 +319,11 @@ private struct RailMapCommands: Commands {
                 .disabled(!canReviewMap)
             Button(bridge?.layersTitle ?? localization.text("map.layers", fallback: "Map layers")) { RailTrace.mark("Button"); bridge?.performShowLayers?() }
                 .keyboardShortcut("l", modifiers: [.command, .option])
+                #if targetEnvironment(macCatalyst)
+                .disabled(bridge?.canOpenSettings != true)
+                #else
                 .disabled(bridge?.canPresentPanels != true)
+                #endif
             Divider()
             Button(bridge?.northUpTitle ?? localization.text("ios.keyboard.northUp", fallback: "North up")) { RailTrace.mark("Button"); bridge?.performResetNorth?() }
                 .keyboardShortcut("0", modifiers: .command)

@@ -1233,7 +1233,9 @@ public final class TripPack: @unchecked Sendable {
             let idx = strLowerBound(entries, nIntervalChainEntries, buf)
             return (idx < nIntervalChainEntries && cmpStrEntry(entries[idx], buf) == 0) ? idx : -1
         }
-        guard i >= 0 else { return [] }
+        guard i >= 0 else {
+            return code == Self.umekitaCode ? umekitaChain() : []
+        }
         let start = Int(entries[i].value)
         let end = i + 1 < nIntervalChainEntries ? Int(entries[i + 1].value) : nIntervalChainPieces
         guard start >= 0, end >= start, end <= nIntervalChainPieces else { return [] }
@@ -1241,6 +1243,22 @@ public final class TripPack: @unchecked Sendable {
             let p = pieces[j]
             return (slot: p.slot, line: p.line, startCm: p.startCm, endCm: p.endCm)
         }
+    }
+
+    // The JP pack contains the Umeda freight approach but its interval
+    // index stops at Osaka. Use only the reviewed section layout, and let
+    // an indexed chain supersede this compatibility entry in newer packs.
+    private static let umekitaCode = "jp-西日本旅客鉄道-東海道線-2@006911:007068"
+
+    private func umekitaChain() -> [(slot: Int32, line: Int32, startCm: Int32, endCm: Int32)] {
+        guard let north = intervalChain(forCode: "jp-西日本旅客鉄道-東海道線@006911:007068").first,
+              let south = intervalChain(forCode: "jp-西日本旅客鉄道-東海道線-2@007068:007091").first,
+              north.slot == 8968, north.endCm == 0, south.slot == 21868,
+              north.line == south.line, sectionLengthCm(21874) == 22311,
+              sectionLengthCm(21867) == 351272 else { return [] }
+        let line = north.line
+        return [north, (21874, line, 22311, 0), (21867, line, 0, 351272),
+                (south.slot, line, 0, south.startCm)]
     }
 
     // MARK: Enumeration (pack-native solver graph builds)
@@ -1254,7 +1272,15 @@ public final class TripPack: @unchecked Sendable {
     /// v1 packs and pre-v2.1 v2 packs without the chain sub-table.
     public func allIntervalChainCodes() -> [String] {
         guard let entries = intervalChainEntries, nIntervalChainEntries > 0 else { return [] }
-        return (0..<nIntervalChainEntries).map { poolString(entries[$0]) }
+        var codes = (0..<nIntervalChainEntries).map { poolString(entries[$0]) }
+        if !umekitaChain().isEmpty {
+            var key = Self.umekitaCode
+            let index = key.withUTF8 { strLowerBound(entries, nIntervalChainEntries, $0) }
+            if index == codes.count || codes[index] != Self.umekitaCode {
+                codes.insert(Self.umekitaCode, at: index)
+            }
+        }
+        return codes
     }
 
     /// Every (`lineID` string, pack line int) pair in the v2 `lineIDs` table,

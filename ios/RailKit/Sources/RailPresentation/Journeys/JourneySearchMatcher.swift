@@ -40,8 +40,8 @@ public enum JourneySearchMatcher {
     /// Whether one journey answers a query.
     ///
     /// Multilingual folded matching for names; dates and IDs retain separators.
-    /// An operator query matches `operatorID` only. A ride with no id does not
-    /// match that query by its company string.
+    /// Operator matches require a linked ID. A substring of an operator name
+    /// can also match an independent field such as a displayed station name.
     ///
     /// An empty or whitespace-only query matches everything, so a caller can
     /// hand the raw text field through without deciding first whether the
@@ -73,11 +73,10 @@ public enum JourneySearchMatcher {
         guard !prepared.isEmpty else { return false }
         let operatorIDs = queryOperatorIDs(needle, region: train.region)
         if !operatorIDs.isEmpty {
-            var ride: Set<String> = []
-            if let operatorID = train.operatorID, !operatorID.isEmpty { ride.insert(operatorID) }
-            if let more = train.operatorIDs { ride.formUnion(more) }
-            guard !ride.isEmpty else { return false }
-            return !ride.isDisjoint(with: operatorIDs)
+            if let id = train.operatorID, operatorIDs.contains(id) { return true }
+            if let more = train.operatorIDs, !operatorIDs.isDisjoint(with: more) { return true }
+            // “Sendai” also occurs in Sendai Airport Transit. Keep searching
+            // JR journeys for both 仙台 and 川内 under their displayed names.
         }
         func hit(_ field: String?) -> Bool {
             guard let field, !field.isEmpty else { return false }

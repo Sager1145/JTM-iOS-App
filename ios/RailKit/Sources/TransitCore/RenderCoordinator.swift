@@ -98,6 +98,7 @@ public final class RenderCoordinator: @unchecked Sendable {
                 Self.buildView(restyle, styleZoom: styleZoom, tiles: tiles, id: id, lines: lines, state: viewState, stationDotsOnly: profile.stationDotsOnly)
             }
         )
+        scheduler.phoneOverview = profile.phoneStationLabels
         scheduler.byteBudget = tileCacheBudgets.buildBytes   // injected build cap (F1); the scheduler's eviction is unchanged
         labelLayout.displayState = { [unowned self] in stagedStates[$0] ?? .hidden }   // K-2, states at the pass start
     }

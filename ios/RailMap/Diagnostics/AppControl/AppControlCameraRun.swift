@@ -93,6 +93,7 @@ struct AppControlCameraRun {
         return [
             "action": .string(action.name),
             "stationLabels": .array(names),
+            "mapBottomCover": round(controller.journeyMenuBottomObstruction ?? controller.bottomObstruction),
             "labelsPending": .bool(labels?.pending ?? false),
             "networkVisible": .bool(labels?.network ?? false),
             "tripInputs": .number(Double(labels?.trips ?? 0)),
@@ -206,7 +207,7 @@ private final class RunMeter: NSObject {
         guard link == nil else { return }
         lastRebuilds = AppControlCameraRun.counters(statusText: statusText()).rebuilds
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
     }

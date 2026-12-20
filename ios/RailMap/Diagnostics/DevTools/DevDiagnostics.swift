@@ -18,7 +18,7 @@ enum DevDiagnostics {
 
     /// Newest last. Reads the store off the main thread.
     static func logs(limit: Int = 400, sinceSeconds: TimeInterval = 3600) async -> [LogLine] {
-        await Task.detached(priority: .utility) { () -> [LogLine] in
+        let persisted = await Task.detached(priority: .utility) { () -> [LogLine] in
             guard let store = try? OSLogStore(scope: .currentProcessIdentifier) else { return [] }
             let position = store.position(date: Date().addingTimeInterval(-sinceSeconds))
             // `com.JRM.RailMap` carries the display-batch log (`RailNetworkStore`).
@@ -40,6 +40,17 @@ enum DevDiagnostics {
             }
             return Array(lines.suffix(limit))
         }.value
+        // Debug-level OSLog entries need not persist. Label in-memory actions
+        // distinctly so an empty process store cannot masquerade as inactivity.
+        guard persisted.isEmpty else { return persisted }
+        let cutoff = Date().addingTimeInterval(-sinceSeconds)
+        return RailTrace.snapshot().events.suffix(limit).compactMap { event in
+            let timestamp = Date(timeIntervalSince1970: Double(event.timeMs) / 1000)
+            guard timestamp >= cutoff else { return nil }
+            return LogLine(id: event.sequence, date: timestamp, level: "debug",
+                           category: "trace (memory)",
+                           message: "\(event.kind) \(event.file):\(event.line)")
+        }
     }
 
     /// Writes `exports/diagnostics-<time>.json` under the control root.

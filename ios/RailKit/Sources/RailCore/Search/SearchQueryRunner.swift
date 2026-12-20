@@ -103,6 +103,20 @@ struct SearchQueryRunner {
         var remaining: [String] = []
         // Phase 1: companies (they narrow the line lookup that follows).
         let raw = Self.tokens(text)
+        // In a station picker, "Osaka" can mean the JR station even when
+        // it is also indexed as an Osaka Metro alias. Offer the operator as
+        // a chip, and leave an explicit company + station query intact.
+        if scope.contains(.stations), let first = raw.first,
+           raw.count == 1 || (raw.count == 2 && SearchKeywords.stationWords.contains(SearchNormalizer.canonical(raw[1]))) {
+            let key = SearchNormalizer.canonical(first)
+            if index.ambiguousStationKeys.contains(key) {
+                parsed.residual = [first]
+                if raw.count == 2 { parsed.typeHint = .stations }
+                let candidates = (index.companyExact[key] ?? []) + (index.lineExact[key] ?? [])
+                parsed.suggested = candidates.prefix(6).map { filter($0, source: first) }
+                return parsed
+            }
+        }
         var i = 0
         while i < raw.count {
             if i + 1 < raw.count {

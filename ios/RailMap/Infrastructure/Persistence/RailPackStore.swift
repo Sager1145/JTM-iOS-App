@@ -69,7 +69,7 @@ final class RailPackStore: @unchecked Sendable {
         /// and `RiddenRouteStore` so compiled trip cache entries match 1:1 across callers.
         var packVersionKey: String {
             let revision = switch country {
-            case "jp": 11
+            case "jp": 12
             case "tw": 6
             default: 5
             }

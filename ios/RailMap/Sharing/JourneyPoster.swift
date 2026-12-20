@@ -159,16 +159,14 @@ struct JourneyPoster {
                                           paper.withAlphaComponent(0).cgColor] as CFArray, locations: nil) {
             cg.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: unit * 84), options: [])
         }
-        // Use one stroke in the app's line colour for each independent span.
-        cg.setLineWidth(2.8 * unit)
         for (route, color) in zip(geometry.routes, colors) {
-            cg.setStrokeColor(color.cgColor)
+            cg.beginPath()
             for line in route.lines {
                 guard let start = line.first else { continue }
                 cg.move(to: snapshot.point(for: start))
                 for coordinate in line.dropFirst() { cg.addLine(to: snapshot.point(for: coordinate)) }
             }
-            cg.strokePath()
+            StatisticsMapSnapshot.strokeRoute(in: cg, color: color, dark: dark, scale: unit)
         }
         let ranked = geometry.stations.values.filter { $0.priority > 0 }.sorted {
             if $0.priority != $1.priority { return $0.priority > $1.priority }

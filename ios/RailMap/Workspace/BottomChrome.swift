@@ -56,9 +56,15 @@ struct BottomChromeMetrics: Equatable {
     var minimumStage: SheetStage = .compact
     /// A native sidebar supplies navigation, so Duo can collapse to its header.
     var compactFloor: CGFloat = minimumCompact
-    /// A Trip replaces the tab bar and its compact stop. Its lower stop is
+    /// A Trip covers the tab bar and replaces its compact stop. Its lower stop is
     /// measured through the route actions, excluding the system bottom inset.
     var tripMinimum: CGFloat? = nil
+    /// Keep the source row stationary until the first drag from a half-height list.
+    var keepsTripSourceHeight = false
+    private var listHeight: CGFloat { max(Self.minimumCompact + 1, screenHeight * Self.mediumFraction + 8) }
+    var hasTripSourceStop: Bool {
+        keepsTripSourceHeight && (tripMinimum ?? listHeight) < listHeight - 1
+    }
 
     /// The system tab bar, the fixed title bar and their breathing room, at
     /// the standard text sizes. The Sheet adds the device's bottom safe area
@@ -95,6 +101,7 @@ struct BottomChromeMetrics: Equatable {
     static let smallestLegibleScale: CGFloat = 0.5
 
     var compact: CGFloat {
+        if hasTripSourceStop, let tripMinimum { return tripMinimum }
         let wanted = max(compactRow, compactFloor)
         // At an accessibility size there IS no medium stop (see `detents`), so
         // the clamp that keeps the two far enough apart to be different
@@ -113,7 +120,7 @@ struct BottomChromeMetrics: Equatable {
     /// the header's morph is measured against it, and both of those want the
     /// same reference height whether or not the sheet can rest at it.
     var medium: CGFloat {
-        tripMinimum ?? max(Self.minimumCompact + 1, screenHeight * Self.mediumFraction + 8)
+        hasTripSourceStop ? listHeight : (tripMinimum ?? listHeight)
     }
 
     var compactDetent: PresentationDetent { .height(compact) }
@@ -137,6 +144,7 @@ struct BottomChromeMetrics: Equatable {
         // a panel showing a title and nothing else. So the half goes and the
         // two useful ends stay — collapsed, where the map is the point, and
         // full, where the reading is.
+        if hasTripSourceStop { return [compactDetent, mediumDetent, .large] }
         if tripMinimum != nil { return [mediumDetent, .large] }
         return isAccessibilitySize
             ? [compactDetent, .large]
@@ -145,6 +153,7 @@ struct BottomChromeMetrics: Equatable {
 
     /// The stops this window actually offers, smallest first.
     var stages: [SheetStage] {
+        if hasTripSourceStop { return [.compact, .medium, .expanded] }
         if tripMinimum != nil { return [.medium, .expanded] }
         if minimumStage == .medium { return isAccessibilitySize ? [.expanded] : [.medium, .expanded] }
         return isAccessibilitySize ? [.compact, .expanded] : [.compact, .medium, .expanded]

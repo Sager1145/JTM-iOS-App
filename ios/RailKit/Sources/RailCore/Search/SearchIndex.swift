@@ -60,6 +60,8 @@ public final class SearchIndex: Sendable {
     let units: [UInt16]
 
     // Filter lookups (canonical key → documents).
+    /// Exact station spellings that would otherwise be consumed as filters.
+    let ambiguousStationKeys: Set<[UInt16]>
     let companyExact: [[UInt16]: [Int32]]
     let lineExact: [[UInt16]: [Int32]]
     let lineStem: [[UInt16]: [Int32]]
@@ -84,6 +86,7 @@ public final class SearchIndex: Sendable {
         var docByEntity: [SearchEntityID: Int32] = [:]
         var nameBlob: [UInt8] = [], nameStart: [UInt32] = []
         var keys: [KeyRecord] = [], units: [UInt16] = []
+        var stationKeys = Set<[UInt16]>()
         var companyExact: [[UInt16]: [Int32]] = [:]
         var lineExact: [[UInt16]: [Int32]] = [:]
         var lineStem: [[UInt16]: [Int32]] = [:]
@@ -140,6 +143,7 @@ public final class SearchIndex: Sendable {
                         name: nameRef, length: UInt16(canonical.count), flags: name.source.rawValue | noFuzzy))
                     units.append(contentsOf: canonical)
                     switch document.entity.kind {
+                    case .station: stationKeys.insert(canonical)
                     case .company: companyExact[canonical, default: []].append(doc)
                     case .line:
                         lineExact[canonical, default: []].append(doc)
@@ -189,6 +193,7 @@ public final class SearchIndex: Sendable {
         self.lineDocByRef = lineDocByRef; self.operatorDocByRef = operatorDocByRef
         self.nameBlob = nameBlob; self.nameStart = nameStart
         self.keys = keys; self.units = units
+        self.ambiguousStationKeys = Set(companyExact.keys).union(lineExact.keys).intersection(stationKeys)
         self.companyExact = companyExact; self.lineExact = lineExact; self.lineStem = lineStem
         self.pool = SearchScratchPool()
     }

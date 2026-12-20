@@ -35,7 +35,7 @@ struct ServicePatternPickerView: View {
 
 
     init(
-        region: String, rideDate: String?,
+        region: String, rideDate: String?, initialLine: String? = nil,
         onSelectDate: ((String?) -> Void)? = nil,
         onSelectTrip: @escaping (TrainTimetableDatabase.Trip) -> Void,
         onSelectDraft: ((TrainTimetableDatabase.Trip) -> Void)? = nil,
@@ -43,6 +43,7 @@ struct ServicePatternPickerView: View {
     ) {
         self.region = region
         _rideDate = State(initialValue: rideDate)
+        _lineFilter = State(initialValue: initialLine)
         self.onSelectDate = onSelectDate
         self.onSelectTrip = onSelectTrip
         self.onSelectDraft = onSelectDraft

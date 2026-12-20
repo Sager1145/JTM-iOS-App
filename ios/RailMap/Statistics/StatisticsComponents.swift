@@ -230,6 +230,8 @@ struct StatisticsColumnChart: View {
                             .frame(maxWidth: .infinity, minHeight: height + 20, alignment: .bottom)
                         Text(column.label)
                             .font(.caption.weight(active ? .bold : .regular))
+                            .contentTransition(reduceMotion ? .opacity : .interpolate)
+                            .railAnimation(RailMotion.selection, value: active, reduceMotion: reduceMotion)
                             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
                             .foregroundStyle(active ? Color.primary : .statsCaption)
                     }

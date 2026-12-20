@@ -9,6 +9,7 @@ import SwiftUI
 struct EditorTimeSection: View, JourneyEditorLabelling {
     @Environment(AppLocalization.self) var localization
     let model: TripDraftModel
+    let advanceFromArrival: () -> Void
     @FocusState private var focusedActual: Bool?
 
     var body: some View {
@@ -88,6 +89,7 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
             setDateTime: { model.setClock($0, isDeparture: isDeparture) },
             setDay: { model.setDay($0, isDeparture: isDeparture) },
             clearTime: { model.clearTime(isDeparture: isDeparture) },
+            advanceFromTime: isDeparture ? nil : advanceFromArrival,
             pendingInput: { date, pending in
                 let field: TripDraftModel.Field = date
                     ? (isDeparture ? .date : .arrivalDate) : (isDeparture ? .departure : .arrival)

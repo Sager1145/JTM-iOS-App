@@ -237,7 +237,8 @@ final class MapAnnotationReconciler {
             return
         }
         UIView.animate(withDuration: duration, delay: 0,
-                       options: [.beginFromCurrentState, .curveEaseOut, .allowUserInteraction]) {
+                       usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
             view.alpha = alpha
         } completion: { finished in
             completion?(finished)

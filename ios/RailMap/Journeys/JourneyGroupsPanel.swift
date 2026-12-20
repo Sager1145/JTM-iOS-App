@@ -209,6 +209,7 @@ struct JourneyGroupsPanel: View {
             Button(text("createShort")) { RailTrace.mark("Button"); create() }
                 .buttonStyle(.railPrimary)
                 .disabled(clean.isEmpty || duplicate)
+                .saturation(clean.isEmpty || duplicate ? 0 : 1)
                 .accessibilityIdentifier("groupNewSave")
             SheetCloseButton(accessibilityLabel: Text(localization.text("ios.cancel", fallback: "Cancel"))) {
                 name = ""

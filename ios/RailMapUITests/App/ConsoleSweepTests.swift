@@ -80,13 +80,13 @@ final class ConsoleSweepTests: XCTestCase {
             share.tap()
             let composer = element("shareComposerRoot", in: app)
             XCTAssertTrue(composer.waitForExistence(timeout: 8), "the share composer did not appear")
-            let look = app.segmentedControls["shareLookPicker"]
+            let look = element("shareLookPicker", in: app)
             XCTAssertTrue(look.waitForExistence(timeout: 4))
             let lookChoice = look.buttons[appearance == "dark" ? "Dark" : "Light"]
             XCTAssertTrue(lookChoice.exists)
             lookChoice.tap()
             XCTAssertTrue(lookChoice.isSelected)
-            let aspect = app.segmentedControls["shareAspectPicker"]
+            let aspect = element("shareAspectPicker", in: app)
             XCTAssertTrue(aspect.waitForExistence(timeout: 4))
             for name in ["Story", "Portrait", "Square"] {
                 let segment = aspect.buttons[name]
@@ -267,41 +267,32 @@ final class ConsoleSweepTests: XCTestCase {
         app.tabBars.buttons.element(boundBy: index(of: "all")).tap()
         settle()
 
-        let rows = app.collectionViews.cells
-        guard rows.count > 0 else {
-            // Not a failure: a store with no journeys is a legitimate state,
-            // and the empty path is worth logging too.
+        // History includes controls before the first journey. The seeded
+        // store must provide a real row even if the previous walk docked it.
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'journeyRow-'")).firstMatch
+        if !row.exists || !row.isHittable {
+            let header = element("panelHeader", in: app)
+            let start = header.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -320)))
+            settle()
+        }
+        guard row.waitForExistence(timeout: 8), row.isHittable else {
+            XCTFail("No tappable History journey in the sample store")
             return
         }
-        rows.element(boundBy: 0).tap()
-        settle(1.5)
-
-        // The card's own primary action, whatever the resolver picked — by
-        // identifier, because both halves of the old lookup were wrong on this
-        // simulator: the three English labels it guessed at are the reader's
-        // language, and WHICH of them the card is showing is the resolver's
-        // decision rather than something a test can name in advance.
-        let primary = element("journeyPrimaryAction", in: app)
-        if primary.waitForExistence(timeout: 6) {
-            primary.tap()
-            settle(1.5)
-        } else {
-            XCTFail("the journey card has no primary action")
-        }
-        // A save action opens an editor over the menu; return through both
-        // presentations before the next destination uses the resident tabs.
+        row.tap()
+        let edit = element("journeyMenuEdit", in: app)
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        edit.tap()
         let cancelEditor = element("newTripCancel", in: app)
-        if cancelEditor.exists, cancelEditor.isHittable {
-            cancelEditor.tap()
-            settle()
-        }
+        XCTAssertTrue(cancelEditor.waitForExistence(timeout: 10))
+        cancelEditor.tap()
+        XCTAssertTrue(cancelEditor.waitForNonExistence(timeout: 8))
         let closeMenu = element("journeyBackToList", in: app)
         XCTAssertTrue(closeMenu.waitForExistence(timeout: 8))
-        if closeMenu.exists, closeMenu.isHittable {
-            closeMenu.tap()
-            XCTAssertTrue(closeMenu.waitForNonExistence(timeout: 8))
-            settle()
-        }
+        closeMenu.tap()
+        XCTAssertTrue(closeMenu.waitForNonExistence(timeout: 8))
+        settle()
     }
 
     // MARK: - search

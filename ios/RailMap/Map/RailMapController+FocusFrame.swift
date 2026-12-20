@@ -51,10 +51,24 @@ extension RailMapController {
     var focusFramePolicy: FocusFramePolicy {
         let fallback = baseFramingInsets
         let bounds = mapView?.bounds ?? .zero
+        var menu = dockedMenuSpan(in: bounds)
+        var controls = controlColumnSpan(in: bounds)
+        #if DEBUG && targetEnvironment(macCatalyst)
+        if let mapView, let panel = DevToolsController.shared.obstruction(in: mapView),
+           panel.intersects(bounds) {
+            let span = FocusFramePolicy.Span(minX: panel.minX, maxX: panel.maxX)
+            if let dock = menu, (dock.minX + dock.maxX < bounds.width) != (panel.midX < bounds.midX) {
+                controls = span
+            } else {
+                menu = FocusFramePolicy.Span(minX: min(menu?.minX ?? panel.minX, panel.minX),
+                                             maxX: max(menu?.maxX ?? panel.maxX, panel.maxX))
+            }
+        }
+        #endif
         return FocusFramePolicy(
             mapWidth: bounds.width, mapHeight: bounds.height,
-            dockedMenu: dockedMenuSpan(in: bounds),
-            controlColumn: controlColumnSpan(in: bounds),
+            dockedMenu: menu,
+            controlColumn: controls,
             fallback: FocusFramePolicy.Insets(
                 top: fallback.top, left: fallback.left, bottom: fallback.bottom, right: fallback.right))
     }

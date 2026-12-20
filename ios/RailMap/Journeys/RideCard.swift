@@ -18,6 +18,13 @@ struct TripHeaderHeightKey: PreferenceKey {
     }
 }
 
+private struct TripActionsInBody: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct TripActionsInContent: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -45,8 +52,12 @@ private struct TripActionMeasurement: ViewModifier {
             if bottom > 0 {
                 GeometryReader { viewport in
                     let top = viewport.frame(in: .named("tripMenuTop")).minY
+                    // UIKit adds the bottom inset to a height detent. Keep
+                    // the sheet edge inside the gap before the station card.
+                    let gap = WorkspaceMenuMetrics.contentSpacing - 1 / scale
+                    let excess = max(0, viewport.safeAreaInsets.bottom - gap)
                     Color.clear.preference(key: TripActionHeightKey.self,
-                                           value: ceil((top + bottom) * scale) / scale)
+                                           value: ceil((top + bottom - excess) * scale) / scale)
                         .preference(key: TripHeaderHeightKey.self, value: top)
                 }
             }
@@ -188,11 +199,7 @@ struct RideCard: View {
             VStack(alignment: .leading, spacing: RailSpacing.s2) {
                 JourneyServiceFields(train: train)
                 if name.original != nil {
-                    #if os(iOS) && !targetEnvironment(macCatalyst)
                     Text(verbatim: name.primary).tripElement(.translation).font(.subheadline)
-                    #else
-                    Text(verbatim: name.primary).font(.subheadline).tripDetailFade(tripExpansion)
-                    #endif
                 }
             }
             .accessibilityElement(children: .combine)
@@ -218,15 +225,6 @@ struct RideCard: View {
         compact + (expanded - compact) * progress
     }
 
-    // The card mask reveals the final scroll hierarchy in both directions.
-    private var mountsDetailBody: Bool {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        true
-        #else
-        tripExpansion.detailsReady
-        #endif
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             if !scrollsHeader {
@@ -236,17 +234,7 @@ struct RideCard: View {
             }
 
             Group {
-                if !isCompact && !scrollsHeader && !mountsDetailBody {
-                    #if !os(iOS) || targetEnvironment(macCatalyst)
-                    // Match the first row of the scroll view without creating
-                    // its UIKit scroll host and lazy layout on the tap frame.
-                    routeTiming
-                        .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
-                        .padding(.top, RailSpacing.s4)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .tripDetailFade(tripExpansion)
-                    #endif
-                } else if !isCompact {
+                if !isCompact {
                     ScrollView {
                         // Keep the actions measurable even in a short viewport.
                         // RideDetailContent owns the lazy timeline below them.
@@ -263,16 +251,15 @@ struct RideCard: View {
                             routeTiming
                                 .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
 
-                            if mountsDetailBody {
+                            // Move the actions and timeline together. Independent
+                            // transforms let newly mounted lazy rows overtake the buttons.
+                            VStack(alignment: .leading, spacing: WorkspaceMenuMetrics.contentSpacing) {
                                 // §5.5: when the route needs a decision, the reason and
                                 // the affected interval come BEFORE the actions.
                                 if JourneyStateBlock.isPresent(presentation) {
                                     JourneyStateBlock(presentation: presentation)
                                         .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
-                                        #if os(iOS) && !targetEnvironment(macCatalyst)
                                         .compositingGroup()
-                                        .tripDetailFade(tripExpansion)
-                                        #endif
                                 }
 
                                 QuietActionGroup(
@@ -285,15 +272,12 @@ struct RideCard: View {
                                 )
                                 .padding(.horizontal, WorkspaceMenuMetrics.horizontalInset)
                                 .frame(minHeight: WorkspaceMenuMetrics.touchSide)
-                                #if os(iOS) && !targetEnvironment(macCatalyst)
                                 .compositingGroup()
-                                .tripDetailFade(tripExpansion)
-                                #endif
                                 .background {
                                     GeometryReader { actions in
                                         Color.clear.preference(
-                                            key: TripActionsInContent.self,
-                                            value: actions.frame(in: .named("tripScrollContent")).maxY)
+                                            key: TripActionsInBody.self,
+                                            value: actions.frame(in: .named("tripActionBody")).maxY)
                                     }
                                 }
 
@@ -370,21 +354,25 @@ struct RideCard: View {
                                     tripNoteFlow: tripNoteFlow,
                                     actionButtonHeight: SheetIconButton<Image>.visualSide
                                 )
-                                #if os(iOS) && !targetEnvironment(macCatalyst)
-                                .tripDetailFade(tripExpansion)
-                                #endif
+                            }
+                            .coordinateSpace(name: "tripActionBody")
+                            .tripDetailMotion(tripExpansion)
+                            // Read the stack origin outside its travel transform so
+                            // the entry animation never changes the resting detent.
+                            .backgroundPreferenceValue(TripActionsInBody.self) { bottom in
+                                if bottom > 0 {
+                                    GeometryReader { body in
+                                        let top = body.frame(in: .named("tripScrollContent")).minY
+                                        Color.clear.preference(key: TripActionsInContent.self, value: top + bottom)
+                                    }
+                                }
                             }
                         }
                         .padding(.top, RailSpacing.s4)
                         .coordinateSpace(name: "tripScrollContent")
                         .id("tripContentOrigin")
-                        #if !os(iOS) || targetEnvironment(macCatalyst)
-                        .tripDetailFade(tripExpansion)
-                        #endif
                     }
-                    #if os(iOS) && !targetEnvironment(macCatalyst)
                     .modifier(TripBodyReveal(expansion: tripExpansion))
-                    #endif
                     .modifier(TripActionMeasurement(atMinimum: atMinimum))
                 // No bottom content margin here, and that is the fix rather
                 // than an omission: the panel reaches under the system tab
@@ -488,14 +476,10 @@ struct RideCard: View {
                             alignment: .top)
                         .clipped()
                         .accessibilityHidden(progress < 0.5)
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
                         // Move the measured chip outside its local clipping frame.
                         .tripElement(.date)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        #else
-                        .tripDetailFade(tripExpansion)
-                        #endif
                 }
             }
 
@@ -628,10 +612,6 @@ struct RideCard: View {
         // What is left is what §3.2 asked for, a line of metadata: the day
         // this journey is filed under. The title carries the service type.
         chipContent
-            #if !os(iOS) || targetEnvironment(macCatalyst)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            #endif
             // Use the text's own line height so the layout's 5 pt gap matches
             // the list card's title/date stack.
             // The whole date, spoken, whichever way it is drawn — a reader
@@ -850,7 +830,6 @@ private struct RideIdentityHeaderLayout: Layout {
     }
 }
 
-#if os(iOS) && !targetEnvironment(macCatalyst)
 /// The shared route can start above the scroll viewport. Let the outer card
 /// own the moving boundary and restore normal clipping as the route lands.
 private struct TripBodyReveal: ViewModifier {
@@ -861,11 +840,11 @@ private struct TripBodyReveal: ViewModifier {
         if case .card(let motion) = expansion {
             let active = motion.phase == .expanded
             GeometryReader { proxy in
-                let viewportTop = proxy.frame(in: .global).minY
+                let viewportTop = proxy.frame(in: .named(TripFlightSpace.panel)).minY
                 let row = motion.snapshot.frames[.row]
                 let distance = min(0, (row?.minY ?? viewportTop) - viewportTop)
                 // Start the secondary content below the traveling clocks.
-                // The same offset keeps platform badges clear of their station.
+                // Platform badges follow the corresponding clock independently.
                 let travel = max(0, (row?.maxY ?? viewportTop) - viewportTop)
                 content
                     .environment(\.tripDetailTravel, travel)
@@ -899,4 +878,3 @@ private struct TripBodyReveal: ViewModifier {
         }
     }
 }
-#endif

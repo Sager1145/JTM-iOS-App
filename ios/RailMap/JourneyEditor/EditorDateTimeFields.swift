@@ -360,6 +360,7 @@ struct TypedDateTimeField: View {
     let setDateTime: (Date) -> Void
     let setDay: (Date) -> Void
     let clearTime: () -> Void
+    let advanceFromTime: (() -> Void)?
     let pendingInput: (_ date: Bool, _ pending: Bool) -> Void
     @State private var dateText = ""
     @State private var timeText = ""
@@ -397,6 +398,15 @@ struct TypedDateTimeField: View {
                     .multilineTextAlignment(.center)
                     .autocorrectionDisabled()
                     .focused($focused, equals: .time)
+                    #if targetEnvironment(macCatalyst)
+                    .onKeyPress(keys: [.tab], phases: [.down, .repeat]) { press in
+                        guard let advanceFromTime, focused == .time,
+                              press.modifiers.isSubset(of: [.shift]) else { return .ignored }
+                        if press.modifiers.contains(.shift) { focused = .date }
+                        else { advanceFromTime() }
+                        return .handled
+                    }
+                    #endif
                     .frame(minWidth: timeFieldWidth, maxWidth: timeFieldWidth + 30, minHeight: RailSize.touch)
                     .background(RailPalette.field, in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
                     .accessibilityLabel("\(title) · \(localization.text("ios.newTrip.time"))")

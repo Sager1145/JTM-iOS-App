@@ -36,6 +36,23 @@ public final class MetalRailRenderer {
     private let nodeRGBPipeline: MTLRenderPipelineState
     private let zoomPipeline: MTLRenderPipelineState
     private var outgoing: ZoomOverlay?
+    // Only recycle a completed blend. During an interrupted blend the
+    // outgoing texture is still sampled by the capture pass.
+    private var idleCapture: MTLTexture?
+
+    private func captureTarget(for view: MTLTexture) -> MTLTexture? {
+        let cached = idleCapture
+        idleCapture = nil
+        if let cached, cached.width == view.width, cached.height == view.height {
+            return cached
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: pixelFormat, width: view.width, height: view.height, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .private
+        return device.makeTexture(descriptor: descriptor)
+    }
+
     private struct Scene {
         let frame: StyleFrame?
         let trips: TripMesh?
@@ -56,6 +73,7 @@ public final class MetalRailRenderer {
     public func resetZoomTransition() {
         lastScene = nil
         outgoing = nil
+        idleCapture = nil
     }
 
     private let buffers: RibbonBuffers
@@ -237,14 +255,17 @@ public final class MetalRailRenderer {
             if let outgoing {
                 weight = ZoomOverlay.weight(elapsed: time - outgoing.start,
                                             zoomDelta: camera.selectionZoom - outgoing.camera.selectionZoom)
-                if weight == 0 { self.outgoing = nil }
+                if weight == 0 {
+                    // Submissions on this queue execute in order. Avoid retaining
+                    // large external-display surfaces between gestures.
+                    if cb.commandQueue === commandQueue, outgoing.texture.allocatedSize <= 32 * 1024 * 1024 {
+                        idleCapture = outgoing.texture
+                    }
+                    self.outgoing = nil
+                }
             }
             if next.changesLevel(from: previous) {
-                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat,
-                    width: view.width, height: view.height, mipmapped: false)
-                d.usage = [.renderTarget, .shaderRead]
-                d.storageMode = .private
-                if let texture = device.makeTexture(descriptor: d),
+                if let texture = captureTarget(for: view),
                    let capture = clearedEncoder(texture, on: cb) {
                     // If another level arrives mid-fade, start from the visible
                     // mixture. The previous texture dies with this command buffer.
@@ -315,14 +336,16 @@ public final class MetalRailRenderer {
         for item in frame.drawItems {
             guard let tf = frame.tiles[item.tile], let gpu = buffers.tiles[item.tile],
                   let vb = gpu.vertexBuffer, let ib = gpu.indexBuffer, item.batch < tf.mesh.batches.count else { continue }
-            let margin = Double(gpu.reachPt) * camera.mapPointsPerPoint
-            let o = item.tile.origin, size = item.tile.size
-            let rect = Rect2(minX: o.x - margin, minY: o.y - margin, maxX: o.x + size + margin, maxY: o.y + size + margin)
-            guard rect.intersects(visible) else { continue }
             let tileView: TileViewUniform
             if let existing = tileViewScratch[item.tile] {
                 tileView = existing
             } else {
+                // The frame and camera stay fixed across casing, fill and
+                // pattern passes. A cached uniform already passed this cull.
+                let margin = Double(gpu.reachPt) * camera.mapPointsPerPoint
+                let o = item.tile.origin, size = item.tile.size
+                let rect = Rect2(minX: o.x - margin, minY: o.y - margin, maxX: o.x + size + margin, maxY: o.y + size + margin)
+                guard rect.intersects(visible) else { continue }
                 let created = TileViewUniform(modelViewProjectionMatrix: camera.tileToClip(item.tile),
                                               tilePerPoint: camera.tilePerPoint(zoom: Int(item.tile.z)))
                 tileViewScratch[item.tile] = created

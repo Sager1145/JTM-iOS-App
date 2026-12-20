@@ -79,12 +79,23 @@ struct DockedCard<Content: View>: View {
                     guard beganInHeader(value) else { return }
                     draggingHeader = true
                 }
-                dragTranslation = value.translation.height
+                // Track the actual frame after rubber-banding. This also
+                // attenuates release velocity as resistance increases.
+                var tracking = Transaction(animation: nil)
+                tracking.isContinuous = true
+                tracking.tracksVelocity = !reduceMotion
+                withTransaction(tracking) { dragTranslation = value.translation.height }
             }
             .onEnded { value in
                 RailTrace.mark("onEnded")
                 guard draggingHeader || beganInHeader(value) else { return }
-                let projected = metrics.height(of: settledStage) - value.predictedEndTranslation.height
+                let base = min(room, metrics.height(of: settledStage))
+                let released = base - value.translation.height
+                let minimum = min(room, metrics.height(of: metrics.stages.first ?? .compact))
+                // A quick reversal while still stretched must return to
+                // the crossed stop, never fling through it to the other one.
+                let projected = released < minimum || released > room
+                    ? released : base - value.predictedEndTranslation.height
                 settle(at: metrics.stage(nearest: projected))
             }
     }
@@ -98,7 +109,8 @@ struct DockedCard<Content: View>: View {
     }
 
     private func beganInHeader(_ value: DragGesture.Value) -> Bool {
-        onStageChange != nil && (headerDragTop...headerDragTop + headerDragHeight).contains(value.startLocation.y)
+        onStageChange != nil && abs(value.translation.height) > abs(value.translation.width)
+            && (headerDragTop...headerDragTop + headerDragHeight).contains(value.startLocation.y)
     }
 
     private func syncMorph() {

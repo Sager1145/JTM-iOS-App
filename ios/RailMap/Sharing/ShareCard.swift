@@ -41,14 +41,14 @@ enum ShareStopsMode: String, CaseIterable, Identifiable {
 
 /// Everything a card prints, already formatted. Built once per scope and
 /// option change by ``ShareCardBuilder``; the view only lays it out.
-struct ShareCardContent {
-    struct Fact: Identifiable {
+struct ShareCardContent: Equatable {
+    struct Fact: Identifiable, Equatable {
         let id: String
         let value: String
         let label: String
     }
 
-    struct Row: Identifiable {
+    struct Row: Identifiable, Equatable {
         let id: String
         let leading: String
         let title: String
@@ -57,24 +57,30 @@ struct ShareCardContent {
         var station: Station?
     }
 
-    struct Station {
+    struct Station: Equatable {
         let evidence: StopCallEvidence
         let overnight: Bool
         let segments: [Color]
         let captions: [TripTimelineStyle.Line]
         let ridden: Bool
 
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.evidence == rhs.evidence && lhs.overnight == rhs.overnight
+                && lhs.segments == rhs.segments && lhs.ridden == rhs.ridden
+                && lhs.captions.elementsEqual(rhs.captions) { $0.name == $1.name && $0.color == $1.color }
+        }
+
         var height: CGFloat { 36 + 15 * CGFloat(captions.count) }
     }
 
-    struct Bar: Identifiable {
+    struct Bar: Identifiable, Equatable {
         let id: String
         let label: String
         let value: String
         let fraction: Double
     }
 
-    enum Body {
+    enum Body: Equatable {
         case journey(origin: String, departure: String?, destination: String, arrival: String?)
         case list
         case statistics(hero: String, heroUnit: String, heroCaption: String,
@@ -97,10 +103,22 @@ struct ShareCardContent {
         return false
     }
 
-    // Shapes set the minimum canvas. A long timeline extends the image
-    // instead of quietly dropping stations from the export.
+    func timelineColumns(square: Bool) -> [ArraySlice<Row>] {
+        guard square, !rows.isEmpty else { return [rows[...]] }
+        let height = rows.reduce(CGFloat.zero) { $0 + ($1.station?.height ?? 0) }
+        // Balance the width of the timeline against its height. A single
+        // column still gets the full width for most short journeys.
+        let count = max(1, Int((height / 360).squareRoot().rounded()))
+        let length = (rows.count + count - 1) / count
+        return stride(from: 0, to: rows.count, by: length).map {
+            rows[$0..<min($0 + length, rows.count)]
+        }
+    }
+
+    // Portrait and story allow a scrolling timeline. Square always exports
+    // a 1:1 image, with the same rows arranged in reading-order columns.
     func canvas(_ aspect: ShareCardAspect, showsMap: Bool) -> CGSize {
-        guard isJourney else { return aspect.size }
+        guard isJourney, aspect != .square else { return aspect.size }
         let stationHeight = rows.reduce(CGFloat.zero) { $0 + ($1.station?.height ?? 0) }
         let mapHeight = showsMap ? aspect.mapHeight + 12 : 0
         return CGSize(width: aspect.size.width,
@@ -139,9 +157,20 @@ struct ShareCardView: View {
 
     private var journeyCard: some View {
         let size = content.canvas(aspect, showsMap: showsMap)
+        let columns = content.timelineColumns(square: aspect == .square)
+        let height = columns.map { rows in
+            rows.reduce(CGFloat.zero) { $0 + ($1.station?.height ?? 0) }
+        }.max() ?? 0
+        // Keep each row at its natural height, then uniformly scale the
+        // complete timeline and footer into the requested square.
+        let side = max(size.width, CGFloat(columns.count) * 360,
+                       164 + (showsMap ? aspect.mapHeight + 12 : 0) + height)
+        let layout = aspect == .square ? CGSize(width: side, height: side) : size
         return VStack(alignment: .leading, spacing: 0) {
             accent.frame(height: 6)
-            VStack(alignment: .leading, spacing: 12) {
+            // Recover at least 12 pt across the three gaps for a two-stop square.
+            // Longer timelines still grow by the full height of each station.
+            VStack(alignment: .leading, spacing: aspect == .square ? 8 : 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(content.eyebrow).foregroundStyle(accent)
@@ -157,9 +186,14 @@ struct ShareCardView: View {
                 if showsMap {
                     map.frame(height: aspect.mapHeight)
                 }
-                VStack(spacing: 0) {
-                    ForEach(content.rows) { row in
-                        if let station = row.station { stationRow(row, station) }
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(columns.indices, id: \.self) { index in
+                        VStack(spacing: 0) {
+                            ForEach(columns[index]) { row in
+                                if let station = row.station { stationRow(row, station) }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 Spacer(minLength: 0)
@@ -178,7 +212,9 @@ struct ShareCardView: View {
             }
             .padding(.horizontal, 22).padding(.vertical, 14)
         }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .frame(width: layout.width, height: layout.height, alignment: .topLeading)
+        .scaleEffect(size.width / layout.width)
+        .frame(width: size.width, height: size.height)
         .background(paper)
         .foregroundStyle(ink)
     }
@@ -334,7 +370,9 @@ struct ShareCardView: View {
             if let mapImage {
                 Image(uiImage: mapImage)
                     .resizable()
-                    .scaledToFill()
+                    // A multi-column square is wider than the map snapshot.
+                    // Keep both endpoints rather than cropping its top and bottom.
+                    .aspectRatio(contentMode: aspect == .square ? .fit : .fill)
             } else {
                 Image(systemName: "map")
                     .font(.system(size: 24))

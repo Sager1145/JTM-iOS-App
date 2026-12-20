@@ -139,6 +139,18 @@ final class WorkspaceEditingTests: XCTestCase {
                        "A detail action must edit the current record, not the original sheet snapshot.")
     }
 
+    func testTruncatedImportShowsReasonWithoutScrolling() {
+        let app = launch(sheet: "import-truncated")
+        let validate = app.buttons["importValidate"]
+        XCTAssertTrue(validate.waitForExistence(timeout: 30))
+        validate.tap()
+        let error = app.descendants(matching: .any)["importPreflightError"].firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertFalse(error.label.isEmpty)
+        XCTAssertTrue(error.isHittable)
+        XCTAssertFalse(app.buttons["importCommit"].exists)
+    }
+
     func testEditingCheckedImportRequiresAnotherReview() {
         let app = launch(sheet: "import-review")
         let validate = app.buttons["importValidate"]

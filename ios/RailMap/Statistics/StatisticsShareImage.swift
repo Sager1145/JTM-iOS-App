@@ -109,6 +109,21 @@ enum StatisticsMapSnapshot {
         }
     }
 
+    /// The snapshot raster already includes the export scale. Keep the line
+    /// and its contrast edge at the same apparent width in the preview and PNG.
+    @MainActor
+    static func strokeRoute(in context: CGContext, color: UIColor, dark: Bool, scale: CGFloat) {
+        guard let path = context.path else { return }
+        let casing = dark ? UIColor.black : UIColor.white
+        context.setStrokeColor(casing.withAlphaComponent(0.85).cgColor)
+        context.setLineWidth(5 * scale)
+        context.strokePath()
+        context.addPath(path)
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(3 * scale)
+        context.strokePath()
+    }
+
     @MainActor
     static func render(
         geometry: Geometry,
@@ -118,6 +133,7 @@ enum StatisticsMapSnapshot {
         zoom: Double = 1,
         name: String? = nil,
         minimumSpan: Double = 1_000_000,
+        routeScale: CGFloat = 1,
         railRegion: String? = nil,
         poster: JourneyPoster? = nil
     ) async -> UIImage? {
@@ -202,9 +218,6 @@ enum StatisticsMapSnapshot {
             }
             for ride in geometry.routes {
                 guard let color = UIColor(railHex: ride.colorHex) else { continue }
-                cg.setStrokeColor(color.cgColor)
-                let lineWidth = max(2, min(size.width, size.height) / 180, rails.isEmpty ? 0 : size.width / 170)
-                cg.setLineWidth(lineWidth)
                 // Each proven span is a separate path. Gaps never get a straight connector.
                 cg.beginPath()
                 for line in ride.lines {
@@ -214,7 +227,7 @@ enum StatisticsMapSnapshot {
                         cg.addLine(to: snapshot.point(for: coordinate))
                     }
                 }
-                cg.strokePath()
+                strokeRoute(in: cg, color: color, dark: colorScheme == .dark, scale: routeScale)
             }
             if let name {
                 let font = UIFont.systemFont(ofSize: max(12, min(size.width, size.height) / 24),

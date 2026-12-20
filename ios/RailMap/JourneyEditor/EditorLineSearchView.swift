@@ -143,11 +143,11 @@ struct EditorLineSearchView: View {
                                     Image(systemName: "exclamationmark.triangle.fill")
                                         .foregroundStyle(.orange) // status-color-ok: row glyph; the conflict is written in the row text
                                     VStack(alignment: .leading, spacing: RailSpacing.s2) {
-                                        Text(line.name)
+                                        Text(displayName(line))
                                         if let operatorName = line.operatorIDs
                                             .compactMap({ operatorNameByID[$0] }).first
                                         {
-                                            Text(operatorName).railText(.tertiary)
+                                            Text(JourneyBranding.companyText(operatorName)).railText(.tertiary)
                                         }
                                     }
                                 }
@@ -254,6 +254,11 @@ struct EditorLineSearchView: View {
         }
     }
 
+    private func displayName(_ line: CatalogLine) -> String {
+        guard region == .jp, localization.language == .en else { return line.name }
+        return JapaneseRailNames.shared?.line(id: line.id, name: line.name) ?? line.name
+    }
+
     @ViewBuilder
     private func lineButton(_ line: CatalogLine, tagged: Bool) -> some View {
         let row = lineRow(line)
@@ -277,9 +282,9 @@ struct EditorLineSearchView: View {
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: RailSpacing.s2) {
-                    Text(line.name)
+                    Text(displayName(line))
                     if let operatorName {
-                        Text(operatorName).railText(.tertiary)
+                        Text(JourneyBranding.companyText(operatorName)).railText(.tertiary)
                     }
                 }
                 Spacer()

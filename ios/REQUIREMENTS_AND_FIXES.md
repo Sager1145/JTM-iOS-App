@@ -274,3 +274,88 @@ Release 0.2 build 8 contains this correction. The local build used a build
 number override, passed strict signature verification and was installed
 over USB. The device app inventory confirmed build 8. Visual measurements
 above are from the simulator. The app was left unopened on the phone.
+
+## 2026-12-20 Mac 0.2 (9) regression work
+
+- Replacement imports now show the number of affected journeys and require
+  confirmation for the current review. A regression test verifies that a stale
+  confirmation cannot authorize another replacement and that a 204-journey
+  library survives a one-journey replacement followed by recovery.
+- Timetable removal preserves subsequent edits. Search, route selection,
+  regional packages, group controls, sharing and map updates received targeted
+  changes. The scene close confirmation requires Catalyst 27 and Swift 6.4.
+- Four selected Mac suites passed 45 tests. Another 21 selected package tests
+  passed. The complete legacy native test target still references retired
+  display types. The iPhone and iPad simulator zoom checks passed their 150 ms
+  limit after the iPad retry. This does not establish sustained 60 or 120 Hz.
+- Mac interactive automation, device timing and the complete manual matrix
+  remain open. These results are partial and do not clear release.
+- Measuring the whole tab surface outside the fixed bottom inset restored
+  clearance for the location button at the half stop. The iPhone test also
+  checks camera, viewport and geometry publications during sheet drags.
+  Final display-link gaps for All Routes, User Trips and selected were
+  33 / 88 / 49 ms on iPhone and 131 / 124 / 54 ms on iPad simulators.
+
+### 2026-12-20 · Mac report follow-up and mobile motion retest
+
+- Publish the first completed sample routes promptly, then batch the rest.
+  Drop stale selected geometry on removals or route changes. On Catalyst,
+  retry a stalled national-to-local fit only while the original camera intent
+  and starting map rectangle still apply. An intervening pan takes priority.
+- Keep the selected journey when returning from nested settings or a discarded
+  edit. Retain the country and issue date for a single-country group poster.
+  Show English line and operator labels and singular import error counts.
+- The iPad accessibility hierarchy can expose the underlying trip before
+  Groups closes. Check that Save disappears after both saves. The first run
+  showed the editor still open. A focused repeat passed.
+- Scoped Swift Testing runs passed 47 package checks and 48 Catalyst checks.
+  Nine pinches per simulator met the existing 150 ms ceiling. Peak gaps in
+  network, user and selected modes were 33/23/24 ms on iPhone and 129/71/36 ms
+  on iPad. These exceed a 60 Hz frame budget. Interactive Mac automation was
+  blocked by system authentication. Physical refresh rate, trackpad input,
+  graceful restoration and the full interaction matrix remain unverified.
+- A subsequent Mac check reproduced two more ignored fits, including a
+  similar-scale pan from Macao to Osaka. Cover disjoint rectangles and
+  large changes in either zoom direction. All 12 directed region pairs
+  then framed the sampled route within the free area. A Tokyo camera
+  command 571 ms into the fit retained control. These were app-control
+  checks with substitute routes. The manual scenarios remain open.
+- iPhone repeated Groups successfully. Two downward pulls and a background
+  tap kept the card open. X returned to the original hittable row.
+
+### 2026-12-20 · Motion and lifecycle review
+
+- On Catalyst use scene closure confirmation where available. Older
+  systems prevent closing the dirty window until Save or Cancel. Restore
+  an open trip from the same store after a cold single-window launch.
+  The isolated Osaka card survived termination and a fresh process.
+- Replace the 800 ms jump on large regional fits with an interruptible
+  display-link animation. Retarget after resize and stop for new input.
+  Keep one muted Apple basemap and reuse covered trip geometry mid-pinch.
+- Keep Groups modal to accessibility. The fixed iPhone tab bar registered
+  zero drift and no hiding over 616 presentation-layer samples across five
+  card cycles. Mask bounds and label scale have bidirectional native tests.
+- Show the live card while preparing the share image. Preserve pinch and
+  pan through the raster handoff, even for rounded long poster dimensions.
+  Square journey exports use a fixed 1080 x 1080 canvas and columns for long
+  routes. Dense square text shrinks. Portrait and Story keep a tall timeline.
+  Disable interactive dismissal of the zoom cover so an inward pinch at
+  minimum zoom cannot close it. Both simulators reached and bounced past
+  each limit. Mac native tests passed 53 focused cases including both
+  close-guard attachments on the current SDK and bitmap handoff.
+- Submitted station-label rectangles had no intersections at the sampled
+  checkpoints. Selected frames reported two endpoints and one trip.
+  Peak display-link gaps in network / trips / selected mode were
+  35.1 / 43.2 / 81.4 ms on iPhone and 100.5 / 122.7 / 107.0 ms on iPad.
+  Host load varied substantially. The 150 ms limit is a regression check.
+  Physical 60/120 Hz, native trackpad input and every manual case remain open.
+- Catalyst pointer automation subsequently passed both cases on the signed
+  isolated app. Right-click Journey information, open Sharing, inspect zoom
+  bounds and return through both close controls. Cycle the dock through both
+  stops twice and switch Stats to Upcoming. Use native menu items, toolbar
+  buttons and clicks on Mac. All 12 directed regional camera checks passed
+  after the animation change, comparing settled centers and distances with
+  individual reference fits and requiring rendered vertices.
+- Across focused retests 11 distinct iPhone, 8 iPad and 2 Mac UI cases
+  passed. Final shared test changes passed on the iPad dock and both
+  mobile Sharing previews. The complete legacy target remains unverified.

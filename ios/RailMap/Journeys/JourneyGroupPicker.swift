@@ -81,8 +81,10 @@ private struct DraftGroupName: View {
             .onAppear { name = group.name }
             .onChange(of: name) { _, input in
                 name = String(input.prefix(JourneyGroup.maxNameLength))
-                if let index = selection.firstIndex(where: { $0.id == group.id }) {
-                    selection[index].name = name
+                let normalized = JourneyGroup.normalizedName(name)
+                if let index = selection.firstIndex(where: { $0.id == group.id }),
+                   selection[index].name != normalized {
+                    selection[index].name = normalized
                 }
             }
             .accessibilityIdentifier("journeyGroupName")
@@ -91,7 +93,9 @@ private struct DraftGroupName: View {
 
 struct JourneyGroupAssignmentView: View {
     let train: Train
-    let groups: [JourneyGroup]
+    // Keep the draft field and the solo section stable as persistence
+    // publishes the new group to the live catalog beneath this sheet.
+    @State private var groups: [JourneyGroup]
     let editing: JourneyEditing
     @Environment(AppLocalization.self) private var localization
     @Environment(\.dismiss) private var dismiss
@@ -102,7 +106,7 @@ struct JourneyGroupAssignmentView: View {
 
     init(train: Train, groups: [JourneyGroup], editing: JourneyEditing) {
         self.train = train
-        self.groups = groups
+        _groups = State(initialValue: groups)
         self.editing = editing
         _selection = State(initialValue: train.journeyGroups)
     }
@@ -197,8 +201,8 @@ struct JourneyGroupAssignmentView: View {
                 RailEvents.record(.group, "assignment failed", .error)
                 #endif
                 failed = true
+                saving = false
             }
-            saving = false
         }
     }
 }

@@ -238,15 +238,33 @@ public struct Localization: Sendable {
             let declared = (country?.isEmpty == false ? country! : "JP").uppercased()
             self.country =
                 Localization.localizedNameCountries.contains(declared) ? declared : "JP"
+            // Some Japanese groups have readings only under lineID:group.
+            // Promote a row only if every membership agrees, preserving
+            // explicit group data and leaving conflicting spellings scoped.
+            var indexed = byCode
+            if declared == "JP" {
+                var conflicts = Set<String>()
+                for (key, row) in byCode where key.hasPrefix("jp-") {
+                    guard let colon = key.lastIndex(of: ":") else { continue }
+                    let group = String(key[key.index(after: colon)...])
+                    guard !group.isEmpty, byCode[group] == nil, !conflicts.contains(group) else { continue }
+                    if let previous = indexed[group], previous != row {
+                        conflicts.insert(group)
+                        indexed[group] = nil
+                    } else {
+                        indexed[group] = row
+                    }
+                }
+            }
             self.byCode = Dictionary(
-                uniqueKeysWithValues: byCode.map { (JSStringKey($0.key), $0.value) })
+                uniqueKeysWithValues: indexed.map { (JSStringKey($0.key), $0.value) })
             var names: [JSStringKey: StationReadingRow] = [:]
             for (key, row) in byName {
                 names[JSStringKey(Localization.normalizedReadingKey(key))] = row
             }
             self.byName = names
             var searchable: [String: [String]] = [:]
-            for (code, row) in byCode {
+            for (code, row) in indexed {
                 let fields = [row.kana, row.katakana, row.romaji, row.zhHant, row.zhHans, row.ja, row.en]
                     .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }

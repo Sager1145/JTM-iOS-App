@@ -8,13 +8,30 @@ import Testing
 private let packsOverride = ProcessInfo.processInfo.environment["DEMO_PACKS_DIR"]
 private let directory: URL = {
     if let packsOverride { return URL(fileURLWithPath: packsOverride) }
-    let workspace = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-    return workspace.appendingPathComponent("transit-style-test-app/build/japan")
+    let ios = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+    return ios.appendingPathComponent("Resources/RailPacks")
 }()
 
 @Suite(.enabled(if: packsOverride != nil || FileManager.default.fileExists(atPath: directory.path)))
 struct StationAlignmentTests {
     private let world = Rect2(minX: 0, minY: 0, maxX: Geo.worldMapPoints, maxY: Geo.worldMapPoints)
+
+    // A demo-only export can keep the interval index but drop geometry for
+    // rides absent from the samples. The editor still offers those intervals.
+    @Test(arguments: ["japan", "taiwan", "hk", "mo"])
+    func routableIntervalsHaveGeometry(_ region: String) throws {
+        let pack = try TripPack(url: directory.appendingPathComponent(region + ".trippack"))
+        let codes = pack.allIntervalChainCodes()
+        try #require(!codes.isEmpty)
+        let incomplete = codes.filter { code in
+            let pieces = pack.intervalChain(forCode: code)
+            return pieces.isEmpty || pieces.contains { piece in
+                !pack.hasSection(Int(piece.slot)) || min(piece.startCm, piece.endCm) < 0 ||
+                    max(piece.startCm, piece.endCm) > pack.sectionLengthCm(piece.slot)
+            }
+        }
+        #expect(incomplete.isEmpty, "Missing geometry for \(incomplete.count) intervals, including \(incomplete.prefix(3))")
+    }
 
     @Test func osakaSharesSurfaceStationButKeepsUndergroundSeparate() throws {
         let pack = try TripPack(url: directory.appendingPathComponent("japan.trippack"))
@@ -43,6 +60,15 @@ struct StationAlignmentTests {
         let underground = try position("東海道線-2@007068:007091", first: true)
         #expect(tokaido == loop)
         #expect(underground != loop)
+        let approach = "東海道線-2@006911:007068"
+        #expect(try position(approach, first: false) == underground)
+        #expect(pack.allIntervalChainCodes().filter { $0 == "jp-西日本旅客鉄道-" + approach }.count == 1)
+        let pieces = pack.intervalChain(forCode: "jp-西日本旅客鉄道-" + approach)
+        for (a, b) in zip(pieces, pieces.dropFirst()) {
+            let end = pack.alignedPoint(sec: Int(a.slot), cm: Int(a.endCm))
+            let start = pack.alignedPoint(sec: Int(b.slot), cm: Int(b.startCm))
+            #expect(simd_distance(end, start) < 2)
+        }
     }
 
     @Test func imamiyaJunctionFollowsBothApproachesInBothDirections() throws {

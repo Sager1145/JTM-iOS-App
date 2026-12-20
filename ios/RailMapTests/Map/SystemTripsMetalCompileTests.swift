@@ -9,6 +9,47 @@ import TransitCore
 @MainActor
 @Suite(.serialized)
 struct SystemTripsMetalCompileTests {
+    @Test func heldMeshMustNotIncludeRemovedTrips() {
+        var train = StoreOperations.createBlankTrain(country: "jp")
+        train.id = "first"
+        let a = RiddenRouteStore.PackInput(train: train, country: "jp")
+        train.id = "second"
+        let b = RiddenRouteStore.PackInput(train: train, country: "jp")
+        #expect(MetalRailHostView.dropsVisibleTrips(previous: [a], next: [b]))
+        #expect(MetalRailHostView.dropsVisibleTrips(previous: [a, b], next: [b]))
+        #expect(!MetalRailHostView.dropsVisibleTrips(previous: [a], next: [a, b]))
+        #expect(!MetalRailHostView.dropsVisibleTrips(previous: [a, b], next: [b, a]))
+    }
+
+    @Test func coldLoadPublishesEarlyAndPrioritizesNewSelection() {
+        var train = StoreOperations.createBlankTrain(country: "jp")
+        let inputs = (0..<201).map { index in
+            train.id = "sample-\(index)"
+            return RiddenRouteStore.PackInput(train: train, country: "jp")
+        }
+        var pending = inputs
+        var published: [String] = []
+        var batches = 0
+        while !pending.isEmpty && batches < 9 {
+            let next = MetalRailHostView.automaticBatch(stale: pending, total: inputs.count, selectedID: nil)
+            if batches == 0 { #expect(next.count == 4) }
+            published.append(contentsOf: next.map(\.trainID))
+            pending.removeFirst(next.count)
+            batches += 1
+        }
+        #expect(published == inputs.map(\.trainID))
+        let selected = MetalRailHostView.automaticBatch(
+            stale: Array(inputs.dropFirst(4)), total: inputs.count, selectedID: "sample-200")
+        #expect(selected.map(\.trainID) == ["sample-200"])
+    }
+
+    @Test func thermalGateDrainsFreshTripsBeforeDisplayLinkSleeps() {
+        #expect(MetalRailHostView.mayStageOverlay(throttled: false, stationaryFor: 0))
+        #expect(!MetalRailHostView.mayStageOverlay(throttled: true, stationaryFor: 0.1))
+        #expect(MetalRailHostView.mayStageOverlay(throttled: true, stationaryFor: 0.15))
+        #expect(MetalRailHostView.mayStageOverlay(throttled: true, stationaryFor: 1))
+    }
+
     private static let sampleResources = [
         "train-store", "new-year-grand-loop", "tokyo-limited-express-loop",
         "train-store-tw", "train-store-hk", "train-store-mo",

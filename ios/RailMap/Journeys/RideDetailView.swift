@@ -210,9 +210,7 @@ struct RideDetailContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var rebuild: RebuildPhase = .idle
     @State private var result: Prepared?
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     @Environment(\.tripExpansion) private var tripExpansion
-    #endif
 
     private var seed: Prepared? {
         #if os(iOS) && !targetEnvironment(macCatalyst)
@@ -315,6 +313,14 @@ struct RideDetailContent: View {
     fileprivate struct DetailRequest: Equatable, Sendable {
         let train: Train
 
+        init(train: Train) {
+            // Membership is read directly from the live train. A Groups save
+            // must not replace the timeline and metadata with a loading view.
+            var input = train
+            input.journeyGroups = []
+            self.train = input
+        }
+
         static func == (lhs: Self, rhs: Self) -> Bool {
             // Retained COW buffers distinguish exact record edits, including
             // Unicode spelling changes that Swift String equality folds.
@@ -346,15 +352,12 @@ struct RideDetailContent: View {
                     cards(prepared)
                 }
             } else {
-                #if os(iOS) && !targetEnvironment(macCatalyst)
                 if !scrolls && !includesIdentity, case .card = tripExpansion {
                     Color.clear.frame(height: 0).preference(key: TripTimelinePending.self, value: true)
                 } else {
                     loadingIndicator
                 }
-                #else
-                loadingIndicator
-                #endif
+
             }
         }
         .task(id: key) {
@@ -429,8 +432,12 @@ struct RideDetailContent: View {
             if confirmation == .notRidden { notRiddenCard }
             if train.visible == false { hiddenCard }
             if riddenRoutes != nil { routeStateCard }
-            serviceCard
-            advancedCard(detail)
+            // One measured footer keeps the disclosure below multiline notes
+            // while the lazy timeline changes its estimated height.
+            VStack(spacing: RailSpacing.s16) {
+                serviceCard
+                advancedCard(detail)
+            }
         }
         .padding(.horizontal, RailSpacing.screenInset)
         .padding(.vertical, RailSpacing.s12)

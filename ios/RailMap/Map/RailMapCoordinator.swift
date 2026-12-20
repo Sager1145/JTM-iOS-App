@@ -354,14 +354,7 @@ extension RailMapView.Surface {
             }
             applyTripInputs(to: metalHost)
 
-            if controller?.fitMapRect == nil, let packRect = metalHost?.packFitMapRect() {
-                let ctrl = self.controller
-                DispatchQueue.main.async {
-                    ctrl?.fitMapRect = packRect
-                }
-            }
-
-            let selectionRect = selectedTrainID.flatMap { metalHost?.tripMapRect(for: $0) }
+            let selectionRect = selectedTrainID.flatMap { currentTripRect(for: $0, host: metalHost) }
                 ?? draftPinsMapRect(for: selectedTrainID)
             let controller = self.controller
             let focusRect: MKMapRect?
@@ -385,7 +378,10 @@ extension RailMapView.Surface {
             DispatchQueue.main.async { [weak self, weak mapView] in
                 guard let self, let mapView, self.mapView === mapView,
                       controller?.mapView === mapView else { return }
-                controller?.selectionMapRect = selectionRect
+                guard self.selectedTrainID == selectedTrainID else { return }
+                controller?.selectionMapRect = selectedTrainID.flatMap {
+                    self.currentTripRect(for: $0, host: mapView.superview as? MetalRailHostView)
+                } ?? self.draftPinsMapRect(for: selectedTrainID)
                 if let focusRequest, case .journey = focusRequest.target {
                     self.focusPendingJourney(on: mapView)
                     return
@@ -412,7 +408,7 @@ extension RailMapView.Surface {
             // Keep the prepared scope and deletion inventory intact. Filter
             // only the renderer's inputs so clearing the selection restores
             // all routes without another asynchronous preparation pass.
-            let isolate = UIDevice.current.userInterfaceIdiom == .phone && selectedTrainID != nil
+            let isolate = RailMapView.isolatesMobileTrips && selectedTrainID != nil
             let inputs: [RiddenRouteStore.PackInput]
             if isolate {
                 inputs = tripPackInputs.first { $0.trainID == selectedTrainID }.map { [$0] } ?? []
@@ -431,10 +427,7 @@ extension RailMapView.Surface {
         private func handleTripsUpdated(on mapView: MKMapView) {
             guard let controller, controller.mapView === mapView else { return }
             let host = mapView.superview as? MetalRailHostView
-            if controller.fitMapRect == nil, let packRect = host?.packFitMapRect() {
-                controller.fitMapRect = packRect
-            }
-            controller.selectionMapRect = selectedTrainID.flatMap { host?.tripMapRect(for: $0) }
+            controller.selectionMapRect = selectedTrainID.flatMap { currentTripRect(for: $0, host: host) }
                 ?? draftPinsMapRect(for: selectedTrainID)
             focusPendingJourney(on: mapView)
             if let host, host.tripsSettled, selectedTrainID == nil, controller.isMapReady,
@@ -444,6 +437,14 @@ extension RailMapView.Surface {
                let rect = host.dateMapRect(for: date) {
                 controller.fitIfNeeded(rect)
             }
+        }
+
+        private func currentTripRect(for id: String, host: MetalRailHostView?) -> MKMapRect? {
+            if id == "__draft_preview__" {
+                guard preparingInputs == nil, let preview = controller?.draftPreviewTrain,
+                      tripPackInputs.contains(where: { $0.train == preview }) else { return nil }
+            }
+            return host?.tripMapRect(for: id)
         }
 
         private func draftPinsMapRect(for trainID: String?) -> MKMapRect? {
@@ -481,7 +482,12 @@ extension RailMapView.Surface {
                   mapView.bounds.width > 1, mapView.bounds.height > 1
             else { return }
             let host = mapView.superview as? MetalRailHostView
-            guard let rect = host?.tripMapRect(for: id) ?? draftPinsMapRect(for: id) else { return }
+            let route = currentTripRect(for: id, host: host)
+            // A station pick can frame its pins immediately. Once a route
+            // is selected, wait for its own geometry before consuming focus.
+            if id == "__draft_preview__", controller.draftPreviewTrain != nil,
+               route == nil, preparingInputs != nil || host?.tripsSettled == false { return }
+            guard let rect = route ?? draftPinsMapRect(for: id) else { return }
             guard controller.takeAutoFocusRequest(matching: request) == request else { return }
             if id == selectedTrainID {
                 controller.selectionMapRect = rect

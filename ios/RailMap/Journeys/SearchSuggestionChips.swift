@@ -83,6 +83,7 @@ struct SearchSuggestionChips: View {
             .padding(.horizontal, RailSpacing.s12)
             .frame(minHeight: RailSize.compactControl)
             .background(RailPalette.control, in: Capsule())
+            .contentShape(.contextMenuPreview, Capsule())
             .frame(minHeight: RailSize.touch)
             .contentShape(.rect)
         }

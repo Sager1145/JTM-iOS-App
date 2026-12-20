@@ -165,7 +165,7 @@ final class RiddenRouteStore {
         forTrainID id: String, pendingConfirmationIDs: Set<String>
     ) -> RideRouteStatus {
         if pendingConfirmationIDs.contains(id) { return .pendingConfirmation }
-        if let record = UserTripTileStore.shared.record(for: id) {
+        if let record = UserTripTileStore.shared.observedRecord(for: id) {
             switch record.kind {
             case .trip: return .resolved(sections: max(1, record.trip?.refs.count ?? 1))
             case .diagnostic: return .unavailable(expected: 1, reason: record.reason ?? "")

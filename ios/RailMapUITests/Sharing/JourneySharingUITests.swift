@@ -40,8 +40,13 @@ final class JourneySharingUITests: XCTestCase {
         let app = launch(journeyID: id)
         let row = element("journeyRow-\(id)", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 60), app.debugDescription)
+        #if targetEnvironment(macCatalyst)
+        row.rightClick()
+        let information = app.menuItems["journey_information"]
+        #else
         row.press(forDuration: 1)
         let information = app.buttons["Journey information"]
+        #endif
         XCTAssertTrue(information.waitForExistence(timeout: 5))
         information.tap()
         let selected = element("selectedJourney-\(id)", in: app)
@@ -63,7 +68,7 @@ final class JourneySharingUITests: XCTestCase {
         in app: XCUIApplication, validatesSunrise: Bool = false
     ) {
         XCTAssertTrue(element("shareComposerRoot", in: app).waitForExistence(timeout: 10))
-        let picker = app.segmentedControls["shareStopsPicker"]
+        let picker = element("shareStopsPicker", in: app)
         XCTAssertTrue(picker.waitForExistence(timeout: 10), app.debugDescription)
         var counts = [Int]()
         for mode in ["Ends only", "Stops", "All stations"] {
@@ -103,43 +108,111 @@ final class JourneySharingUITests: XCTestCase {
         dismissShareSheet(in: app)
     }
 
+    #if targetEnvironment(macCatalyst)
+    func testSharePreviewOpensAndClosesWithPointer() {
+        exerciseSharePreview()
+    }
+    #else
     func testSharePreviewOpensFullScreenZoomsAndCloses() {
+        exerciseSharePreview()
+    }
+    #endif
+
+    private func activate(_ control: XCUIElement) {
+        #if targetEnvironment(macCatalyst)
+        control.click()
+        #else
+        control.tap()
+        #endif
+    }
+
+    private func exerciseSharePreview() {
         let id = "journey_A9554752F257CDA52831A6C0EED248AF"
         let app = launch(journeyID: id)
         let row = element("journeyRow-\(id)", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 60), app.debugDescription)
+        #if targetEnvironment(macCatalyst)
+        row.rightClick()
+        let information = app.menuItems["journey_information"]
+        #else
         row.press(forDuration: 1)
         let information = app.buttons["Journey information"]
+        #endif
         XCTAssertTrue(information.waitForExistence(timeout: 5))
-        information.tap()
+        activate(information)
         let share = element("journeyShareButton", in: app)
         XCTAssertTrue(share.waitForExistence(timeout: 10))
-        share.tap()
+        activate(share)
 
         let preview = element("sharePreview", in: app)
         XCTAssertTrue(preview.waitForExistence(timeout: 30), app.debugDescription)
         let spoken = preview.value as? String
-        preview.tap()
+        activate(preview)
 
         let zoom = element("sharePreviewZoom", in: app)
         XCTAssertTrue(zoom.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertEqual(zoom.value as? String, spoken)
+        func sample() -> [String] {
+            let values = (zoom.value as? String ?? "").components(separatedBy: "|")
+            print("ZOOM_SAMPLE", values.prefix(5).joined(separator: "|"))
+            XCTAssertGreaterThanOrEqual(values.count, 6)
+            return values + Array(repeating: "", count: 6)
+        }
+        let initial = sample()
+        XCTAssertEqual(initial[5], spoken)
+        let opening = Double(initial[0]) ?? 0
+        let minimum = Double(initial[1]) ?? 0
+        let maximum = Double(initial[2]) ?? 0
+        XCTAssertGreaterThan(minimum, 0)
+        XCTAssertGreaterThanOrEqual(opening, minimum)
+        XCTAssertGreaterThanOrEqual(maximum, opening * 3.99)
+        #if !targetEnvironment(macCatalyst)
         zoom.pinch(withScale: 3, velocity: 2)
-        zoom.pinch(withScale: 0.2, velocity: -2)
+        XCTAssertGreaterThan(Double(sample()[0]) ?? 0, opening * 1.1)
+        // The simulator clamps touch paths to the available display.
+        // Reach each edge first, then deliberately pull beyond that edge.
+        func reach(_ limit: Double, scale: CGFloat, velocity: CGFloat) {
+            // A 13-inch iPad advances only ~1.3x per requested 3x pinch.
+            var previous = Double.infinity
+            for _ in 0..<10 {
+                guard let value = Double(sample()[0]) else { return XCTFail("Missing zoom scale") }
+                let distance = abs(value - limit)
+                if distance <= 0.02 { return }
+                XCTAssertLessThan(distance, previous, "Pinch stalled or moved away from the limit")
+                previous = distance
+                zoom.pinch(withScale: scale, velocity: velocity)
+            }
+            XCTAssertEqual(Double(sample()[0]) ?? 0, limit, accuracy: 0.02)
+        }
+        reach(maximum, scale: 3, velocity: 2)
+        zoom.pinch(withScale: 1.6, velocity: 1)
+        let high = sample()
+        XCTAssertEqual(high[3], "true")
+        XCTAssertEqual(Double(high[0]) ?? 0, maximum, accuracy: 0.02)
+        reach(minimum, scale: 0.2, velocity: -2)
+        zoom.pinch(withScale: 0.5, velocity: -1)
+        let low = sample()
+        XCTAssertEqual(low[4], "true")
+        XCTAssertEqual(Double(low[0]) ?? 0, minimum, accuracy: 0.02)
+        #endif
         XCTAssertTrue(zoom.exists)
 
         let close = element("sharePreviewCloseButton", in: app)
         XCTAssertTrue(close.waitForExistence(timeout: 5))
-        close.tap()
+        activate(close)
         XCTAssertTrue(zoom.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(element("shareCloseButton", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
         closeShare(in: app)
     }
 
     private func closeShare(in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        // Catalyst exposes the cancellation action in the native window toolbar.
+        let close = app.toolbars.buttons["Cancel"].firstMatch
+        #else
         let close = element("shareCloseButton", in: app)
+        #endif
         XCTAssertTrue(close.waitForExistence(timeout: 5))
-        close.tap()
+        activate(close)
         XCTAssertTrue(close.waitForNonExistence(timeout: 10))
     }
 
@@ -178,11 +251,13 @@ final class JourneySharingUITests: XCTestCase {
     }
 
     private func launch(journeyID: String, syntheticLongRecord: Bool = false) -> XCUIApplication {
+        #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.orientation = .portrait
+        #endif
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                               "-interface-language", "en"]
+                               "-interface-language", "en", "-probeShareZoom"]
         app.uiTestLaunch[.sample] = "train-store"
         if syntheticLongRecord {
             app.uiTestLaunch[.storeBase64] = syntheticLongJourney()

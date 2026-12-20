@@ -25,7 +25,7 @@ struct NetworkLineTarget: Identifiable, Equatable {
 
 /// Every sheet the workspace can present over its resident chrome.
 enum WorkspaceSheet: Identifiable {
-    case detail(String)
+    case detail(String, fromMap: Bool = false)
     case importData
     /// A transfer-guide screenshot, from the Add trip menu (pass 3).
     case transferGuide
@@ -42,7 +42,7 @@ enum WorkspaceSheet: Identifiable {
     case utility(UtilityDestination)
 
     var hidesWorkspaceMenu: Bool {
-        if case .detail = self { return true }
+        if case .detail(_, fromMap: false) = self { return true }
         return false
     }
 
@@ -63,7 +63,7 @@ enum WorkspaceSheet: Identifiable {
     /// Where this sheet is presented, by `WorkspaceSurfacePolicy`.
     func host(mode: WorkspaceLayoutMode, isHinged: Bool) -> WorkspaceSurfaceHost {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        if case .detail = self, mode == .compactOverlay, !isHinged { return .panel }
+        if case .detail(_, fromMap: false) = self, mode == .compactOverlay, !isHinged { return .panel }
         #endif
         guard let kind = surfaceKind else { return .systemSheet }
         return WorkspaceSurfacePolicy.host(for: kind, mode: mode, isHinged: isHinged)
@@ -71,7 +71,7 @@ enum WorkspaceSheet: Identifiable {
 
     var id: String {
         switch self {
-        case .detail(let id): "detail:\(id)"
+        case .detail(let id, let fromMap): fromMap ? "mapDetail:\(id)" : "detail:\(id)"
         case .importData: "import"
         case .transferGuide: "guide"
         case .hideTrips: "hideTrips"

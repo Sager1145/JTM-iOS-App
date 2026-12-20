@@ -94,6 +94,7 @@ struct RideChooserView: View {
         }
         // §14.3, and the same row as the journeys list — so the same feedback.
         .buttonStyle(RailRowPressStyle())
+        .accessibilityIdentifier("rideChooserRow-\(train.id)")
         .listRowSeparator(.visible, edges: .bottom)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets(top: 0, leading: RailSpacing.screenInset, bottom: 0, trailing: RailSpacing.screenInset))

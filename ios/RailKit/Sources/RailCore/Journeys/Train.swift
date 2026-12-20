@@ -932,6 +932,16 @@ public enum TrainValidation {
         // ^\d{6}$ — ASCII digits only, because JavaScript's \d has no /u flag.
         if units.count == 6 && units.allSatisfy(isASCIIDigit) { return "N02" }
 
+        // The regional picker stores the package station group, which can
+        // span operators. Preserve it verbatim rather than inventing a UID.
+        if value.hasPrefix("tw-official-") || value.hasPrefix("hk-official-") || value.hasPrefix("mo-official-") {
+            let parts = value.split(separator: "-", omittingEmptySubsequences: false)
+            guard (4...5).contains(parts.count), parts.dropFirst(2).allSatisfy({ part in
+                !part.isEmpty && part.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
+            }) else { return nil }
+            return "package"
+        }
+
         // ^[A-Z][A-Z0-9]*-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$
         // Split on "-": the head may not contain one, and every tail segment
         // must be non-empty, so an empty segment anywhere fails — which is
@@ -1893,6 +1903,34 @@ public enum TrainValidation {
         return normalized
     }
 
+    // Inspect structured identity fields before normalization can discard them.
+    // Journey IDs, names and free text are not regional identifiers.
+    private static func hasRetiredImportIdentity(_ value: JSON, field: String = "") -> Bool {
+        switch value {
+        case .object(let object):
+            return object.keys.contains { key in
+                guard let item = object[key] else { return false }
+                return hasRetiredImportIdentity(item, field: key)
+            }
+        case .array(let items):
+            return items.contains { hasRetiredImportIdentity($0, field: field) }
+        case .string(let text):
+            switch field {
+            case "region":
+                let region = jsTrim(text).lowercased()
+                return region == "us" || region == "ca"
+            case "n02_station_code", "from_n02_station_code", "to_n02_station_code", "line_ids", "section_codes":
+                let code = jsTrim(text).lowercased()
+                return code.hasPrefix("us-") || code.hasPrefix("ca-")
+            case "station_id", "from_station_id", "to_station_id", "operator_id", "operator_ids":
+                let parts = jsTrim(text).lowercased().split(separator: ":")
+                return parts.count == 3 && (parts[1] == "us" || parts[1] == "ca")
+            default: return false
+            }
+        default: return false
+        }
+    }
+
     /// `normalizeImportedTrain` — the §3.1 whitelist, then canonical defaults.
     ///
     /// This is a *different* front door from ``validateTrain(_:index:ids:)``
@@ -1910,6 +1948,9 @@ public enum TrainValidation {
     ) throws -> Train {
         guard train.isTruthy, case .object = train else {
             throw fail("Each train must be an object.")
+        }
+        guard !hasRetiredImportIdentity(train) else {
+            throw fail("Unsupported railway region or identity.")
         }
         // The JavaScript's fourteen keys, plus this app's own train metadata.
         //

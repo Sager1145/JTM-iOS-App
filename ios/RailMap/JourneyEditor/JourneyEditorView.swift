@@ -66,6 +66,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
     }
 
     @State private var showsDiscardConfirmation = false
+    @FocusState private var trainNumberFocused: Bool
     /// The reader's usual values on this route, offered under empty fields.
     @State private var historySuggestions: [TripDraftModel.Field: String] = [:]
 
@@ -95,7 +96,8 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
     }
 
     private var editorStack: some View {
-        NavigationStack {
+        let hasEdits = !model.pendingTimeInput.isEmpty || model.isDirty(original: train)
+        return NavigationStack {
             // Directly use the main Metal base map (no duplicate TripMapView):
             // draft pins and live PackTripSolver preview render on the main map.
             form
@@ -110,7 +112,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                     cancelID: "newTripCancel",
                     onCancel: {
                         if confirming { resumeEditing(); return }
-                        if model.isDirty(original: train) { showsDiscardConfirmation = true } else { onCancel() }
+                        if hasEdits { showsDiscardConfirmation = true } else { onCancel() }
                     },
                     confirmTitle: Text(saving ? text("save", fallback: "Save") : localization.text("ios.newTrip.advance")),
                     confirmID: saving ? "newTripSave" : "newTripNext",
@@ -124,8 +126,33 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                     })
             }
         }
-        .interactiveDismissDisabled(model.isDirty(original: train))
+        .interactiveDismissDisabled(hasEdits)
+        #if targetEnvironment(macCatalyst)
+        .background {
+            if hasEdits {
+                editorCloseProtection.allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    @ViewBuilder private var editorCloseProtection: some View {
+        #if compiler(>=6.4)
+        if #available(macCatalyst 27.0, *) {
+            EditorCloseGuard(
+                title: localization.text("ios.editor.discardTitle"),
+                message: localization.text("ios.editor.discardDetail"),
+                discard: localization.text("ios.editor.discardChanges"),
+                cancel: localization.text("ios.editor.keepEditing"))
+        } else {
+            LegacyEditorCloseGuard()
+        }
+        #else
+        LegacyEditorCloseGuard()
+        #endif
+    }
+    #endif
 
     private var observedStack: some View {
         editorStack
@@ -311,6 +338,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                             Text(localization.text(item.label)).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         .font(.subheadline.weight(current ? .semibold : .medium))
+                        .contentTransition(reduceMotion ? .opacity : .interpolate)
                         .foregroundStyle(done || current ? RailPalette.accent : Color.primary)
                         Capsule()
                             .fill(done ? RailPalette.accent.opacity(0.38) : Color.secondary.opacity(0.15))
@@ -433,8 +461,8 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
             if !isNew || step == .basics {
                 EditorQuickFillSection(model: model)
                 EditorStationsSection(model: model, showsInsertions: !isNew)
-                EditorTimeSection(model: model)
-                EditorServiceSection(model: model, suggestions: historySuggestions)
+                EditorTimeSection(model: model, advanceFromArrival: { trainNumberFocused = true })
+                EditorServiceSection(model: model, suggestions: historySuggestions, numberFocus: $trainNumberFocused)
             }
             if !isNew || step == .route {
                 if isNew { EditorStationsSection(model: model) }
@@ -839,5 +867,82 @@ private struct AppControlEditorRegistration: ViewModifier {
             .onAppear { AppControlHost.shared.register(editor: handle, token: token) }
             .onDisappear { AppControlHost.shared.unregister(editor: token) }
     }
+}
+#endif
+
+#if targetEnvironment(macCatalyst) && compiler(>=6.4)
+/// A Catalyst window can close independently of its sheets. Install the
+/// system confirmation only in the scene actually hosting the dirty editor.
+@available(macCatalyst 27.0, *)
+struct EditorCloseGuard: UIViewRepresentable {
+    let title: String
+    let message: String
+    let discard: String
+    let cancel: String
+
+    final class Probe: UIView {
+        weak var scene: UIWindowScene?
+        var previous: UISceneClosureConfirmation?
+        var confirmation: UISceneClosureConfirmation?
+        var configuredTitle: String?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attach(to: window?.windowScene)
+        }
+
+        func attach(to next: UIWindowScene?) {
+            guard scene !== next else { return }
+            scene?.closureConfirmation = previous
+            previous = next?.closureConfirmation
+            scene = next
+            next?.closureConfirmation = confirmation
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        guard view.configuredTitle != title else { return }
+        view.configuredTitle = title
+        view.confirmation = UISceneClosureConfirmation(title: title, message: message, actions: [
+            UIAlertAction(title: discard, style: .destructive),
+            UIAlertAction(title: cancel, style: .cancel)
+        ])
+        view.scene?.closureConfirmation = view.confirmation
+    }
+
+    static func dismantleUIView(_ view: Probe, coordinator: ()) {
+        view.attach(to: nil)
+    }
+}
+#endif
+
+#if targetEnvironment(macCatalyst)
+/// Older Catalyst has no scene closure confirmation. Keep the window open
+/// until Save or the editor's Cancel / Discard flow resolves the draft.
+struct LegacyEditorCloseGuard: UIViewRepresentable {
+    final class Probe: UIView {
+        weak var behaviors: UISceneWindowingBehaviors?
+        private var wasClosable = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attach(to: window?.windowScene?.windowingBehaviors)
+        }
+
+        func attach(to next: UISceneWindowingBehaviors?) {
+            guard behaviors !== next else { return }
+            behaviors?.isClosable = wasClosable
+            behaviors = next
+            guard let next else { return }
+            wasClosable = next.isClosable
+            next.isClosable = false
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) {}
+    static func dismantleUIView(_ view: Probe, coordinator: ()) { view.attach(to: nil) }
 }
 #endif

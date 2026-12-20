@@ -106,8 +106,11 @@ struct JourneyListRow: View {
                     isOverdue: isOverdue)
                     .environment(\.tripExpansion, tracksExpansion ? .measuring(measurements) : .idle)
                     .coordinateSpace(name: measurements.space)
+                    .background {
+                        if tracksExpansion { TripFlightAnchor.Probe(anchor: measurements.anchor) }
+                    }
                     .onGeometryChange(for: CGRect.self) { [tracksExpansion] in
-                        tracksExpansion ? $0.frame(in: .global) : .zero
+                        tracksExpansion ? $0.frame(in: .named(TripFlightSpace.panel)) : .zero
                     } action: {
                         measurements.row = $0
                     }

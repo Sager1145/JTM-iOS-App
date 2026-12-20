@@ -22,6 +22,9 @@ extension TripDraftModel {
 
     /// The reader set `field`: no fill writes it again.
     func markTouched(_ field: Field) {
+        if Self.headerFields.contains(field) {
+            headerBeforeTimetable?.editedAfterApply.insert(field)
+        }
         touched.insert(field)
         filledBy[field] = nil
     }

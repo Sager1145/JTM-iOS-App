@@ -265,13 +265,15 @@ private struct ControlButton: View {
     var isOn: Bool = false
     var action: () -> Void
 
+    private func activate() {
+        #if DEBUG
+        RailTrace.record("Button", identifier)
+        #endif
+        action()
+    }
+
     var body: some View {
-        Button(action: {
-            #if DEBUG
-            RailTrace.record("Button", identifier)
-            #endif
-            action()
-        }) {
+        Button(action: activate) {
             mark
                 // §9.1's 状态替换: `location` becoming `location.fill`, or a
                 // station ring filling in, is one mark replacing another IN
@@ -314,6 +316,11 @@ private struct ControlButton: View {
         .buttonStyle(RailPressStyle(dims: false))
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
+        #if targetEnvironment(macCatalyst)
+        // Dispatch AXPress directly, without relying on a synthesized
+        // coordinate click over the map's native gesture recognizers.
+        .accessibilityAction(.default) { activate() }
+        #endif
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
     }
 

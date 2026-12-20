@@ -1,13 +1,11 @@
 import SwiftUI
 
-#if os(iOS) && !targetEnvironment(macCatalyst)
 /// A selection can arrive in an animated transaction from a parent panel.
 /// Isolate that update only. The card overlay and its spring are outside the tab host.
 private nonisolated func selectWithoutMotion(_ transaction: inout Transaction) {
     transaction.animation = nil
     transaction.disablesAnimations = true
 }
-#endif
 
 /// TabView keeps each page resident. On glass systems the selection lens
 /// magnifies and lifts the icons even when the transaction has no animation.
@@ -30,6 +28,9 @@ struct WorkspaceTabs: View {
                             .offset(y: max(0, bottom - RailSpacing.screenInset))
                     }
             }
+            // Measure the whole sheet. The nested TabView has already lost
+            // the fixed bar's safe-area reservation at the half stop.
+            .modifier(SystemSheetTabSurface())
         } else {
             systemTabs
         }
@@ -40,9 +41,9 @@ struct WorkspaceTabs: View {
 
     @ViewBuilder private var systemTabs: some View {
         if #available(iOS 18.0, *) {
-            modernTabs
+            modernTabs.modifier(SystemSheetTabSurface())
         } else {
-            legacyTabs
+            legacyTabs.modifier(SystemSheetTabSurface())
         }
     }
 
@@ -68,9 +69,8 @@ struct WorkspaceTabs: View {
         // Three destinations — Upcoming, History, Stats — and Add trip.
         .tabViewStyle(.tabBarOnly)
         .railPersistentTabBar()
-        .modifier(SystemSheetTabSurface())
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         .transaction(value: selection, selectWithoutMotion)
+        #if os(iOS) && !targetEnvironment(macCatalyst)
         .sensoryFeedback(.selection, trigger: selection)
         #endif
         .environment(\.locale, localization.locale)
@@ -87,9 +87,8 @@ struct WorkspaceTabs: View {
                 .tabItem { Label(title(.add), systemImage: WorkspaceTab.add.systemImage) }
                 .tag(WorkspaceTab.add)
         }
-        .modifier(SystemSheetTabSurface())
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         .transaction(value: selection, selectWithoutMotion)
+        #if os(iOS) && !targetEnvironment(macCatalyst)
         .sensoryFeedback(.selection, trigger: selection)
         #endif
         .environment(\.locale, localization.locale)
@@ -103,7 +102,6 @@ struct WorkspaceTabs: View {
 #if os(iOS) && !targetEnvironment(macCatalyst)
 extension EnvironmentValues {
     @Entry var fixedWorkspaceTabs = false
-    @Entry var tripCoversTabs = false
 }
 
 @available(iOS 26.0, *)
@@ -129,22 +127,64 @@ private struct FixedWorkspaceTabs: View {
         @Binding var selection: WorkspaceTab
         let titles: [String]
         let covered: Bool
-        @Environment(\.tripCoversTabs) private var tripCoversTabs
 
         // Keep the tab-bar accessibility container and fixed button geometry.
         final class Bar: UITabBar {
             let stack = UIStackView()
             var selectedTab: WorkspaceTab?
             var labels: [String] = []
+            #if DEBUG
+            private var probe: CADisplayLink?
+            private var initial = CGRect.zero
+            private var drift: CGFloat = 0
+            private var samples = 0
+            private var interrupted = false
+            private let monitored = ProcessInfo.processInfo.arguments.contains("-probeTripBar")
+
+            func sampleCoverage(_ covered: Bool) {
+                guard monitored, covered != (probe != nil), let window else { return }
+                if covered {
+                    initial = convert(bounds, to: window)
+                    samples = 0
+                    drift = 0
+                    interrupted = false
+                    let link = CADisplayLink(target: self, selector: #selector(sampleFrame))
+                    link.add(to: .main, forMode: .common)
+                    probe = link
+                } else {
+                    probe?.invalidate()
+                    probe = nil
+                    accessibilityValue = "frames=\(samples) driftPixels=\(Int(ceil(drift))) hidden=\(interrupted)"
+                }
+            }
+
+            @objc private func sampleFrame() {
+                guard let window else {
+                    probe?.invalidate()
+                    probe = nil
+                    return
+                }
+                samples += 1
+                let visible = layer.presentation() ?? layer
+                let root = window.layer.presentation() ?? window.layer
+                let rect = visible.convert(visible.bounds, to: root)
+                drift = max(drift, window.screen.scale * max(abs(rect.minX - initial.minX),
+                    abs(rect.maxX - initial.maxX), abs(rect.minY - initial.minY), abs(rect.maxY - initial.maxY)))
+                var ancestor: CALayer? = visible
+                while let item = ancestor {
+                    if item.isHidden || item.opacity < 0.99 { interrupted = true }
+                    ancestor = item.superlayer
+                }
+            }
+            #endif
             override func layoutSubviews() {
                 super.layoutSubviews()
                 stack.frame = bounds
             }
         }
 
-        // SwiftUI owns the visibility of the representable's root view.
-        // Keep the actual tab bar one level below it so hiding the covered
-        // bar also removes its UIKit accessibility frame.
+        // Keep the glass and its UIKit contents mounted underneath the
+        // expanding card. Only event routing changes while covered.
         final class BarHost: UIView {
             let bar = Bar()
             override func layoutSubviews() {
@@ -184,12 +224,11 @@ private struct FixedWorkspaceTabs: View {
 
         func updateUIView(_ host: BarHost, context: Context) {
             let bar = host.bar
+            #if DEBUG
+            bar.sampleCoverage(covered)
+            #endif
             host.isUserInteractionEnabled = !covered
             host.accessibilityElementsHidden = covered
-            // UITabBar exposes its own accessibility frame even with its
-            // children hidden. Keep it in layout and hide only when the
-            // Trip has finished covering it. Restore before the X spring.
-            bar.isHidden = tripCoversTabs
             bar.isUserInteractionEnabled = !covered
             bar.accessibilityElementsHidden = covered
             bar.stack.accessibilityElementsHidden = covered
@@ -258,8 +297,8 @@ struct DuoWorkspaceShell<MapContent: View, Panel: View, Controls: ToolbarContent
         .railDuoTabPriority()
         .toolbar(usesKeyboardMenu ? .hidden : .visible, for: .tabBar)
         .background { map() }
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         .transaction(value: selection, selectWithoutMotion)
+        #if os(iOS) && !targetEnvironment(macCatalyst)
         .sensoryFeedback(.selection, trigger: selection)
         #endif
         .environment(\.locale, localization.locale)

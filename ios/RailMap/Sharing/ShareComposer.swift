@@ -1,3 +1,4 @@
+import Combine
 import RailCore
 import SwiftUI
 
@@ -77,7 +78,7 @@ struct ShareComposer: View {
 
     let localization: AppLocalization
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.displayScale) private var displayScale
+    @Namespace private var previewSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scope: ShareScope
     @AppStorage("journeyShare.aspect") private var aspect: ShareCardAspect = .story
@@ -100,8 +101,9 @@ struct ShareComposer: View {
         guard scope == .journey, let train = request.journey, let timeline else { return }
         journeyContent = builder.journey(train, stops: stopsMode, timeline: timeline, showLineNames: showLineNames)
     }
-    /// The map at preview scale for the current scope, shape and look.
+    /// One export-scale snapshot for the thumbnail, live zoom and PNG.
     @State private var mapImage: UIImage?
+    @State private var pendingMap: (key: PreviewKey, task: Task<UIImage?, Never>)?
     @State private var geometry = StatisticsMapSnapshot.Geometry()
     @State private var preparedKey: RouteKey?
 
@@ -124,12 +126,34 @@ struct ShareComposer: View {
     @State private var exporting = false
     @State private var exportFailed = false
     @State private var sharedFile: SharedFile?
-    @State private var showsZoom = false
-    /// The export bitmap, held only while the full-screen preview is open.
-    private enum ZoomPreview {
-        case loading, ready(UIImage, String), failed
+    // One composer-local bitmap. The route snapshot key alone cannot
+    // distinguish ticket edits, timeline details or changing statistics.
+    private struct BitmapKey: Equatable {
+        let card: ShareCardContent
+        let layout: PreviewKey
+        let map: ObjectIdentifier?
+        let footer: String
+        let ticketTitle: String
+        let ticketNote: String
+        let stationTicket: Bool
+        let language: Localization.Language
     }
-    @State private var zoomPreview: ZoomPreview = .loading
+
+    @State private var preparedZoom: (key: BitmapKey, image: UIImage)?
+
+    private func bitmapKey(_ card: ShareCardContent) -> BitmapKey {
+        BitmapKey(card: card, layout: previewKey, map: mapImage.map(ObjectIdentifier.init),
+                  footer: card.isJourney ? "" : footer, ticketTitle: ticketTitle,
+                  ticketNote: ticketNote, stationTicket: stationTicket, language: localization.language)
+    }
+
+    /// Keep the presentation identity stable as route geometry and the
+    /// map image arrive. Only a matching bitmap can replace the live card.
+    @MainActor @Observable fileprivate final class ZoomSession<Key>: Identifiable {
+        var bitmap: (key: Key, image: UIImage)?
+        init(_ bitmap: (key: Key, image: UIImage)?) { self.bitmap = bitmap }
+    }
+    @State private var zoomSession: ZoomSession<BitmapKey>?
 
     struct SharedFile: Identifiable {
         let url: URL
@@ -177,7 +201,7 @@ struct ShareComposer: View {
     private var content: ShareCardContent? {
         switch scope {
         case .journey: journeyContent
-        case .list: listTrains.isEmpty ? nil : builder.list(listTrains, title: listTitle)
+        case .list: listTrains.isEmpty ? nil : builder.list(listTrains, title: listRegion == .all ? listTitle : listRegion.title(localization))
         case .statistics:
             activeStatistics.flatMap {
                 builder.statistics(store: $0, scopeTitle: statsRegion == .all ? statisticsTitle : statsRegion.title(localization))
@@ -285,39 +309,57 @@ struct ShareComposer: View {
             let layout = scope == .list ? JourneyPoster(
                 geometry: geometry, badges: network.badges, dark: look == .dark,
                 localization: localization, stationNames: stationNames) : nil
-            let image = await renderMap(scale: displayScale, poster: layout)
+            let snapshot = Task { await renderMap(scale: ShareCardAspect.exportScale, poster: layout) }
+            pendingMap = (key, snapshot)
+            let image = await withTaskCancellationHandler {
+                await snapshot.value
+            } onCancel: {
+                snapshot.cancel()
+            }
             guard !Task.isCancelled else { return }
+            pendingMap = nil
             renderedPoster = layout
             mapImage = image
             displayedKey = key
         }
+        #if !targetEnvironment(macCatalyst)
         .sheet(item: $sharedFile) { file in
             ActivitySheet(items: [file.url, file.text])
         }
-        .fullScreenCover(isPresented: $showsZoom, onDismiss: { zoomPreview = .loading }) {
-            zoomCover
+        #endif
+        .fullScreenCover(item: $zoomSession) { session in
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            if #available(iOS 18, *), !reduceMotion {
+                zoomCover(session).navigationTransition(.zoom(sourceID: "sharePreview", in: previewSpace))
+            } else {
+                zoomCover(session)
+            }
+            #else
+            zoomCover(session)
+            #endif
         }
     }
 
     private func openZoom() {
-        guard content != nil, !showsZoom else { return }
+        guard let content, zoomSession == nil else { return }
+        let initial = preparedZoom?.key == bitmapKey(content) ? preparedZoom : nil
         var transaction = Transaction()
         transaction.disablesAnimations = reduceMotion
-        withTransaction(transaction) { showsZoom = true }
+        withTransaction(transaction) { zoomSession = ZoomSession(initial) }
     }
 
-    /// The picture at export resolution, rendered after the cover is up.
-    private var zoomCover: some View {
+    /// A cold tap can still arrive before the map or bitmap is ready.
+    private func zoomCover(_ session: ZoomSession<BitmapKey>) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            switch zoomPreview {
-            case .ready(let image, let description):
-                SharePreviewZoom(image: image, accessibilityLabel: localization.text("ios.journeyShare.preview"),
-                                 accessibilityValue: description)
+            if let content {
+                let image = session.bitmap?.key == bitmapKey(content) ? session.bitmap?.image : nil
+                SharePreviewZoom(image: image, canvas: poster?.size ?? content.canvas(aspect, showsMap: showsMap),
+                                 card: card(content, map: mapImage),
+                                 accessibilityLabel: localization.text("ios.journeyShare.preview"),
+                                 accessibilityValue: spokenPreview(content))
                     .ignoresSafeArea()
-            case .loading:
-                ProgressView().tint(.white)
-            case .failed:
+            } else {
                 ContentUnavailableView(localization.text("ios.journeyShare.failed"), systemImage: "photo")
             }
         }
@@ -325,21 +367,25 @@ struct ShareComposer: View {
             SheetCloseButton(accessibilityLabel: Text(localization.text("ios.close", fallback: "Close"))) {
                 var transaction = Transaction()
                 transaction.disablesAnimations = reduceMotion
-                withTransaction(transaction) { showsZoom = false }
+                withTransaction(transaction) { zoomSession = nil }
             }
             .accessibilityIdentifier("sharePreviewCloseButton")
             .padding(RailSpacing.s16)
         }
+        // A second pinch below the minimum belongs to UIScrollView's
+        // rubber band, not the system zoom presentation's dismiss gesture.
+        .interactiveDismissDisabled()
         .environment(\.colorScheme, .dark)
-        .task {
-            guard let content else {
-                zoomPreview = .failed
-                return
-            }
-            let description = spokenPreview(content)
-            let image = await shareImage(content)
-            guard !Task.isCancelled, showsZoom else { return }
-            zoomPreview = image.map { .ready($0, description) } ?? .failed
+        .task(id: content.map(bitmapKey)) {
+            guard let content, scope != .journey || preparedKey == routeKey else { return }
+            let key = bitmapKey(content)
+            if session.bitmap?.key == key, !showsMap || mapImage != nil { return }
+            // Let the native presentation finish before rasterizing. The
+            // live card is already visible and accepts pinch and pan.
+            if !reduceMotion { try? await Task.sleep(for: .milliseconds(450)) }
+            guard !Task.isCancelled, let image = await shareImage(content),
+                  !Task.isCancelled, zoomSession === session, self.content.map(bitmapKey) == key else { return }
+            session.bitmap = (key, image)
         }
     }
 
@@ -486,13 +532,18 @@ struct ShareComposer: View {
             .disabled(content == nil || exporting || (scope != .statistics && preparedKey != routeKey)
                       || (scope == .list && (displayedKey != previewKey || mapImage == nil)))
             .accessibilityIdentifier("shareImageButton")
+            #if targetEnvironment(macCatalyst)
+            .popover(item: $sharedFile, attachmentAnchor: .rect(.bounds)) { file in
+                ActivitySheet(items: [file.url, file.text])
+            }
+            #endif
         }
         .frame(maxWidth: 480)
     }
 
     /// Scale the export view without reflowing the ticket or the map labels.
-    private func preview(_ content: ShareCardContent, size: CGSize, width: CGFloat) -> some View {
-        Button(action: { [perform = openZoom] in RailTrace.mark("Button"); perform() }) {
+    @ViewBuilder private func preview(_ content: ShareCardContent, size: CGSize, width: CGFloat) -> some View {
+        let button = Button(action: { [perform = openZoom] in RailTrace.mark("Button"); perform() }) {
             card(content, map: mapImage)
                 .scaleEffect(width / size.width, anchor: .topLeading)
                 .frame(width: width, height: width * size.height / size.width, alignment: .topLeading)
@@ -516,6 +567,36 @@ struct ShareComposer: View {
         .accessibilityValue(spokenPreview(content))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("sharePreview")
+        .task(id: bitmapKey(content)) {
+            let key = bitmapKey(content)
+            guard preparedZoom?.key != key else { return }
+            preparedZoom = nil
+            // Never start a second map request, retain a very tall timeline
+            // or render on every keystroke while editing a poster ticket.
+            guard !showsMap || displayedKey == key.layout || (scope == .journey && mapImage == nil),
+                  scope != .journey || preparedKey == routeKey else { return }
+            let scale = scope == .list ? JourneyPoster.scale : ShareCardAspect.exportScale
+            guard size.width * size.height * scale * scale <= 10_000_000 else { return }
+            try? await Task.sleep(for: .milliseconds(scope == .list ? 220 : 80))
+            guard !Task.isCancelled, zoomSession == nil, !exporting,
+                  key == bitmapKey(content),
+                  let image = rasterize(content, map: mapImage) else { return }
+            // ImageRenderer and UIGraphicsImageRenderer produce bitmap-backed
+            // images. Keep that raster directly, without PNG encode/decode.
+            preparedZoom = (key, image)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            preparedZoom = nil
+        }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if #available(iOS 18, *), !reduceMotion {
+            button.matchedTransitionSource(id: "sharePreview", in: previewSpace)
+        } else {
+            button
+        }
+        #else
+        button
+        #endif
     }
 
     @ViewBuilder private func card(_ content: ShareCardContent, map: UIImage?) -> some View {
@@ -637,14 +718,32 @@ struct ShareComposer: View {
         return await StatisticsMapSnapshot.render(
             geometry: geometry, fallback: nil, colorScheme: look,
             size: CGSize(width: width * scale, height: aspect.mapHeight * scale),
-            minimumSpan: 30_000,
+            minimumSpan: 30_000, routeScale: scale,
             railRegion: scope == .journey && showNetwork ? request.journey.map { RouteScope($0).code } : nil)
     }
 
     /// The one bitmap the export writes, also shown in the full-screen preview.
     private func shareImage(_ content: ShareCardContent) async -> UIImage? {
-        let map = scope == .list ? mapImage : showsMap ? await renderMap(scale: ShareCardAspect.exportScale) : nil
-        let renderer = ImageRenderer(content: card(content, map: map ?? mapImage))
+        if let preparedZoom, preparedZoom.key == bitmapKey(content),
+           !showsMap || (mapImage != nil && displayedKey == previewKey) {
+            return preparedZoom.image
+        }
+        var map = mapImage
+        if showsMap, scope != .list, map == nil || displayedKey != previewKey {
+            map = nil
+            if let pendingMap, pendingMap.key == previewKey, !pendingMap.task.isCancelled {
+                map = await pendingMap.task.value
+            }
+            if map == nil, !Task.isCancelled {
+                map = await renderMap(scale: ShareCardAspect.exportScale)
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        return rasterize(content, map: map)
+    }
+
+    private func rasterize(_ content: ShareCardContent, map: UIImage?) -> UIImage? {
+        let renderer = ImageRenderer(content: card(content, map: map))
         let canvas = poster?.size ?? content.canvas(aspect, showsMap: showsMap)
         let image: UIImage?
         if content.isJourney {

@@ -260,7 +260,32 @@ struct JourneySearchMatcherTests {
             #expect(counter.calls == 2)
             linked.operatorID = nil
             #expect(!JourneySearchMatcher.matches(linked, query: "桃園捷運", alsoNamed: names))
-            #expect(counter.calls == 2)
+            // A missing operator link still permits independent station hits.
+            #expect(counter.calls == 3)
+        }
+    }
+
+    @Test
+    func stationSpellingsSurvivePartialOperatorMatches() {
+        RegistryIdentityTestGate.withProvider({ region in
+            guard region == "jp" else { return nil }
+            return RegistryIdentity(bundle: RegistryBundle(region: "jp", run: 1, operatorRecords: [
+                "op:jp:airport": RegistryOperatorRecord(
+                    names: ["Sendai Airport Transit"], label: "仙台空港鉄道")
+            ]))
+        }) {
+            let east = Self.train(destination: "仙台", region: "jp", operatorID: "op:jp:east")
+            let south = Self.train(stops: [Stop(name: "川内")], region: "jp")
+            let other = Self.train(company: "Sendai Airport Transit", region: "jp")
+            let airport = Self.train(region: "jp", operatorID: "op:jp:airport")
+            func aliases(_ ride: Train) -> [String] {
+                ride.stops.contains { ["仙台", "川内"].contains($0.name) } ? ["Sendai"] : []
+            }
+            for ride in [east, south, airport] {
+                #expect(JourneySearchMatcher.matches(ride, query: "sendai", alsoNamed: aliases))
+            }
+            #expect(!JourneySearchMatcher.matches(other, query: "sendai", alsoNamed: aliases))
+            #expect(!JourneySearchMatcher.matches(east, query: "Sendai Airport", alsoNamed: aliases))
         }
     }
 
@@ -599,8 +624,7 @@ private func referenceMatch(_ train: Train, needle: String, aliases: [String] = 
             var ride: Set<String> = []
             if let operatorID = train.operatorID, !operatorID.isEmpty { ride.insert(operatorID) }
             if let more = train.operatorIDs { ride.formUnion(more) }
-            guard !ride.isEmpty else { return false }
-            return !ride.isDisjoint(with: operatorIDs)
+            if !ride.isDisjoint(with: operatorIDs) { return true }
         }
     }
     let names = [train.number, train.numberEn, train.origin, train.destination,

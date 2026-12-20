@@ -71,8 +71,14 @@ nonisolated struct TripStationLabels: Sendable {
                     x: stop.fallbackQx, y: stop.fallbackQy)
             }
             if showPassThrough {
+                var authoredPasses = [Int32: String]()
+                for stop in input.train.stops where stop.stopType == "pass_through" {
+                    if let code = stop.n02StationCode, let station = pack.stationSlot(forN02Code: code) {
+                        authoredPasses[station] = stop.name
+                    }
+                }
                 for pass in trip.passes {
-                    add(pass.station, role: .pass, authored: nil, section: pass.sec, cm: pass.cm,
+                    add(pass.station, role: .pass, authored: authoredPasses[pass.station], section: pass.sec, cm: pass.cm,
                         x: pass.fallbackQx, y: pass.fallbackQy)
                 }
             }
@@ -89,13 +95,22 @@ nonisolated struct TripStationLabels: Sendable {
             return $0.station < $1.station
         }.map { item in
             let font = Self.font(item.role)
+            // Break long names at natural word boundaries. Keep a hard
+            // width bound for long unbroken station names on small phones.
+            let wrapped = TextWrap.lines(item.text, maxChars: 18, mode: .latin, sets: .latin)
             var lines = [String]()
-            var line = ""
-            for glyph in item.text {
-                if line.count >= 16 { lines.append(line); line = "" }
-                line.append(glyph)
+            for line in wrapped {
+                if measurer.line(line, font: font, trackingPt: 0).width <= 204 {
+                    lines.append(line)
+                } else {
+                    var rest = line[...]
+                    while !rest.isEmpty {
+                        let count = min(rest.count, 12)
+                        lines.append(String(rest.prefix(count)))
+                        rest = rest.dropFirst(count)
+                    }
+                }
             }
-            lines.append(line)
             let metrics = lines.map { measurer.line($0, font: font, trackingPt: 0) }
             return Measured(candidate: item, block: TextBlock(lines: lines, metrics: metrics,
                 fontSize: font.size, lineHeight: 1.15, alignment: .centre))
@@ -113,7 +128,7 @@ nonisolated struct TripStationLabels: Sendable {
         return ResolvedTextStyle(elementId: "trip", recordId: role.rawValue, font: font(role),
             sizeInterpolated: false, textColor: dark ? paper : ink, haloColor: dark ? ink : paper,
             haloWidthPt: 1.5, opacity: 1, colorSource: 0, layoutStyle: 0, showsText: true, visible: true,
-            textSource: 3, trackingPt: 0, wrapMaxChars: 16, margins: .init(top: 0, left: 0, bottom: 0, right: 0),
+            textSource: 3, trackingPt: 0, wrapMaxChars: 18, margins: .init(top: 0, left: 0, bottom: 0, right: 0),
             lineHeight: 1.15, secondaryGapPt: 0, haloMaxDistancePt: 5)
     }
 
@@ -124,6 +139,8 @@ nonisolated struct TripStationLabels: Sendable {
         let styles = [Role.endpoint, .stop, .pass].map { Self.style($0, dark: dark) }
         var result = LabelLayoutResult()
         let limit = max(2, min(64, Int(area.width * area.height / 8_000)))
+        var occupied: [Occupied] = []
+        occupied.reserveCapacity(limit)
         for name in names {
             let item = name.candidate
             let point = camera.view(item.point)
@@ -136,7 +153,8 @@ nonisolated struct TripStationLabels: Sendable {
                 textStyle: styles[item.role.rawValue], minZoomRank: protected ? -1 : Float(item.role.rawValue),
                 box: OrientedBox(center: point, halfExtents: block.size / 2 + Vec2(4, 3)),
                 outcome: .success, trigger: .placed)
-            if Self.place(&label, point: point, area: area, placed: result.stations) {
+            if Self.place(&label, point: point, area: area, placed: occupied) {
+                occupied.append(Occupied(label, point: point))
                 result.stations.append(label)
             } else { result.rejected += 1 }
             if result.stations.count >= limit || result.candidates >= 384 { break }
@@ -144,8 +162,22 @@ nonisolated struct TripStationLabels: Sendable {
         return result
     }
 
+    // Keep strings, glyph data and style objects out of the per-anchor
+    // collision scan. The point remains the station, even for pinned names.
+    private struct Occupied {
+        let point: Vec2
+        let center: Vec2
+        let halfExtents: Vec2
+
+        init(_ label: StationLabelPlacement, point: Vec2) {
+            self.point = point
+            center = label.box.center
+            halfExtents = label.box.halfExtents
+        }
+    }
+
     private static func place(_ label: inout StationLabelPlacement, point: Vec2,
-                              area: CGRect, placed: [StationLabelPlacement]) -> Bool {
+                              area: CGRect, placed: [Occupied]) -> Bool {
         let half = label.box.halfExtents
         let dx = half.x + 6, dy = half.y + 6
         let pinned = label.minZoomRank < 0
@@ -155,16 +187,17 @@ nonisolated struct TripStationLabels: Sendable {
         if !pinned {
             let spacing: Double = label.minZoomRank == Float(Role.pass.rawValue) ? 30 : 20
             for other in placed {
-                let delta = point - (other.box.center - other.screenOffset)
+                let delta = point - other.point
                 if delta.x * delta.x + delta.y * delta.y < spacing * spacing { return false }
             }
         }
         let x0 = area.minX + half.x, x1 = area.maxX - half.x
         let y0 = area.minY + half.y, y1 = area.maxY - half.y
+        guard x1 >= x0, y1 >= y0 else { return false }
         func free(_ center: Vec2) -> Bool {
             !placed.contains { other in
-                let gap = center - other.box.center
-                let extent = half + other.box.halfExtents
+                let gap = center - other.center
+                let extent = half + other.halfExtents
                 return abs(gap.x) < extent.x && abs(gap.y) < extent.y
             }
         }
@@ -193,12 +226,18 @@ nonisolated struct TripStationLabels: Sendable {
         // Two close terminals at a viewport edge may have identical clamped
         // anchors. Stack the second one directly above or below the first.
         if pinned, let first = placed.first {
-            let separation = first.box.halfExtents.y + half.y + 1
-            let y = first.box.center.y
-            let center = Vec2(min(x1, max(x0, point.x)), y + separation <= y1 ? y + separation : y - separation)
-            label.box.center = center
-            label.screenOffset = center - point
-            return true
+            let separation = first.halfExtents.y + half.y + 1
+            let y = first.center.y
+            let x = min(x1, max(x0, point.x))
+            let horizontal = first.halfExtents.x + half.x + 1
+            let candidates = [Vec2(x, y + separation), Vec2(x, y - separation),
+                              Vec2(first.center.x + horizontal, y), Vec2(first.center.x - horizontal, y)]
+            for center in candidates where center.x >= x0 && center.x <= x1
+                && center.y >= y0 && center.y <= y1 && free(center) {
+                label.box.center = center
+                label.screenOffset = center - point
+                return true
+            }
         }
         return false
     }
@@ -207,12 +246,20 @@ nonisolated struct TripStationLabels: Sendable {
     /// when a zoom-out closes the gap before the next background pass arrives.
     static func reproject(_ result: LabelLayoutResult, camera: CameraState,
                           visibleRect: CGRect? = nil) -> LabelLayoutResult {
-        let area = visibleRect ?? CGRect(x: 0, y: 0, width: camera.viewportPt.x, height: camera.viewportPt.y)
+        let viewport = CGRect(x: 0, y: 0, width: camera.viewportPt.x, height: camera.viewportPt.y)
+        let area = visibleRect.map { viewport.intersection($0) } ?? viewport
+        guard area.width > 0, area.height > 0 else { return .init() }
         var updated = LabelLayoutResult()
+        var occupied: [Occupied] = []
+        occupied.reserveCapacity(result.stations.count)
+        updated.stations.reserveCapacity(result.stations.count)
         for var label in result.stations {
             let point = camera.view(label.anchorMapPoint)
             guard label.minZoomRank < 0 || area.contains(CGPoint(x: point.x, y: point.y)) else { continue }
-            if place(&label, point: point, area: area, placed: updated.stations) { updated.stations.append(label) }
+            if place(&label, point: point, area: area, placed: occupied) {
+                occupied.append(Occupied(label, point: point))
+                updated.stations.append(label)
+            }
         }
         return updated
     }

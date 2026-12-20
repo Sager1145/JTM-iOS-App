@@ -78,6 +78,12 @@ enum DataStrings {
         "data.importMode": [
             .zhHant: "匯入方式", .zhHans: "导入方式", .ja: "読み込み方法", .en: "Import mode",
         ],
+        "data.importRecoveryHint": [
+            .en: "To recover the previous journeys, open Data Library → Restore from backup before importing again.",
+            .zhHans: "如需找回原行程，请在下次导入前打开数据资料库，选择从备份恢复。",
+            .zhHant: "如需找回原行程，請在下次匯入前開啟資料庫，選擇從備份恢復。",
+            .ja: "元の乗車記録に戻すには、次のインポート前にデータライブラリで「バックアップから復元」を選択してください。",
+        ],
         "data.modeReplace": [
             .zhHant: "取代全部", .zhHans: "替换全部", .ja: "すべて置き換え", .en: "Replace all",
         ],
@@ -220,6 +226,7 @@ enum DataStrings {
             .ja: "チェックを中止しました。現在の乗車記録は変更されていません。",
             .en: "Check cancelled. Nothing in the current journeys changed.",
         ],
+        "data.importBlockedOne": [.en: "Fix 1 problem before importing."],
         "data.importBlocked": [
             .zhHant: "有 {count} 個問題要先修正，還不能匯入。",
             .zhHans: "有 {count} 个问题要先修正，还不能导入。",

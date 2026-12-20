@@ -174,9 +174,7 @@ struct RouteTimingView: View {
     var usesSmallTimes = false
     var isListRow = false
 
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     @Environment(\.tripExpansion) private var expansion
-    #endif
 
     @Environment(AppLocalization.self) private var localization
     /// The two fonts an endpoint prints in, and the only definition of them.
@@ -283,9 +281,7 @@ struct RouteTimingView: View {
             .font(.footnote.weight(.semibold)) // ui-token-ok: connector glyph sized to the action label
             .foregroundStyle(RailPalette.detail)
             .accessibilityHidden(true)
-            #if os(iOS) && !targetEnvironment(macCatalyst)
             .tripElement(.arrow)
-            #endif
     }
 
     /// One line tall in `font`, with `content` centred on it. The line is a
@@ -319,9 +315,7 @@ struct RouteTimingView: View {
                 // `QuietActionGroup` carries it.
                 .fixedSize()
                 .accessibilityHidden(true)
-                #if os(iOS) && !targetEnvironment(macCatalyst)
                 .tripElement(.duration)
-                #endif
             if let font {
                 band(font: font) { label }
             } else {
@@ -364,17 +358,12 @@ struct RouteTimingView: View {
             Text(name)
                 .font(nameFont)
                 .fixedSize(horizontal: false, vertical: true)
-                #if os(iOS) && !targetEnvironment(macCatalyst)
                 .tripElement(isOrigin ? .origin : .destination)
-                #endif
                 .multilineTextAlignment(
                     alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
             if let time {
                 HStack(spacing: RailSpacing.s4) {
                     Text(JourneyTimeText.compact(time.shown))
-                        #if !os(iOS) || targetEnvironment(macCatalyst)
-                        .font(timeFont)
-                        #endif
                         .monospacedDigit()
                     if let scheduled = time.scheduled {
                         Text(JourneyTimeText.compact(scheduled))
@@ -383,21 +372,15 @@ struct RouteTimingView: View {
                             .strikethrough()
                     }
                 }
-                #if os(iOS) && !targetEnvironment(macCatalyst)
                 .tripElement(isOrigin ? .departure : .arrival)
                 .font(timeFont)
-                #endif
                 DelayMarker(display: time)
-                    #if os(iOS) && !targetEnvironment(macCatalyst)
                     .tripElement(isOrigin ? .originDelay : .destinationDelay)
-                    #endif
             }
             if let platform, platform >= 0 {
                 PlatformBadge(number: platform)
-                    #if os(iOS) && !targetEnvironment(macCatalyst)
                     .compositingGroup()
-                    .tripDetailFade(expansion)
-                    #endif
+                    .tripPlatform(expansion, time: isOrigin ? .departure : .arrival)
             }
         }
         .frame(
@@ -507,24 +490,28 @@ struct JourneySummaryRow: View {
                         listMetadata(translated ? JourneyTitle.cardName(localization.journeyDisplayTrain(train), showsTranslation: true) : nil)
                         timing
                     }
+                    #if targetEnvironment(macCatalyst)
+                    // A returning List cell may be proposed its old compressed
+                    // height. Keep the timing block in the measured height even
+                    // when ViewThatFits changes to its stacked candidate.
+                    .fixedSize(horizontal: false, vertical: true)
+                    #endif
                 }
                 #if os(iOS) && !targetEnvironment(macCatalyst)
                 .modifier(RideDetailContent.VisibleRow(train: train))
                 #endif
                 .padding(.vertical, RailSpacing.s12)
                 .background {
+                    #if targetEnvironment(macCatalyst)
+                    selectionBackground
+                        .opacity(isSelected || isOverdue ? 1 : 0)
+                        .animation(RailMotion.crossfade, value: isSelected)
+                    #else
                     if isSelected || isOverdue {
-                        let tint = isOverdue ? Color.orange : RailPalette.accent
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
-                        let shape = RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous)
-                        #else
-                        let shape = RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous)
-                        #endif
-                        shape.fill(tint.opacity(0.12))
-                            .overlay { shape.strokeBorder(tint.opacity(isOverdue ? 1 : 0.55), lineWidth: isOverdue ? 2 : 1) }
-                            .padding(.horizontal, -RailSpacing.s8)
+                        selectionBackground
                             .transition(.opacity)
                     }
+                    #endif
                 }
             } else {
                 VStack(alignment: .leading, spacing: RailSpacing.s8) {
@@ -539,10 +526,24 @@ struct JourneySummaryRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+        #if !targetEnvironment(macCatalyst)
         .animation(RailMotion.crossfade, value: isSelected)
+        #endif
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .accessibilityValue(isOverdue
             ? Text(localization.text("ios.journey.overdue", fallback: "Overdue")) : Text(""))
+    }
+
+    private var selectionBackground: some View {
+        let tint = isOverdue ? Color.orange : RailPalette.accent
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        let shape = RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous)
+        #else
+        let shape = RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous)
+        #endif
+        return shape.fill(tint.opacity(0.12))
+            .overlay { shape.strokeBorder(tint.opacity(isOverdue ? 1 : 0.55), lineWidth: isOverdue ? 2 : 1) }
+            .padding(.horizontal, -RailSpacing.s8)
     }
 
     private var timing: some View {
@@ -566,17 +567,13 @@ struct JourneySummaryRow: View {
                 Spacer(minLength: 0)
                 if showsDate {
                     Text(verbatim: date).monospacedDigit().fixedSize()
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
                         .tripElement(.date)
-                        #endif
                         .layoutPriority(1)
                 }
             }
             if let name, name.original != nil {
                 Text(verbatim: name.primary)
-                    #if os(iOS) && !targetEnvironment(macCatalyst)
                     .tripElement(.translation)
-                    #endif
                     .railText(.tertiary)
             }
         }
@@ -1063,23 +1060,17 @@ struct JourneyServiceFields: View {
     var body: some View {
         let fields = JourneyTitle.listService(localization.journeyDisplayTrain(train))
         let singleRow = HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
-            #if os(iOS) && !targetEnvironment(macCatalyst)
             serviceIdentity(fields.type, fields.number)
             if !fields.name.isEmpty { Text(verbatim: fields.name).tripElement(.title) }
-            #else
-            identity(type: fields.type, number: fields.number)
-            if !fields.name.isEmpty { Text(verbatim: fields.name) }
-            #endif
         }
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         ViewThatFits(in: .horizontal) {
             singleRow.fixedSize()
             // Wrap the whole name to the leading edge instead of squeezing
             // it beside the code and leaving a suffix in a narrow column.
             if !fields.name.isEmpty && (!fields.type.isEmpty || !fields.number.isEmpty) {
                 VStack(alignment: .leading, spacing: RailSpacing.s2) {
-                    serviceIdentity(fields.type, fields.number)
-                    Text(verbatim: fields.name).tripElement(.title)
+                    serviceIdentity(fields.type, fields.number, wraps: true)
+                    Text(verbatim: fields.name).tripElement(.title, wraps: true)
                 }
                 .lineLimit(1)
                 .fixedSize()
@@ -1091,21 +1082,16 @@ struct JourneyServiceFields: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .tripElement(.title)
         }
-        #else
-        singleRow.tripElement(.title)
-        #endif
     }
 
-    #if os(iOS) && !targetEnvironment(macCatalyst)
-    @ViewBuilder private func serviceIdentity(_ type: String, _ number: String) -> some View {
+    @ViewBuilder private func serviceIdentity(_ type: String, _ number: String, wraps: Bool = false) -> some View {
         if !type.isEmpty || !number.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
                 identity(type: type, number: number)
             }
-            .tripElement(.service)
+            .tripElement(.service, wraps: wraps)
         }
     }
-    #endif
 
     @ViewBuilder private func identity(type: String, number: String) -> some View {
         if !type.isEmpty {

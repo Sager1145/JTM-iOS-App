@@ -151,6 +151,9 @@ struct EditorTicketSection: View, JourneyEditorLabelling {
     @Environment(AppLocalization.self) var localization
     @Bindable var model: TripDraftModel
 
+    @FocusState private var ticketFocus: TicketFocus?
+    private enum TicketFocus: Hashable { case seat, seatClass, fare }
+
     private static let kinds = ["ticket", "expressSupplement", "seatReservation"]
 
     var body: some View {
@@ -160,20 +163,34 @@ struct EditorTicketSection: View, JourneyEditorLabelling {
                     TextField(text("seat", fallback: "Seat"), text: (model.ticketText(.seat, \.seat)).railTraced("TextField"))
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
+                        .focused($ticketFocus, equals: .seat)
                         .accessibilityIdentifier("newTripSeat")
                 }
                 Divider()
                 stacked(text("seatClass", fallback: "Class"), field: .seatClass) {
                     TextField(text("seatClass", fallback: "Class"), text: (model.ticketText(.seatClass, \.seatClass)).railTraced("TextField"))
                         .autocorrectionDisabled()
+                        .focused($ticketFocus, equals: .seatClass)
                         .accessibilityIdentifier("newTripSeatClass")
                 }
             }
             .id(EditorAnchor.ticket.rawValue)
             EditorCompactRow(title: text("fare", fallback: "Fare"), source: model.filledBy[.fare]) {
                 HStack(spacing: RailSpacing.s4) {
-                    EditorInlineTextField(title: "0", text: model.fareText, keyboard: .numberPad)
+                    TextField("0", text: model.fareText.railTraced("TextField"))
+                        .multilineTextAlignment(.trailing)
+                        .keyboardType(.numberPad)
+                        .autocorrectionDisabled()
+                        .labelsHidden()
+                        .focused($ticketFocus, equals: .fare)
                         .accessibilityIdentifier("newTripFare")
+                        #if targetEnvironment(macCatalyst)
+                        .onKeyPress(keys: [.tab], phases: [.down, .repeat]) { press in
+                            guard ticketFocus == .fare, press.modifiers.isSubset(of: [.shift]) else { return .ignored }
+                            ticketFocus = press.modifiers.contains(.shift) ? .seatClass : .seat
+                            return .handled
+                        }
+                        #endif
                     if let currency = model.draft.ticket?.currency ?? model.regionCurrency {
                         Text(currency).railText(.secondary)
                     }

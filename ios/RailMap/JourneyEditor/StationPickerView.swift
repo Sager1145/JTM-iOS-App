@@ -273,7 +273,7 @@ struct StationPickerView: View {
     private var companyGroups: [CatalogStationCompanyGroup] {
         Dictionary(grouping: lineGroups, by: \.operatorID).map { operatorID, lines in
             CatalogStationCompanyGroup(id: operatorID,
-                name: lines.first.map { JourneyBranding.companyText($0.operatorName) } ?? localization.countryText("field.company", fallback: "Operator"),
+                name: operatorLabels[operatorID] ?? lines.first.map { JourneyBranding.companyText($0.operatorName) } ?? localization.countryText("field.company", fallback: "Operator"),
                 lines: lines)
         }.sorted {
             if $0.name != $1.name { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -394,7 +394,7 @@ struct StationPickerView: View {
                             ForEach(group.rows) { row in stationButton(row, line: group.line) }
                         } header: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(group.operatorName)
+                                Text(operatorLabels[group.operatorID] ?? JourneyBranding.companyText(group.operatorName))
                                 Text(displayLine(group.line)).font(.caption)
                             }
                         }
@@ -457,7 +457,10 @@ struct StationPickerView: View {
     }
 
     private func operatorLabel(_ op: CatalogOperator) -> String {
-        operatorLabels[op.id] ?? op.shortName ?? op.name
+        let label = operatorLabels[op.id] ?? op.shortName ?? op.name
+        guard localization.language == .en else { return label }
+        return OperatorIdentity.englishLabel(forCompanyText: label)
+            ?? OperatorIdentity.englishLabel(forCompanyText: op.name) ?? label
     }
 
     /// Recomputes what the filters show. Runs when a filter changes.
@@ -746,6 +749,8 @@ struct StationPickerView: View {
                 .animation(reduceMotion ? nil : RailMotion.selection, value: expanded)
         }
         .font(.subheadline.weight(active ? .semibold : .regular))
+        .contentTransition(reduceMotion ? .opacity : .interpolate)
+        .railAnimation(RailMotion.selection, value: active, reduceMotion: reduceMotion)
         .padding(.horizontal, RailSpacing.s12)
         .padding(.vertical, WorkspaceMenuMetrics.compactButtonVerticalInset)
         .frame(minHeight: RailSize.compactControl)

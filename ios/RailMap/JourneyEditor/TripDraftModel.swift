@@ -82,6 +82,8 @@ final class TripDraftModel {
         var touched: Set<Field>
         var filledBy: [Field: FillSource]
         var cleared: Set<Field> = []
+        // A saved trip may already have touched clocks when a template is applied.
+        var editedAfterApply: Set<Field> = []
     }
 
     /// A route change that would drop recorded stops, waiting for the reader.
@@ -461,7 +463,7 @@ final class TripDraftModel {
             clearTimetable()
         }
         if source == .reader {
-            touched.insert(field)
+            markTouched(field)
             clearedClocks.remove(field)
             filledBy[field] = nil
         }
@@ -500,6 +502,7 @@ final class TripDraftModel {
         }
         touched.remove(side)
         filledBy[side] = nil
+        headerBeforeTimetable?.editedAfterApply.insert(side)
         clearedClocks.insert(side)
     }
 
@@ -721,7 +724,7 @@ final class TripDraftModel {
     /// The standard service types, plus a saved journey's own type so it
     /// is shown and kept rather than replaced by the first standard one.
     var trainTypeOptions: [String] {
-        var options = Self.serviceTypes
+        var options = Self.serviceTypes.filter { $0 != "metro" || region == .tw || region == .jp }
         for type in [seed.trainType, trainType] where !options.contains(type) { options.append(type) }
         return options
     }

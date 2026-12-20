@@ -4,8 +4,10 @@ import UIKit
 /// The share picture in a system `UIScrollView`: two-finger pinch on iPhone
 /// and iPad, the trackpad pinch on Mac Catalyst, and the system's own elastic
 /// stretch and bounce past the smallest and largest size.
-struct SharePreviewZoom: UIViewRepresentable {
-    let image: UIImage
+struct SharePreviewZoom<Card: View>: UIViewRepresentable {
+    let image: UIImage?
+    let canvas: CGSize
+    let card: Card
     let accessibilityLabel: String
     let accessibilityValue: String
 
@@ -20,7 +22,11 @@ struct SharePreviewZoom: UIViewRepresentable {
     }
 
     private func update(_ view: SharePreviewScrollView) {
-        view.setImage(image)
+        if let image {
+            view.setImage(image, canvas: canvas)
+        } else {
+            view.setLiveCard(card, size: canvas)
+        }
         view.isAccessibilityElement = true
         view.accessibilityIdentifier = "sharePreviewZoom"
         view.accessibilityLabel = accessibilityLabel
@@ -31,6 +37,7 @@ struct SharePreviewZoom: UIViewRepresentable {
 
 final class SharePreviewScrollView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
+    private var liveCard: (UIView & UIContentView)?
     private var laidOutSize: CGSize = .zero
     private var isConfigured = false
     private var isReconfiguring = false
@@ -51,25 +58,53 @@ final class SharePreviewScrollView: UIScrollView, UIScrollViewDelegate {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// A same-size image replaces the bitmap in place and keeps the zoom; a
-    /// different size starts over at its own opening scale.
-    func setImage(_ image: UIImage) {
-        guard imageView.image !== image else { return }
-        if let current = imageView.image, current.size == image.size {
-            imageView.image = image
-            return
+    /// A cold tap is interactive immediately. When the export-quality bitmap
+    /// arrives it replaces the hosted card inside the same zoom target.
+    func setLiveCard<Card: View>(_ card: Card, size: CGSize) {
+        let config = UIHostingConfiguration {
+            card.frame(width: size.width, height: size.height)
+                .dynamicTypeSize(AppTypographyPolicy.supportedSizes)
+        }.margins(.all, 0)
+        if let liveCard {
+            liveCard.configuration = config
+        } else {
+            let view = config.makeContentView()
+            imageView.addSubview(view)
+            liveCard = view
         }
-        zoomScale = 1
+        imageView.image = nil
+        configureCanvas(size)
+        liveCard?.frame = imageView.bounds
+    }
+
+    func setImage(_ image: UIImage, canvas: CGSize? = nil) {
+        guard imageView.image !== image else { return }
+        liveCard?.removeFromSuperview()
+        liveCard = nil
         imageView.image = image
-        imageView.frame = CGRect(origin: .zero, size: image.size)
-        contentSize = image.size
+        // The raster cap can round pixel dimensions on very tall posters.
+        // Continue using the live card's point dimensions through the swap.
+        configureCanvas(canvas ?? image.size)
+    }
+
+    private func configureCanvas(_ size: CGSize) {
+        guard imageView.bounds.size != size else { return }
+        // The old fit range may exclude 1. Reset the transform before
+        // assigning a new intrinsic frame, including after a deep pinch.
+        isReconfiguring = true
+        minimumZoomScale = min(1, minimumZoomScale)
+        maximumZoomScale = max(1, maximumZoomScale)
+        zoomScale = 1
+        imageView.frame = CGRect(origin: .zero, size: size)
+        contentSize = size
         isConfigured = false
         laidOutSize = .zero
+        isReconfiguring = false
         setNeedsLayout()
     }
 
     override func layoutSubviews() {
-        if !isReconfiguring, bounds.size != laidOutSize, imageView.image != nil {
+        if !isReconfiguring, bounds.size != laidOutSize, !imageView.bounds.isEmpty {
             reconfigure()
         }
         super.layoutSubviews()
@@ -78,7 +113,29 @@ final class SharePreviewScrollView: UIScrollView, UIScrollViewDelegate {
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
 
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent() }
+    #if DEBUG
+    private let reportZoom = ProcessInfo.processInfo.arguments.contains("-probeShareZoom")
+    private var exceededMaximum = false
+    private var exceededMinimum = false
+
+    override var accessibilityValue: String? {
+        get {
+            guard reportZoom else { return super.accessibilityValue }
+            return "\(zoomScale)|\(minimumZoomScale)|\(maximumZoomScale)|\(exceededMaximum)|\(exceededMinimum)|\(super.accessibilityValue ?? "")"
+        }
+        set { super.accessibilityValue = newValue }
+    }
+    #endif
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerContent()
+        #if DEBUG
+        if reportZoom, !isReconfiguring {
+            exceededMaximum = exceededMaximum || zoomScale > maximumZoomScale + 0.001
+            exceededMinimum = exceededMinimum || zoomScale < minimumZoomScale - 0.001
+        }
+        #endif
+    }
 
     /// Keeps a picture smaller than the viewport centred, including while it
     /// is stretched below the minimum, so nothing moves when the bounce ends.
@@ -90,12 +147,19 @@ final class SharePreviewScrollView: UIScrollView, UIScrollViewDelegate {
         if imageView.center != center { imageView.center = center }
     }
 
+    // Share the opening geometry with the live card shown during rasterization.
+    static func openingScale(image: CGSize, viewport: CGSize) -> CGFloat {
+        guard image.width > 0, image.height > 0 else { return 1 }
+        let width = viewport.width / image.width
+        let fit = min(width, viewport.height / image.height)
+        return fit < width * 0.5 ? width : fit
+    }
+
     private func reconfigure() {
-        guard let image = imageView.image, image.size.width > 0, image.size.height > 0,
-              bounds.width > 0, bounds.height > 0 else { return }
+        guard !imageView.bounds.isEmpty, !bounds.isEmpty else { return }
         isReconfiguring = true
         defer { isReconfiguring = false }
-        let size = image.size
+        let size = imageView.bounds.size
         let oldBounds = laidOutSize
         laidOutSize = bounds.size
 
@@ -108,10 +172,10 @@ final class SharePreviewScrollView: UIScrollView, UIScrollViewDelegate {
 
         let fitWidth = bounds.width / size.width
         let fit = min(fitWidth, bounds.height / size.height)
-        let pixelScale = image.scale / max(traitCollection.displayScale, 1)
+        let pixelScale = (imageView.image?.scale ?? ShareCardAspect.exportScale) / max(traitCollection.displayScale, 1)
         // Tall timelines open at reading width. Leave room to pinch in from
         // there even when the whole timeline fits only at a tiny scale.
-        let opening = fit < fitWidth * 0.5 ? fitWidth : fit
+        let opening = Self.openingScale(image: size, viewport: bounds.size)
         let maximum = max(opening * 4, pixelScale)
         maximumZoomScale = maximum
         minimumZoomScale = fit

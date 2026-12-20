@@ -498,11 +498,19 @@ final class RailMapUITests: XCTestCase {
         let device = isDocked ? "ipad" : "iphone"
         #endif
 
+        func advanceDock() {
+            #if targetEnvironment(macCatalyst)
+            stage.click()
+            #else
+            stage.tap()
+            #endif
+        }
+
         for cycle in 1...2 {
             if isDocked {
                 // compact → medium → expanded → compact. The toggle's
                 // accessibility value is the `SheetStage` case name.
-                stage.tap()
+                advanceDock()
                 expectation(for: NSPredicate { _, _ in
                     header.frame.minY < compactTop - 80
                         && (stage.value as? String) == "medium"
@@ -516,7 +524,7 @@ final class RailMapUITests: XCTestCase {
                 XCTAssertEqual(stage.value as? String, "medium")
                 attach(app, named: "\(device)-drag-medium-\(cycle)")
 
-                stage.tap()
+                advanceDock()
                 expectation(for: NSPredicate { _, _ in
                     header.frame.minY < mediumTop - 80
                         && (stage.value as? String) == "expanded"
@@ -529,7 +537,7 @@ final class RailMapUITests: XCTestCase {
                 XCTAssertEqual(stage.value as? String, "expanded")
                 attach(app, named: "\(device)-drag-open-\(cycle)")
 
-                stage.tap()
+                advanceDock()
                 expectation(for: NSPredicate { _, _ in
                     abs(header.frame.minY - compactTop) <= 28
                 }, evaluatedWith: header)
@@ -572,10 +580,24 @@ final class RailMapUITests: XCTestCase {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 8))
         XCTAssertEqual(tabs.buttons.count, 4) // Upcoming, History, Stats, Add trip
-        tabs.buttons.element(boundBy: 2).tap() // Stats
-        XCTAssertFalse(search.exists)
-        tabs.buttons.element(boundBy: 0).tap() // Upcoming (hosts search)
-        if !search.exists { dragHeader(header, by: -360) }
+        func selectTab(_ index: Int) {
+            let button = tabs.buttons.element(boundBy: index)
+            #if targetEnvironment(macCatalyst)
+            button.click()
+            #else
+            button.tap()
+            #endif
+        }
+        selectTab(2) // Stats
+        XCTAssertTrue(search.waitForNonExistence(timeout: 8), "Stats must remove journey search.")
+        selectTab(0) // Upcoming (hosts search)
+        if !search.exists {
+            if isDocked && stage.value as? String == "compact" {
+                advanceDock()
+            } else if !isDocked {
+                dragHeader(header, by: -360)
+            }
+        }
         XCTAssertTrue(search.waitForExistence(timeout: 8), "Tabs must still work after repeated drags.")
     }
 

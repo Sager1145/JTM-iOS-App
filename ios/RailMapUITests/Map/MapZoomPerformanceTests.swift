@@ -18,6 +18,95 @@ final class MapZoomPerformanceTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    #if !targetEnvironment(macCatalyst)
+    func testPhoneStationLabelPinches() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        try checkPinches(device: "phone", camera: "34.67,135.48,0.25")
+    }
+
+    func testPadStationLabelPinches() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        try checkPinches(device: "pad", camera: "35.68,139.75,0.12")
+    }
+
+    private func checkPinches(device: String, camera: String) throws {
+        // Retain every sample before reporting a budget miss so a network
+        // hitch never masks the trips and selection measurements.
+        var gaps: [(String, Double)] = []
+        for mode in ["network", "trips", "selected"] {
+            let app = XCUIApplication()
+            app.uiTestLaunch[.storageId] = UUID().uuidString
+            app.uiTestLaunch[.tab] = "history"
+            app.uiTestLaunch[.stage] = "compact"
+            app.uiTestLaunch[.gestureTarget] = "1"
+            app.uiTestLaunch[.camera] = camera
+            if mode != "network" { app.uiTestLaunch[.sample] = "train-store" }
+            if mode != "trips" { app.uiTestLaunch[.layers] = "network" }
+            if mode == "selected" {
+                app.uiTestLaunch[.select] = "journey_A9554752F257CDA52831A6C0EED248AF"
+            }
+            UITestLaunchSupport.launch(app)
+            let target = app.otherElements["railMapGestureTarget"]
+            let status = app.staticTexts["railMapRenderStatus"]
+            XCTAssertTrue(target.waitForExistence(timeout: 25))
+            XCTAssertTrue(status.waitForExistence(timeout: 12))
+            if mode == "selected" {
+                XCTAssertTrue(app.buttons["journeyBackToList"].firstMatch.waitForExistence(timeout: 25))
+            }
+            var before = try waitForStationLabels(status, mode: mode)
+            for (index, scale) in [2.0, 0.5, 2.0].enumerated() {
+                target.pinch(withScale: scale, velocity: scale > 1 ? 1 : -1)
+                let after = try waitForStationLabels(status, mode: mode, after: before)
+                attach(after.raw, named: "\(device)-labels-\(mode)-\(index)")
+                let delta = try after.double("camera") - before.double("camera")
+                XCTAssertGreaterThan(scale > 1 ? delta : -delta, 0.25, "Camera zoom moved in the wrong direction")
+                XCTAssertGreaterThan(try after.integer("gestureFrames"), try before.integer("gestureFrames"))
+                XCTAssertGreaterThan(try after.integer("pinchSamples"), 3)
+                let gap = try after.double("pinchGapMs")
+                XCTAssertGreaterThan(gap, 0)
+                let late = try after.integer("pinchOverBudget")
+                XCTAssertEqual(late > 0, gap > 1_000.0 / 60, "Per-gesture budget counters disagree")
+                XCTAssertLessThan(late, try after.integer("pinchSamples"), "No frame reached 60 Hz during the pinch")
+                gaps.append(("\(mode) pinch \(index)", gap))
+                before = after
+            }
+            attach(XCUIScreen.main.screenshot(), named: "\(device)-labels-\(mode)")
+            app.terminate()
+        }
+        for (step, gap) in gaps {
+            XCTAssertLessThanOrEqual(gap, Double(Self.maximumDisplayLinkGapMilliseconds), step)
+        }
+    }
+
+    // Read the submitted renderer layout, not a pending background pass.
+    // Check both ends of the selected Haruka fixture even after a pinch
+    // moves an endpoint outside the uncovered portion of the viewport.
+    private func waitForStationLabels(
+        _ status: XCUIElement, mode: String, after previous: RenderSnapshot? = nil
+    ) throws -> RenderSnapshot {
+        let deadline = Date().addingTimeInterval(20)
+        let priorSequence = previous?.integerIfPresent("pinchSequence") ?? -1
+        var result = RenderSnapshot(status.label)
+        while Date() < deadline {
+            if (result.integerIfPresent("pinchSequence") ?? -1) > priorSequence,
+               result.fields["network"] == (mode == "network" ? "rendered" : "hidden"),
+               (result.integerIfPresent("stationLabels") ?? 0) > 0,
+               mode != "selected" || result.integerIfPresent("tripEndpoints") == 2 {
+                XCTAssertEqual(try result.integer("labelCollisions"), 0, result.raw)
+                if mode == "selected" { XCTAssertEqual(try result.integer("tripInputs"), 1, result.raw) }
+                if mode == "trips" { XCTAssertGreaterThan(try result.integer("tripInputs"), 1, result.raw) }
+                return result
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+            result = RenderSnapshot(status.label)
+        }
+        attach(XCUIScreen.main.screenshot(), named: "missing-\(mode)-labels")
+        XCTFail("Expected visible \(mode) station labels for a new camera sample. Last status: \(result.raw)")
+        return result
+    }
+
+    #endif
+
     func testAllRailwaysRepeatedZoomAcrossJapanDefersRebuildsUntilSettle() throws {
         try assertRepeatedZoom(camera: .japan, attachmentName: "japan-network-zoom")
     }

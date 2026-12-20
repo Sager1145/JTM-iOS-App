@@ -4,6 +4,28 @@ import RailCore
 import Testing
 
 struct RideDraftValidationTests {
+    @Test func taipeiMetroPickerCodesSurviveDraftValidation() {
+        // tw-trtc-bl, line_station sequence 11 through 6. Interchange
+        // groups can have a code from a different operator on this line.
+        let calls = [("台北車站", "tw-official-thsr-1000"), ("西門", "tw-official-trtc-bl11"),
+                     ("龍山寺", "tw-official-tra-1010"), ("江子翠", "tw-official-trtc-bl09"),
+                     ("新埔", "tw-official-ntmcc-y17"), ("板橋", "tw-official-ntmcc-y16")]
+        let sections = zip(calls, calls.dropFirst()).map { a, b in
+            RouteSection(from: a.0, to: b.0, fromN02StationCode: a.1, toN02StationCode: b.1)
+        }
+        let stops = calls.enumerated().map { i, call in
+            Stop(name: call.0, n02StationCode: call.1,
+                 stopType: i == 0 ? "origin" : i == 5 ? "destination" : "passenger_stop", rideSegment: true)
+        }
+        let draft = Train(id: "journey_taipei", number: "板南線", trainType: "metro", origin: "台北車站",
+                          destination: "板橋", routeSections: sections, stops: stops, region: "tw")
+        let issues = RideDraftValidation.issues(for: draft, originalID: draft.id, existingIDs: [])
+        #expect(issues.blocking.isEmpty)
+        for code in ["tw-official-trtc-", "tw-official--bl11", "tw-official-1", "xx-official-trtc-bl11"] {
+            #expect(TrainValidation.stationCodeSystem(code) == nil)
+        }
+    }
+
     /// The complete 36-case production harness, now also run directly
     /// against the application module without compiling app source.
     @Test func preservesAllExistingDraftCases() throws {

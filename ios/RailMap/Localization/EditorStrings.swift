@@ -385,6 +385,9 @@ enum EditorStrings {
         ],
 
 
+        "ios.editor.serviceType.metro": [
+            .zhHant: "捷運", .zhHans: "地铁", .ja: "地下鉄", .en: "Metro",
+        ],
         "ios.editor.serviceType.local": [
             .zhHant: "普通",
             .zhHans: "普通",

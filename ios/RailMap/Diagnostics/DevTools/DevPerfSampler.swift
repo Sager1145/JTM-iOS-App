@@ -39,6 +39,7 @@ final class DevPerfSampler {
         guard link == nil else { return }
         let proxy = LinkProxy { [weak self] link in self?.tick(link) }
         let link = CADisplayLink(target: proxy, selector: #selector(LinkProxy.step(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.proxy = proxy
         self.link = link
@@ -154,7 +155,6 @@ private final class LinkProxy: NSObject {
     @objc func step(_ link: CADisplayLink) { handler(link) }
 }
 
-#if os(iOS) && !targetEnvironment(macCatalyst)
 /// Short windows catch stalls which the HUD's rolling sample would average out.
 @MainActor final class CardFrameWindow {
     private var link: CADisplayLink?
@@ -166,10 +166,14 @@ private final class LinkProxy: NSObject {
     private var frames = 0
     private var hitches = 0
     private var name = ""
+    private var signpost: RailSignpostInterval?
+    private var event: StaticString { name == "open" ? "trip.open" : "trip.close" }
+    private var frameBudget = 1.0 / 60
 
     func begin(_ name: String) {
         finish()
         self.name = name
+        signpost = RailSignpost.ui.begin(event)
         start = CACurrentMediaTime()
         previous = start
         worst = 0
@@ -179,10 +183,12 @@ private final class LinkProxy: NSObject {
             guard let self else { link.invalidate(); return }
             if frames == 0 { firstTick = link.timestamp }
             lastTick = link.timestamp
+            frameBudget = max(link.targetTimestamp - link.timestamp, 1.0 / 120)
             sample(CACurrentMediaTime())
             frames += 1
         }
         let display = CADisplayLink(target: proxy, selector: #selector(LinkProxy.step(_:)))
+        display.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         display.add(to: .main, forMode: .common)
         link = display
     }
@@ -190,7 +196,7 @@ private final class LinkProxy: NSObject {
     private func sample(_ now: Double) {
         let interval = now - previous
         worst = max(worst, interval)
-        if interval > 0.025 { hitches += 1 }
+        if interval > frameBudget * 1.5 + 0.001 { hitches += 1 }
         previous = now
     }
 
@@ -199,6 +205,8 @@ private final class LinkProxy: NSObject {
         link.invalidate()
         self.link = nil
         let now = CACurrentMediaTime()
+        RailSignpost.ui.end(event, signpost)
+        signpost = nil
         sample(now)
         let duration = max(now - start, 0.001)
         // The wall clock includes setup and teardown, which may be partial
@@ -208,5 +216,4 @@ private final class LinkProxy: NSObject {
         RailEvents.record(.menu, "\(name) \(Int(duration * 1000))ms \(frames) ticks \(rate)fps worst \(Int(worst * 1000))ms hitches \(hitches)")
     }
 }
-#endif
 #endif

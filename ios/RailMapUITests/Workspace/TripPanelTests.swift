@@ -5,13 +5,14 @@ import RailPresentation
 
 @MainActor final class TripPanelTests: XCTestCase {
     let id = "journey_A9554752F257CDA52831A6C0EED248AF"
-    func launch(debug: Bool = false, reverse: Bool = false, filtered: Bool = true) -> XCUIApplication {
+    func launch(probeBar: Bool = false, debug: Bool = false, reverse: Bool = false, filtered: Bool = true, stage: String = "expanded") -> XCUIApplication {
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-interface-language", "en"]
         app.uiTestLaunch[.tab] = "history"
-        app.uiTestLaunch[.stage] = "expanded"
+        app.uiTestLaunch[.stage] = stage
         app.uiTestLaunch[.sample] = "train-store"
+        if probeBar { app.launchArguments.append("-probeTripBar") }
         if filtered { app.uiTestLaunch[.query] = "haruka" }
         if reverse { app.launchEnvironment["RAILMAP_REVERSE_NEXT"] = "1" }
         if debug {
@@ -105,8 +106,13 @@ import RailPresentation
     /// labels, so a timing label alone could match the covered source row.
     func testTripContentAcrossPresentations() {
         let app = launch()
+        let suggestion = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'journeySearchSuggestion-'")).firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 30))
         let row = app.buttons["journeyRow-" + id].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 22))
+        let history = app.tabBars.buttons["History"].firstMatch
+        let originalBar = history.exists ? history.frame : nil
+        let originalRow = row.frame
         row.tap()
         let title = app.staticTexts["selectedJourney-" + id].firstMatch
         let close = app.buttons["journeyBackToList"].firstMatch
@@ -114,13 +120,43 @@ import RailPresentation
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertTrue(stops.waitForExistence(timeout: 10))
         XCTAssertTrue(close.isHittable)
+        XCTAssertFalse(history.exists && history.isHittable)
         XCTAssertTrue(app.frame.intersects(title.frame))
         XCTAssertGreaterThan(stops.frame.minY, title.frame.maxY)
         recordLayers("tripBody", in: app)
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 8))
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(row.frame.midY, originalRow.midY, accuracy: 1)
+        if let originalBar {
+            XCTAssertTrue(history.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(history.frame.midY, originalBar.midY, accuracy: 1)
+            XCTAssertEqual(history.frame.midX, originalBar.midX, accuracy: 1)
+        }
+    }
+
+    func testHalfHeightTripReturn() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        let app = launch(stage: "medium")
+        let suggestion = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'journeySearchSuggestion-'")).firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 30))
+        let row = app.buttons["journeyRow-" + id].firstMatch
+        let history = app.tabBars.buttons["History"].firstMatch
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        let source = row.frame
+        let bar = history.frame
+        let top = app.staticTexts["panelHeader"].firstMatch.frame.minY
+        row.tap()
+        let close = app.buttons["journeyBackToList"].firstMatch
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertLessThan(abs(close.frame.midY - top), close.frame.height)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(row.frame.midY, source.midY, accuracy: 1)
+        XCTAssertEqual(history.frame.midY, bar.midY, accuracy: 1)
     }
 
     func testTripMenuAndLastControl() {
@@ -214,19 +250,31 @@ import RailPresentation
     }
 
     func testPreviewAndRepeat() {
-        let app = launch()
+        let monitor = UIDevice.current.userInterfaceIdiom == .phone
+        let app = launch(probeBar: monitor)
         let row = app.buttons["journeyRow-" + id].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 22))
         row.press(forDuration: 1.2)
         shot("preview")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.1)).tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let initial = row.frame
         for _ in 0..<5 {
             row.tap()
             let close = app.buttons["journeyBackToList"].firstMatch
             XCTAssertTrue(close.waitForExistence(timeout: 4))
             close.tap()
-            XCTAssertTrue(row.waitForExistence(timeout: 4))
-            XCTAssertTrue(row.isHittable)
+            XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            XCTAssertEqual(row.frame.minY, initial.minY, accuracy: 0.5)
+            XCTAssertEqual(row.frame.height, initial.height, accuracy: 0.5)
+            if #available(iOS 26, *), monitor {
+                let summary = app.tabBars.firstMatch.value as? String ?? ""
+                print("TRIP_BAR", summary)
+                XCTAssertTrue(summary.contains("driftPixels=0 hidden=false"), summary)
+                let count = summary.split(separator: " ").first?.split(separator: "=").last
+                XCTAssertGreaterThan(count.flatMap { Int($0) } ?? 0, 2, summary)
+            }
         }
         shot("closed")
     }
@@ -246,7 +294,18 @@ import RailPresentation
         field.typeText("Airport")
         recordLayers("assignment", in: app)
         app.buttons["saveJourneyGroup"].firstMatch.tap()
+        // iPad exposes the underlying panel to accessibility during dismissal.
+        XCTAssertTrue(app.buttons["saveJourneyGroup"].firstMatch.waitForNonExistence(timeout: 8))
         XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 6))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // Saving used to leave the advanced disclosure above the notes.
+            let notes = app.staticTexts["Journey notes"].firstMatch
+            let advanced = app.descendants(matching: .any)["rideDetailAdvancedToggle"].firstMatch
+            XCTAssertTrue(notes.waitForExistence(timeout: 5))
+            XCTAssertTrue(advanced.waitForExistence(timeout: 5))
+            XCTAssertGreaterThanOrEqual(advanced.frame.minY, notes.frame.maxY)
+            shot("group-return")
+        }
         groups.firstMatch.tap()
         let airport = app.buttons["Airport"].firstMatch
         XCTAssertTrue(airport.waitForExistence(timeout: 5))
@@ -260,6 +319,8 @@ import RailPresentation
         XCTAssertFalse(filter.isSelected)
         airport.tap()
         app.buttons["saveJourneyGroup"].firstMatch.tap()
+        // iPad exposes the underlying panel to accessibility during dismissal.
+        XCTAssertTrue(app.buttons["saveJourneyGroup"].firstMatch.waitForNonExistence(timeout: 8))
         XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 6))
     }
 
@@ -360,6 +421,8 @@ import RailPresentation
 
     func testReverseAndSwipe() {
         let app = launch(reverse: true)
+        let suggestion = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'journeySearchSuggestion-'")).firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 30))
         let row = app.buttons["journeyRow-" + id].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 22))
         row.tap()

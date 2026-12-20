@@ -111,7 +111,7 @@ struct JourneyEditing {
 /// Shared draft operations for guided create and the ride editor.
 /// The two screens keep their own forms and share timetable draft preparation.
 enum JourneyDraftWork {
-    static let serviceTypeIDs = ["local", "rapid", "express", "limitedExpress", "highSpeed"]
+    static let serviceTypeIDs = ["local", "rapid", "express", "limitedExpress", "highSpeed", "metro"]
 
     struct TimetableDraft: Sendable {
         var train: Train

@@ -56,6 +56,8 @@ struct SettingsView: View {
             aboutSection
             resetSection
         }
+        .formStyle(.grouped)
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle(localization.text("ios.settings", fallback: "Settings"))
         .railInlineNavigation()
         // The switch positions follow the interface language until the reader

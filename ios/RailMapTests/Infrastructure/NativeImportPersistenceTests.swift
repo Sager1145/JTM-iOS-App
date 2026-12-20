@@ -2,6 +2,9 @@ import Foundation
 import RailCore
 import RailApplication
 import Testing
+#if targetEnvironment(macCatalyst)
+import UIKit
+#endif
 
 @testable import RailMap
 
@@ -9,6 +12,56 @@ import Testing
 /// Only Vision and the selected failing atomic write are substituted.
 @MainActor
 struct NativeImportPersistenceTests {
+    #if targetEnvironment(macCatalyst)
+    @Test func dirtyEditorCloseGuardsReleaseTheirOwnScene() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let behaviors = try #require(scene.windowingBehaviors)
+        let previous = behaviors.isClosable
+        let legacy = LegacyEditorCloseGuard.Probe()
+        defer { legacy.attach(to: nil) }
+        legacy.attach(to: behaviors)
+        #expect(!behaviors.isClosable)
+        legacy.attach(to: behaviors)
+        legacy.attach(to: nil)
+        #expect(behaviors.isClosable == previous)
+        #if compiler(>=6.4)
+        if #available(macCatalyst 27.0, *) {
+            // UIWindowScene copies its configuration. Exercise the actual
+            // presence and removal of the prompt, never object identity.
+            let prior = scene.closureConfirmation
+            defer { scene.closureConfirmation = prior }
+            scene.closureConfirmation = nil
+            let probe = EditorCloseGuard.Probe()
+            defer { probe.attach(to: nil) }
+            probe.confirmation = UISceneClosureConfirmation(title: "Discard edit?", message: nil, actions: [])
+            probe.attach(to: scene)
+            #expect(scene.closureConfirmation != nil)
+            probe.attach(to: nil)
+            #expect(scene.closureConfirmation == nil)
+        }
+        #endif
+    }
+
+    @Test func tripBookmarkIsScopedToOneWindowAndOneStoreAcrossLaunches() throws {
+        let first = try IsolatedPreferences()
+        let second = try IsolatedPreferences()
+        defer { first.remove(); second.remove() }
+        let owner = TripLaunchBookmark(defaults: first.defaults)
+        let next = TripLaunchBookmark(defaults: first.defaults, process: UUID())
+        let other = TripLaunchBookmark(defaults: second.defaults, process: UUID())
+        let card = TripLaunchBookmark.Card(id: "test-trip", fromMap: true)
+        owner.remember(card, singleWindow: true)
+        #expect(owner.previousLaunch(singleWindow: true) == nil)
+        #expect(next.previousLaunch(singleWindow: true) == card)
+        #expect(next.previousLaunch(singleWindow: false) == nil)
+        #expect(other.previousLaunch(singleWindow: true) == nil)
+        owner.remember(nil, singleWindow: true)
+        #expect(next.previousLaunch(singleWindow: true) == nil)
+        owner.remember(card, singleWindow: false)
+        #expect(next.previousLaunch(singleWindow: true) == nil)
+    }
+    #endif
+
     @Test func injectedPreferencesKeepNavigationAndSampleFlagsInTheirOwnDomains() throws {
         let first = try IsolatedPreferences()
         let second = try IsolatedPreferences()
@@ -283,6 +336,53 @@ struct NativeImportPersistenceTests {
         #expect(itineraries.isImporting == false)
         let saved = try await library.savedStore()
         #expect(saved.trains.map(\.id) == (mode == .append ? ["original", "incoming"] : ["incoming"]))
+    }
+
+    @Test func replacementRequiresFreshConsentAndRestoresOriginal() async throws {
+        let preferences = try IsolatedPreferences()
+        defer { preferences.remove() }
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = RideLibrary(storage: RideStorage(directory: root), preferences: preferences.defaults)
+        let itineraries = ItineraryStore(preferences: preferences.defaults)
+        itineraries.load(from: library)
+        try await waitUntil { itineraries.canReplace }
+        let originals = (0..<204).map { train("original_\($0)") }
+        let initial = try await itineraries.runImport(
+            text: MergedStore.export(TrainStore(trains: originals)), region: .jp, mode: .replaceAll,
+            library: library, onProgress: { _ in })
+        try #require(initial.save.saved)
+        let workingBefore = try #require(itineraries.store)
+        let before = try await library.savedStore()
+        try #require(before.trains.count == 204)
+        try #require(workingBefore.trains.map(\.id) == before.trains.map(\.id))
+        let flow = ImportFlow()
+        flow.load(document("incoming"), origin: .pasted)
+        flow.mode = .replaceAll
+        flow.check(itineraries: itineraries)
+        try await waitUntil { flow.phaseKind == .checked }
+        #expect(flow.report?.replaced == 204)
+        #expect(flow.report?.kept == 0)
+        let oldReview = flow.reviewRevision
+        flow.commit(itineraries: itineraries, library: library)
+        #expect(flow.phaseKind == .checked)
+        flow.text = document("newer")
+        flow.check(itineraries: itineraries)
+        try await waitUntil { flow.phaseKind == .checked }
+        flow.commit(itineraries: itineraries, library: library, confirmedReplacement: oldReview)
+        #expect(flow.phaseKind == .checked)
+        #expect(itineraries.store == workingBefore)
+        let savedAfterRejection = try await library.savedStore()
+        #expect(savedAfterRejection == before)
+        flow.commit(itineraries: itineraries, library: library, confirmedReplacement: flow.reviewRevision)
+        try await waitUntil { flow.phaseKind == .finished }
+        let replaced = try await library.savedStore()
+        #expect(replaced.trains.map(\.id) == ["newer"])
+        let reopened = RideLibrary(storage: RideStorage(directory: root), preferences: preferences.defaults)
+        await reopened.refreshSavedState()
+        _ = try await reopened.restoreBackup()
+        let restored = try await reopened.savedStore()
+        #expect(restored == before)
     }
 
     @Test func importFlowCancellationBeforeWorkKeepsOriginalStore() async throws {

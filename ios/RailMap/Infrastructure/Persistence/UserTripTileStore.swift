@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Observation
 import os
 import RailCore
 
@@ -18,7 +19,25 @@ import RailCore
 ///
 /// The map and statistics workers commit through one writer lock. Readers
 /// use the last committed snapshot while the next batch is being encoded.
-final class UserTripTileStore: @unchecked Sendable {
+final class UserTripTileStore: Observable, @unchecked Sendable {
+
+    // Route details can appear before the map worker commits a duplicate.
+    // Publish on the main actor after a successful batch, never from the writer lock.
+    private let publication = ObservationRegistrar()
+    private var committedRecords: [String: Record] {
+        publication.access(self, keyPath: \.committedRecords)
+        return snapshot()
+    }
+
+    private func didCommit() {
+        Task { @MainActor in
+            self.publication.withMutation(of: self, keyPath: \.committedRecords) {}
+        }
+    }
+
+    @MainActor func observedRecord(for trainID: String) -> Record? {
+        committedRecords[trainID]
+    }
 
     /// One framed payload. `trip` is set for `kind == .trip`,
     /// `reason` for `kind == .diagnostic`.
@@ -311,6 +330,7 @@ final class UserTripTileStore: @unchecked Sendable {
         loaded = true
         for (record, bytes) in zip(records, frameSizes) { apply(record, bytes: bytes) }
         published.withLock { $0 = index }
+        didCommit()
         return records
     }
 
@@ -355,6 +375,7 @@ final class UserTripTileStore: @unchecked Sendable {
         hasValidHeader = false
         loaded = true
         published.withLock { $0 = [:] }
+        didCommit()
     }
 
     // MARK: - Compaction

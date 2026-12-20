@@ -233,8 +233,6 @@ struct ShareCardBuilder {
             : l.text("ios.journeyShare.stationTicketTitle")
         let distance = trains.compactMap { km($0) }.reduce(0, +)
         let duration = trains.compactMap { listMinutes($0) }.reduce(0, +)
-        let regions = Set(trains.map { RouteScope($0).code })
-        let region = regions.count == 1 ? Region.enabledOrdered.first { regions.contains($0.code) } : nil
         func field(_ key: String, _ count: Int, _ unitKey: String? = nil) -> TicketField {
             let unit = unitKey.map { l.text($0) } ?? ""
             let value = count.formatted()
@@ -245,9 +243,8 @@ struct ShareCardBuilder {
             ? l.text("ios.routeGuide.confirmedDistance") : l.text("ios.ticket.label.distance")
         let heading = customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = customScope.trimmingCharacters(in: .whitespacesAndNewlines)
-        let defaultScope = selection == .all
-            ? StatisticsFormat.ticketScope(groups: [], groupID: nil, scopeName: nil, region: region, localization: l)
-            : selection.title(l)
+        // A group may contain only Japanese rides even when the picker covers all regions.
+        let defaultScope = selection.title(l)
         let kmText = StatisticsFormat.km(distance)
         let time = StatisticsFormat.duration(duration, l)
         let displays: [TicketDisplay]
@@ -282,7 +279,7 @@ struct ShareCardBuilder {
             displays: displays,
             fields: fields,
             span: StatisticsFormat.issuedSpan(trains: trains, localization: l),
-            issued: StatisticsFormat.ticketIssued(region: region, localization: l))
+            issued: StatisticsFormat.ticketIssued(region: selection.country, localization: l))
     }
 
     func list(_ trains: [Train], title: String) -> ShareCardContent {

@@ -12,7 +12,7 @@ enum JTMMotion {
     static let drawer = Animation.interactiveSpring(response: 0.32, dampingFraction: 0.9)
     static let layout = Animation.snappy(duration: 0.28, extraBounce: 0.02)
     static let press = Animation.spring(duration: 0.16, bounce: 0.12)
-    static let fade = Animation.easeOut(duration: 0.12)
+    static let fade = Animation.spring(response: 0.16, dampingFraction: 1, blendDuration: 0.08)
     static let counter = Animation.spring(response: 0.30, dampingFraction: 0.86)
 
     @MainActor static func speed(_ animation: Animation) -> Animation {
@@ -141,13 +141,13 @@ struct JTMSegments<Value: Hashable>: View {
                 } label: {
                     Text(label(choice))
                         .font(.subheadline.weight(active ? .semibold : .regular))
+                        .contentTransition(reduced ? .opacity : .interpolate)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, minHeight: 32)
                         .background {
                             if active {
                                 Capsule().fill(Color(uiColor: .systemBackground))
-                                    .shadow(color: .black.opacity(0.1), radius: 1, y: 1)
                                     .railSelectionIndicator(in: track, reduceMotion: reduced)
                             }
                         }

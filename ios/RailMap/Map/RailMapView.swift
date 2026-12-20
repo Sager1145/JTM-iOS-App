@@ -4,6 +4,15 @@ import RailPresentation
 import SwiftUI
 
 struct RailMapView: View {
+    // Keep the rendered network, tap scope and trip label inputs in sync.
+    static var isolatesMobileTrips: Bool {
+        #if targetEnvironment(macCatalyst)
+        false
+        #else
+        UIDevice.current.userInterfaceIdiom == .phone || UIDevice.current.userInterfaceIdiom == .pad
+        #endif
+    }
+
     var rides: [RiddenRouteStore.DrawnRide]
     /// Every solved ride, whatever the list's scope, visibility or cap. A
     /// trip-note place pick draws its trip from here, so a trip that is
@@ -15,6 +24,7 @@ struct RailMapView: View {
     /// the picked trip's train in `body`.
     var tripTrains: [Train]
     var comparingRoutes = false
+    var previewingRoutes = false
     /// Whether the itinerary (train) store is still loading — the Metal
     /// trip inputs' loading gate. Distinct from `ridesAreLoading` below,
     /// which keeps gating ride annotations exactly as before.
@@ -85,13 +95,13 @@ struct RailMapView: View {
         // network switch independently of which rides are selectable.
         let pickID = controller.tripNotePickTrainID
         let pickRides = controller.tripNotePickRides(from: pickableRides)
-        let phone = UIDevice.current.userInterfaceIdiom == .phone
-        let selection = phone ? (pickID ?? selectedTrainID) : selectedTrainID
-        let isolate = phone && selection != nil
+        let mobile = Self.isolatesMobileTrips
+        let selection = mobile ? (pickID ?? selectedTrainID) : selectedTrainID
+        let isolate = mobile && selection != nil
         // The temporary selection also governs note annotations and taps.
         // The user's switches remain untouched for the return to the list.
         let requested = pickID == nil && !comparingRoutes ? controller.layers : Self.pickLayers
-        let effectiveLayers = isolate ? requested.showingSelectedRoute : requested
+        let effectiveLayers = isolate || previewingRoutes ? requested.showingSelectedRoute : requested
         Surface(
             rides: pickRides ?? rides,
             // Pick mode draws the picked trip alone, trains included. The
@@ -265,10 +275,11 @@ struct RailMapView: View {
             // visually empty label gives XCTest a machine-readable render state;
             // it is compiled out of release builds and cannot intercept input.
             let renderStatus = RouteStressStatusLabel(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            if RouteStressHarness.enabled {
-                renderStatus.readStatus = { [weak coordinator = context.coordinator, weak renderStatus] in
-                    (renderStatus?.text ?? "") + (coordinator?.stressSelectionReadiness() ?? "")
-                }
+            let stress = RouteStressHarness.enabled
+            renderStatus.readStatus = { [weak coordinator = context.coordinator, weak renderStatus, weak mapView] in
+                let geometry = (mapView?.superview as? MetalRailHostView)?.geometryStatus ?? ""
+                let selection = stress ? (coordinator?.stressSelectionReadiness() ?? "") : ""
+                return (renderStatus?.text ?? "") + geometry + selection
             }
             renderStatus.text = " "
             renderStatus.textColor = .clear
@@ -297,14 +308,9 @@ struct RailMapView: View {
             mapView.showsZoomControls = false
 #endif
 
-            // The basemap keeps MapKit's default emphasis, so Apple's own
-            // zoom-by-zoom detail (roads, labels, terrain) is whatever Apple
-            // Maps would show; only the railway is tiered by zoom, in
-            // `NetworkLOD`. Points of interest are still excluded so Apple's
-            // station pins do not compete with our own station marks.
-            // Selection changes only railway styling; keep cartography stable
-            // so highlighting a route never triggers a muted-basemap transition.
-            let configuration = MKStandardMapConfiguration(emphasisStyle: .default)
+            // Keep one subdued basemap across layer and trip selections.
+            // City names underneath the railway should not compete with stops.
+            let configuration = MKStandardMapConfiguration(emphasisStyle: .muted)
             configuration.pointOfInterestFilter = .excludingAll
             mapView.preferredConfiguration = configuration
             // A light wash over Apple's roads, land and rail lines (not its

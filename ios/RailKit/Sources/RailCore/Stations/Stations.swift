@@ -654,6 +654,7 @@ public enum Stations {
 
     public static func stationCodeFieldLabel(_ code: String?) -> String {
         switch stationCodeSystem(code) {
+        case "package": "Station group code"
         case "TDX": "TDX StationUID"
         default: "N02_005c"
         }

@@ -139,6 +139,7 @@ final class TileScheduler: @unchecked Sendable {
     var byteBudget = TileCacheBudget.buildBytes
     private(set) var storeBytes = 0
     let offered: [Int]
+    var phoneOverview = false
     private let buildRestyle: RestyleBuilder
     private let buildTile: TileBuilder
     private let buildView: ViewBuilder
@@ -240,7 +241,13 @@ final class TileScheduler: @unchecked Sendable {
         let heavy = gate.check(camera, force: forceHeavy)
         if heavy {
             counters.heavyFrames += 1
-            let sel = TileNetwork.selection(camera: camera, offered: offered)
+            var sel = TileNetwork.selection(camera: camera, offered: offered)
+            // World zoom on a phone can request a level below the pack.
+            // Only a coarse overview is safe to load across a whole country.
+            if phoneOverview, sel.tileZoom == nil, let first = offered.min(), first <= 3 {
+                sel.tileZoom = first
+                sel.keys = TileNetwork.keysMeeting(camera, zoom: first)
+            }
             if sel.keys != selection.keys || sel.tileZoom != selection.tileZoom {
                 dirty = true
                 cachedViewSignature = nil

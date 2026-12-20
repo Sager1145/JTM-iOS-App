@@ -14,7 +14,7 @@ final class SheetDragStabilityUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = launch()
         let status = app.staticTexts["railMapRenderStatus"]
-        waitFor(status) { self.number("rebuilds", $0) >= 1 && $0.contains("network:") }
+        waitFor(status) { self.number("rebuilds", $0) >= 1 && $0.contains("network:rendered") }
         // Let launch-time work (region loading, camera-quiet restyle) finish
         // before taking the baseline, so only the drags are measured.
         Thread.sleep(forTimeInterval: 4)
@@ -33,6 +33,9 @@ final class SheetDragStabilityUITests: XCTestCase {
         attachScreenshot(app, "sheet-drag-1-half")
         XCTAssertLessThan(header.frame.minY, compactHeader.minY - 60, "The panel did not rise.")
         XCTAssertTrue(layers.exists && layers.isHittable, "The control rail must stay above the half stop.")
+        let locate = app.buttons["mapLocateToggle"].firstMatch
+        XCTAssertTrue(locate.isHittable, "The lowest map control must clear the half sheet.")
+        XCTAssertLessThanOrEqual(locate.frame.maxY, header.frame.minY)
         // The rail rides on the sheet edge: it rises by the panel's travel.
         let rise = compactHeader.minY - header.frame.minY
         XCTAssertEqual(compactRail.minY - layers.frame.minY, rise, accuracy: 24,
@@ -97,7 +100,7 @@ final class SheetDragStabilityUITests: XCTestCase {
         app.uiTestLaunch[.tab] = "all"
         app.uiTestLaunch[.stage] = "compact"
         app.uiTestLaunch[.sample] = "train-store"
-        app.uiTestLaunch[.layers] = "routes,focus"
+        app.uiTestLaunch[.layers] = "routes,network"
         app.uiTestLaunch[.camera] = "35.681,139.767,0.2"
         UITestLaunchSupport.launch(app)
         return app

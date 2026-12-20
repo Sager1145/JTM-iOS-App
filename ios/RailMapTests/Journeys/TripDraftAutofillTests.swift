@@ -117,6 +117,39 @@ struct TripDraftAutofillTests {
         #expect(model.draft.ticket == nil)
     }
 
+    @Test func removingTimetableKeepsAnAlreadyTouchedArrivalEditedAgain() {
+        let model = newDraft()
+        let original = model.arrival
+        model.setClock(original, isDeparture: false)
+        model.headerBeforeTimetable = TripDraftModel.HeaderSnapshot(
+            trainType: model.trainType, departure: model.departure, arrival: original,
+            previousDeparture: model.departure, touched: model.touched, filledBy: model.filledBy)
+        model.timetableTrain = model.draft
+        model.filledBy[.arrival] = .timetable
+        let edited = original.addingTimeInterval(180)
+        model.setClock(edited, isDeparture: false)
+        model.removeTimetable()
+        #expect(model.arrival == edited)
+        #expect(model.filledBy[.arrival] == nil)
+        #expect(model.touched.contains(.arrival))
+    }
+
+    @Test func replacingATimetableKeepsTheLatestManualHeaderOnRemoval() throws {
+        let model = newDraft()
+        let day = model.dayString(model.departure)
+        let edited = try #require(model.timetableDate(day, time: "10:27"))
+        var pattern = Train(id: "pattern", date: day, number: "A", origin: "A", destination: "B",
+                            stops: [Stop(name: "A", departure: "10:00"), Stop(name: "B", arrival: "10:24")], region: "jp")
+        try #require(model.acceptTimetable(pattern))
+        model.setClock(edited, isDeparture: false)
+        pattern.stops[1].arrival = "10:30"
+        try #require(model.acceptTimetable(pattern))
+        model.removeTimetable()
+        #expect(model.arrival == edited)
+        #expect(model.filledBy[.arrival] == nil)
+        #expect(model.touched.contains(.arrival))
+    }
+
     @Test func removingATimetableRestoresOnlyTheHeader() {
         let model = newDraft()
         model.headerBeforeTimetable = TripDraftModel.HeaderSnapshot(

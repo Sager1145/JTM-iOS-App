@@ -550,16 +550,73 @@ final class RailMapController {
                 || abs(target.size.height - current.size.height) > tolerance
             if moves { cameraPolicy.beginFocusFit() }
         }
-        mapView.setVisibleMapRect(
-            rect,
-            edgePadding: fitPadding,
-            // `animated` overrides only downwards in practice: the transport
-            // passes false when the reader asked for less motion, and the
-            // reduce-motion rule below would have said the same. It is a
-            // parameter so a caller that has already decided does not have to
-            // decide twice.
-            animated: isAnimated)
+        #if targetEnvironment(macCatalyst)
+        // Catalyst can silently ignore inter-region animations. Drive those
+        // fits from the visible camera immediately, with no delayed snap.
+        let initial = mapView.visibleMapRect
+        let padding = fitPadding
+        let target = mapView.mapRectThatFits(rect, edgePadding: padding)
+        if isAnimated, mapView.window != nil, abs(mapView.camera.heading) < 0.01,
+           mapView.camera.pitch == 0, rect.size.width > 0, rect.size.height > 0,
+           initial.size.width > 0, target.size.width > 0,
+           !initial.intersects(rect) || initial.size.width > 2 * target.size.width
+                || target.size.width > 2 * initial.size.width {
+            let revision = cameraIntentRevision
+            let size = mapView.bounds.size
+            let ratio = initial.size.width / target.size.width
+            // Match the requested aspect and padding at both ends. MapKit
+            // includes the dock in the fit, so interpolating the unadjusted
+            // visible rect would count that inset twice on the first frame.
+            let dx = target.midX - rect.midX
+            let dy = target.midY - rect.midY
+            let flight = RegionFitDriver { [weak self, weak mapView] t in
+                guard let self, let mapView, self.mapView === mapView,
+                      self.cameraIntentRevision == revision, mapView.window != nil else { return false }
+                if mapView.bounds.size != size || self.fitPadding != padding {
+                    // A resized dock changes the free map area. Restart from
+                    // the presented camera, only while this intent still owns it.
+                    self.fit(rect, animated: !self.reduceMotion, startedByFocus: startedByFocus)
+                    return false
+                }
+                let p = self.reduceMotion ? 1 : t
+                let scale = pow(ratio, 1 - p)
+                let w = rect.size.width * scale
+                let h = rect.size.height * scale
+                let x = initial.midX + (target.midX - initial.midX) * p - dx * scale
+                let y = initial.midY + (target.midY - initial.midY) * p - dy * scale
+                let frame = MKMapRect(x: x - w / 2, y: y - h / 2, width: w, height: h)
+                mapView.setVisibleMapRect(p == 1 ? rect : frame, edgePadding: padding, animated: false)
+                return p < 1
+            }
+            flight.start()
+            return
+        }
+        #endif
+        mapView.setVisibleMapRect(rect, edgePadding: fitPadding, animated: isAnimated)
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// The display link retains its target only until completion or cancellation.
+    @MainActor private final class RegionFitDriver: NSObject {
+        private let apply: (Double) -> Bool
+        private var startTime: CFTimeInterval?
+        init(apply: @escaping (Double) -> Bool) { self.apply = apply }
+
+        func start() {
+            let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+            link.add(to: .main, forMode: .common)
+        }
+
+        @objc private func step(_ link: CADisplayLink) {
+            let start = startTime ?? link.timestamp
+            startTime = start
+            let t = min(1, max(0, (link.targetTimestamp - start) / 0.55))
+            // Critically damped step response normalized to the final frame.
+            let progress = t == 1 ? 1 : (1 - (1 + 9 * t) * exp(-9 * t)) / (1 - 10 * exp(-9.0))
+            if !apply(progress) { link.invalidate() }
+        }
+    }
+    #endif
 
     /// One part in a million of the visible width: rect equality that
     /// survives MapKit's rounding.
@@ -687,14 +744,30 @@ final class RailMapController {
     /// A sheet can move without a camera change or a SwiftUI map update.
     /// Keep projection in map points and only constrain label placement.
     func updateTripLabelViewport() {
-        guard let mapView, UIDevice.current.userInterfaceIdiom == .phone,
+        guard let mapView, RailMapView.isolatesMobileTrips,
               let host = mapView.superview as? MetalRailHostView,
               mapView.bounds.width > 0, mapView.bounds.height > 0 else { return }
         var insets = mapView.safeAreaInsets
-        insets.bottom = max(insets.bottom, journeyMenuBottomObstruction ?? bottomObstruction)
+        let cover = journeyMenuBottomObstruction ?? bottomObstruction
+        insets.bottom = max(insets.bottom, cover + 12)
+        // Leave the glass controls clear even when an offscreen terminal
+        // is pinned to the trailing edge of the map.
+        let rail = MapControlBar.side + 2 * MapControlBar.interactionBleed
+        if mapView.effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            insets.left += rail
+        } else {
+            insets.right += rail
+        }
+        if mapView.effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            insets.right = max(insets.right, leadingObstruction)
+            insets.left = max(insets.left, trailingObstruction)
+        } else {
+            insets.left = max(insets.left, leadingObstruction)
+            insets.right = max(insets.right, trailingObstruction)
+        }
         if tripNotePickTrainID != nil { insets = tripNotePickInsets }
         let bounds = mapView.bounds
-        let viewport = bounds.height > insets.top + insets.bottom
+        let viewport = bounds.width > insets.left + insets.right && bounds.height > insets.top + insets.bottom
             ? bounds.inset(by: insets) : .zero
         if host.tripLabelViewport != viewport { host.tripLabelViewport = viewport }
     }
@@ -712,14 +785,20 @@ final class RailMapController {
     /// would otherwise sit under the card exactly where a reader would go
     /// looking for them.
     @ObservationIgnored var leadingObstruction: CGFloat = 0 {
-        didSet { applyLayoutMargins() }
+        didSet {
+            applyLayoutMargins()
+            if oldValue != leadingObstruction { updateTripLabelViewport() }
+        }
     }
 
     /// How much of the map's trailing edge the workspace sidebar and menu
     /// card cover. Like the leading obstruction, this also clears MapKit's
     /// built-in controls; zero restores the current map's original margin.
     @ObservationIgnored var trailingObstruction: CGFloat = 0 {
-        didSet { applyLayoutMargins() }
+        didSet {
+            applyLayoutMargins()
+            if oldValue != trailingObstruction { updateTripLabelViewport() }
+        }
     }
 
     /// The docked menu card's far edge, as a distance from the map's leading
@@ -803,7 +882,11 @@ final class RailMapController {
 
     /// Supplied by the map each time it rebuilds, so the button frames what is
     /// actually drawn rather than a remembered extent.
-    @ObservationIgnored var fitMapRect: MKMapRect?
+    // A pack can change without any SwiftUI input changing. Read the active
+    // region when the command is invoked, not the first region at launch.
+    var fitMapRect: MKMapRect? {
+        (mapView?.superview as? MetalRailHostView)?.packFitMapRect()
+    }
     @ObservationIgnored var selectionMapRect: MKMapRect?
 
     // MARK: - the device's own position

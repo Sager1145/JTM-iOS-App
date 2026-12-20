@@ -193,13 +193,18 @@ struct WorkspaceJourneyMenu: View {
                         _ = save(updated)
                     }, atMinimum: atActionStop)
                     #if os(iOS) && !targetEnvironment(macCatalyst)
+                    // Keep the covered card out of the iPad accessibility
+                    // hierarchy until the assignment sheet has closed.
+                    .accessibilityHidden(showsGroups)
                     .environment(\.groupOrigin, groupOrigin)
                     .sheet(isPresented: $showsGroups) {
                         JourneyGroupAssignmentView(
                             train: train, groups: itineraries.orderedJourneyGroups,
                             editing: JourneyEditing(itineraries: itineraries, library: library))
                             .groupArrival(in: groupOrigin, reduced: reduceMotion)
-                            .environment(\.closePanelSurface, nil)
+                            .environment(\.closePanelSurface, PanelCloseAction(key: "groups-" + train.id) {
+                                showsGroups = false
+                            })
                     }
                     #endif
                     .tripNotesPresentation(
@@ -237,21 +242,28 @@ struct WorkspaceJourneyMenu: View {
         .onPreferenceChange(TripActionHeightKey.self) { height in
             if height > 0 { actionHeight = height }
         }
+        #if targetEnvironment(macCatalyst)
+        // A compact Catalyst trip can also own Settings and Map Layers.
+        .panelNestedSurface(showsGroups || showsDetails || tripNoteFlow.screen != nil || detailsNoteFlow.screen != nil)
+        #else
         .panelNestedSurface(
             host == .panel
                 && (showsGroups || showsDetails || tripNoteFlow.screen != nil || detailsNoteFlow.screen != nil))
+        #endif
         .onGeometryChange(for: MenuMeasurements.self) { proxy in
             MenuMeasurements(height: proxy.size.height, bottomInset: proxy.safeAreaInsets.bottom)
         } action: { measurements in
             menuMeasurements = measurements
-            if host == .systemSheet {
+            // A phone panel covers the same map edge as a standalone sheet.
+            // Its geometry can change before the resident detent settles.
+            if host == .systemSheet || UIDevice.current.userInterfaceIdiom == .phone {
                 controller.journeyMenuBottomObstruction = measurements.height + measurements.bottomInset
             }
             focusIfReady()
         }
         .onAppear {
             installTripNoteHooks()
-            if host == .systemSheet, menuMeasurements.height > 0 {
+            if host == .systemSheet || UIDevice.current.userInterfaceIdiom == .phone, menuMeasurements.height > 0 {
                 controller.journeyMenuBottomObstruction =
                     menuMeasurements.height + menuMeasurements.bottomInset
             }

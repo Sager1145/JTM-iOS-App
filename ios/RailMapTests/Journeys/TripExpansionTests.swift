@@ -5,6 +5,27 @@ import Testing
 @testable import RailMap
 
 @MainActor struct TripExpansionTests {
+    @Test func maskAndTextFollowTheSameProgressInBothDirections() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 720)
+        let start = CGRect(x: 16, y: 324, width: 368, height: 88)
+        var mask = TripCardPath(start: start, inverse: false, progress: 0)
+        var label = TripLabelFlight(element: .title, source: start, sourceRatio: 0.75,
+                                    wraps: false, progress: 0)
+        // Reverse at full height and again halfway back. Catch accidental
+        // thresholds and rounding by inspecting actual path bounds.
+        for index in Array(0...120) + Array((0...119).reversed()) + [60, 59, 60, 61] {
+            let p = CGFloat(index) / 120
+            mask.animatableData = p
+            label.animatableData = p
+            let frame = mask.path(in: bounds).boundingRect
+            #expect(abs(frame.minX - 16 * (1 - p)) < 0.001)
+            #expect(abs(frame.minY - 324 * (1 - p)) < 0.001)
+            #expect(abs(frame.width - (368 + 32 * p)) < 0.001)
+            #expect(abs(frame.height - (88 + 632 * p)) < 0.001)
+            #expect(abs(label.textScale - (0.75 + 0.25 * p)) < 0.0001)
+        }
+    }
+
     #if os(iOS) && !targetEnvironment(macCatalyst)
     @Test func openingWaitsForVisibleTimeline() async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
