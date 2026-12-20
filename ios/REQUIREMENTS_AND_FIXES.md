@@ -359,3 +359,17 @@ above are from the simulator. The app was left unopened on the phone.
 - Across focused retests 11 distinct iPhone, 8 iPad and 2 Mac UI cases
   passed. Final shared test changes passed on the iPad dock and both
   mobile Sharing previews. The complete legacy target remains unverified.
+
+### 2026-12-20 · Railway overlay drift on Mac
+
+- Reproduced a 1024 × 768 CAMetalLayer behind a 2048 × 1536 MTKView
+  after the window changed from 1× to 2×. Synchronize both pixel sizes,
+  use one display link and reject stale drawable sizes before submission.
+- Catalyst passed the forced layer mismatch and projected station checks.
+  Stats → Upcoming → History → Stats → History passed in Osaka Bay.
+  After relaunch the sea point at 34.55, 135.25 hit no journeys and the
+  Sakai probe hit three. A double tap on water returned an empty result.
+- Before the final backing-layer correction, nine zoom samples per mobile
+  simulator had station projection errors under 0.001 pt. iPad needed one
+  retry for pacing. Peak gaps were 48.0 ms on iPhone and 102.0 ms on iPad.
+  These comparisons check settled coordinates, not every presented pixel.

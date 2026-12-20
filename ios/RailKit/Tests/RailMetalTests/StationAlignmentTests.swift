@@ -33,6 +33,26 @@ struct StationAlignmentTests {
         #expect(incomplete.isEmpty, "Missing geometry for \(incomplete.count) intervals, including \(incomplete.prefix(3))")
     }
 
+    @Test func osakaBayStaysClearOfNankaiTracks() throws {
+        let pack = try TripPack(url: directory.appendingPathComponent("japan.trippack"))
+        let water = Geo.mapPoint(lon: 135.25, lat: 34.55)
+        let coast = Geo.mapPoint(lon: 135.30, lat: 34.55)
+        let codes = pack.allIntervalChainCodes().filter { $0.contains("南海電気鉄道") }
+        try #require(!codes.isEmpty)
+        for code in codes {
+            for piece in pack.intervalChain(forCode: code) {
+                let points = pack.alignedSubPolyline(sec: Int(piece.slot),
+                    loCm: Int(min(piece.startCm, piece.endCm)), hiCm: Int(max(piece.startCm, piece.endCm)),
+                    reversed: false, lod: 1)
+                for (a, b) in zip(points, points.dropFirst()) {
+                    let v = b - a
+                    let t = max(0, min(1, simd_dot(water - a, v) / max(1e-9, simd_length_squared(v))))
+                    #expect(simd_distance(a + t * v, water) > coast.x - water.x, "Offshore track in \(code)")
+                }
+            }
+        }
+    }
+
     @Test func osakaSharesSurfaceStationButKeepsUndergroundSeparate() throws {
         let pack = try TripPack(url: directory.appendingPathComponent("japan.trippack"))
         let station = try #require(pack.stationSlot(forN02Code: "007068"))

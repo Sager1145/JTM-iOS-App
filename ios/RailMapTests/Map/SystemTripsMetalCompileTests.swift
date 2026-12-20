@@ -1,4 +1,6 @@
 import Foundation
+import MapKit
+import MetalKit
 import RailCore
 import RailPresentation
 import Testing
@@ -9,6 +11,46 @@ import TransitCore
 @MainActor
 @Suite(.serialized)
 struct SystemTripsMetalCompileTests {
+    @Test func rejectsOldRailDrawableAfterResize() throws {
+        let view = MTKView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        view.isPaused = true
+        view.autoResizeDrawable = false
+        let layer = try #require(view.layer as? CAMetalLayer)
+        let retina = CGSize(width: 2048, height: 1536)
+        view.drawableSize = retina
+        layer.drawableSize = view.bounds.size
+        #expect(MetalRailHostView.syncDrawableSize(of: view, pixels: retina))
+        #expect(layer.drawableSize == retina)
+        #expect(view.drawableSize == retina)
+        #expect(!MetalRailHostView.syncDrawableSize(of: view, pixels: retina))
+        #expect(MetalRailHostView.syncDrawableSize(of: view, pixels: view.bounds.size))
+        #expect(layer.drawableSize == view.bounds.size)
+
+        let camera = CameraState(center: .zero, mapPointsPerPoint: 100,
+                                 viewportPt: Vec2(756.25, 470), contentScale: 2)
+        #expect(!MetalRailHostView.matchesViewport(camera, width: 2048, height: 1536))
+        #expect(!MetalRailHostView.matchesViewport(camera, width: 756, height: 470))
+        #expect(MetalRailHostView.matchesViewport(camera, width: 1513, height: 940))
+    }
+
+    @Test func railProjectionFollowsMapViewport() throws {
+        let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        map.isPitchEnabled = false
+        let station = CLLocationCoordinate2D(latitude: 34.60, longitude: 135.47)
+        let point = MKMapPoint(station)
+        for (width, height, span) in [(1024, 768, 0.6), (756, 470, 0.3), (1024, 768, 0.8)] {
+            map.frame = CGRect(x: 55, y: 21, width: width, height: height)
+            map.layoutIfNeeded()
+            map.setRegion(MKCoordinateRegion(center: .init(latitude: 34.58, longitude: 135.42),
+                span: .init(latitudeDelta: span, longitudeDelta: span)), animated: false)
+            let camera = try #require(MetalRailHostView.railCamera(on: map, scale: 2))
+            let projected = camera.view(Vec2(point.x, point.y))
+            let expected = map.convert(station, toPointTo: map)
+            #expect(abs(projected.x - expected.x) < 1)
+            #expect(abs(projected.y - expected.y) < 1)
+        }
+    }
+
     @Test func heldMeshMustNotIncludeRemovedTrips() {
         var train = StoreOperations.createBlankTrain(country: "jp")
         train.id = "first"

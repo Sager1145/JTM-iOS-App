@@ -18,7 +18,37 @@ final class MapZoomPerformanceTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    #if !targetEnvironment(macCatalyst)
+    #if targetEnvironment(macCatalyst)
+    func testOsakaBayAfterMacTabChanges() throws {
+        let app = XCUIApplication()
+        app.uiTestLaunch[.storageId] = UUID().uuidString
+        app.uiTestLaunch[.tab] = "history"
+        app.uiTestLaunch[.stage] = "compact"
+        app.uiTestLaunch[.sample] = "train-store"
+        app.uiTestLaunch[.gestureTarget] = "1"
+        app.uiTestLaunch[.camera] = "34.55,135.36,0.4"
+        UITestLaunchSupport.launch(app)
+        let status = app.descendants(matching: .any)["railMapRenderStatus"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 30))
+        let tabs = app.tabBars.firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        for phase in ["before", "after"] {
+            if phase == "after" {
+                for index in [2, 0, 1, 2, 1] { tabs.buttons.element(boundBy: index).click() }
+            }
+            let ready = NSPredicate { _, _ in
+                let sample = RenderSnapshot(status.label)
+                return (sample.integerIfPresent("railVertices") ?? 0) > 0
+            }
+            expectation(for: ready, evaluatedWith: status)
+            waitForExpectations(timeout: 30)
+            let snapshot = RenderSnapshot(status.label)
+            attach(snapshot.raw, named: "osaka-bay-\(phase)")
+            XCTAssertLessThan(try snapshot.double("railErrorPt"), 1)
+            XCTAssertEqual(try snapshot.double("centerLon"), 135.36, accuracy: 0.05)
+        }
+    }
+    #else
     func testPhoneStationLabelPinches() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         try checkPinches(device: "phone", camera: "34.67,135.48,0.25")
@@ -92,6 +122,7 @@ final class MapZoomPerformanceTests: XCTestCase {
                result.fields["network"] == (mode == "network" ? "rendered" : "hidden"),
                (result.integerIfPresent("stationLabels") ?? 0) > 0,
                mode != "selected" || result.integerIfPresent("tripEndpoints") == 2 {
+                XCTAssertLessThan(try result.double("railErrorPt"), 1, result.raw)
                 XCTAssertEqual(try result.integer("labelCollisions"), 0, result.raw)
                 if mode == "selected" { XCTAssertEqual(try result.integer("tripInputs"), 1, result.raw) }
                 if mode == "trips" { XCTAssertGreaterThan(try result.integer("tripInputs"), 1, result.raw) }

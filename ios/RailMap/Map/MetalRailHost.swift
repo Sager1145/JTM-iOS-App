@@ -644,17 +644,18 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         metalView.backgroundColor = .clear
         metalView.isOpaque = false
         metalView.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        // The host display link owns every frame. Do not let a second
+        // MTKView display link retain or rotate drawables independently.
+        metalView.isPaused = true
         metalView.enableSetNeedsDisplay = false
         // Single-sample drawable on purpose: the renderer's 4× MSAA resolves
         // into it internally (`encodeOverDrawable` in the tick below).
-        #if targetEnvironment(macCatalyst)
         // The window can move between displays with different backing scales.
         // Size the drawable and project the camera with the same point scale.
         metalView.autoResizeDrawable = false
         registerForTraitChanges([UITraitDisplayScale.self]) { (view: MetalRailHostView, _: UITraitCollection) in
             view.setNeedsLayout()
         }
-        #endif
         metalView.sampleCount = 1
         addSubview(metalView)
 
@@ -750,15 +751,11 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             mapView.frame = bounds
             metalView.frame = bounds
         }
-        #if targetEnvironment(macCatalyst)
-        let pixels = CGSize(width: (bounds.width * drawingScale).rounded(),
-                            height: (bounds.height * drawingScale).rounded())
-        if pixels.width > 0, pixels.height > 0, metalView.drawableSize != pixels {
-            metalView.drawableSize = pixels
+        let pixels = Self.railPixels(bounds.size, scale: drawingScale)
+        if Self.syncDrawableSize(of: metalView, pixels: pixels) {
             overlayDirty = true
             changed = true
         }
-        #endif
         if changed { resume() }
     }
 
@@ -1561,25 +1558,51 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// Two-probe camera (demo MapContainerView.swift:326-341): A = bounds
-    /// centre, B = A + (100, 0) pt in container points; centre is A's map
-    /// point, scale from |mB − mA| / 100, axisX from the probe direction
-    /// (y flipped: view space is y-down, map space y-up). Vertical FOV /
-    /// visibleMapRect are never read — the probe is the only source.
+    static func syncDrawableSize(of view: MTKView, pixels: CGSize) -> Bool {
+        guard pixels.width > 0, pixels.height > 0, let layer = view.layer as? CAMetalLayer,
+              view.drawableSize != pixels || layer.drawableSize != pixels else { return false }
+        // On Catalyst a display change can leave MTKView reporting 2x
+        // while the backing layer still issues 1x textures. Reassigning
+        // only MTKView.drawableSize is a no-op when its cache is current.
+        if view.drawableSize != pixels { view.drawableSize = pixels }
+        if layer.drawableSize != pixels { layer.drawableSize = pixels }
+        return true
+    }
+
+    static func railPixels(_ size: CGSize, scale: CGFloat) -> CGSize {
+        CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+    }
+
+    static func matchesViewport(_ camera: CameraState, width: Int, height: Int) -> Bool {
+        let expected = railPixels(CGSize(width: camera.viewportPt.x, height: camera.viewportPt.y),
+                                  scale: camera.contentScale)
+        return width > 0 && height > 0 && expected == CGSize(width: width, height: height)
+    }
+
     private func readCamera() -> CameraState? {
-        let b = bounds
+        guard mapView.bounds.size == bounds.size, metalView.bounds.size == bounds.size else {
+            setNeedsLayout()
+            return nil
+        }
+        return Self.railCamera(on: mapView, scale: drawingScale)
+    }
+
+    // Use the same local space as trip hit testing, even while the parent
+    // window or its safe area is being repositioned by Catalyst.
+    static func railCamera(on mapView: MKMapView, scale: CGFloat) -> CameraState? {
+        let b = mapView.bounds
         guard b.width > 0, b.height > 0 else { return nil }
+        let span = min(100, b.width * 0.4)
         let a = CGPoint(x: b.midX, y: b.midY)
-        let p = CGPoint(x: b.midX + 100, y: b.midY)
-        let mA = MKMapPoint(mapView.convert(a, toCoordinateFrom: self))
-        let mB = MKMapPoint(mapView.convert(p, toCoordinateFrom: self))
+        let p = CGPoint(x: b.midX + span, y: b.midY)
+        let mA = MKMapPoint(mapView.convert(a, toCoordinateFrom: mapView))
+        let mB = MKMapPoint(mapView.convert(p, toCoordinateFrom: mapView))
         let dx = mB.x - mA.x, dy = mB.y - mA.y
         let len = (dx * dx + dy * dy).squareRoot()
         guard len > 0, len.isFinite else { return nil }
-        let scale = drawingScale
         return CameraState(
             center: Vec2(mA.x, mA.y),
-            mapPointsPerPoint: len / 100,
+            mapPointsPerPoint: len / span,
             axisX: Vec2(dx, -dy) / len,
             viewportPt: Vec2(Double(b.width), Double(b.height)),
             contentScale: Double(scale))
@@ -1600,10 +1623,27 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     private let measureLabels = UITestLaunchConfiguration.current[.gestureTarget] == "1"
     private var submittedLabels: (CameraState, [StationLabelPlacement], Bool)?
     private var labelStatus: String {
-        guard measureLabels, let (camera, stations, network) = submittedLabels,
-              network == showsNetwork, camera == lastCamera else { return "" }
+        guard measureLabels else { return "" }
+        guard let (camera, stations, network) = submittedLabels else { return ";railProjection:noFrame" }
+        guard network == showsNetwork, camera == lastCamera else { return ";railProjection:pending" }
+        #if targetEnvironment(macCatalyst)
+        // Catalyst has no mobile trip labels. Check actual line vertices instead.
+        if !network, let mesh = renderer?.tripMesh, !mesh.vertices.isEmpty {
+            var worst = 0.0
+            for index in [0, mesh.vertices.count / 2, mesh.vertices.count - 1] {
+                let vertex = mesh.vertices[index]
+                let mp = mesh.originMp + Vec2(Double(vertex.x), Double(vertex.y))
+                let expected = mapView.convert(MKMapPoint(x: mp.x, y: mp.y).coordinate, toPointTo: metalView)
+                let actual = camera.view(mp)
+                let error = hypot(actual.x - expected.x, actual.y - expected.y)
+                worst = error.isFinite ? max(worst, error) : .infinity
+            }
+            return ";railErrorPt:\(worst);railVertices:\(mesh.vertices.count)"
+        }
+        #endif
         var frames: [CGRect] = []
         var collisions = 0
+        var alignmentError = 0.0
         var endpoints = Set<TransitCore.StationIndex>()
         for station in stations where !station.text.isEmpty {
             if network && (!showsNetworkStationNames || (activeSlot?.renderCoordinator?.alpha(station.key) ?? 0) < Float(1) / 256) { continue }
@@ -1612,10 +1652,18 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
                                width: station.size.x, height: station.size.y)
             guard (tripLabelViewport ?? bounds).contains(frame) else { continue }
             if frames.contains(where: { $0.intersects(frame) }) { collisions += 1 }
+            // Check physical station anchors, never the offset text box.
+            if frames.count < 3 {
+                let mp = station.anchorMapPoint
+                let expected = mapView.convert(MKMapPoint(x: mp.x, y: mp.y).coordinate, toPointTo: metalView)
+                let actual = camera.view(mp)
+                let error = hypot(actual.x - expected.x, actual.y - expected.y)
+                alignmentError = error.isFinite ? max(alignmentError, error) : .infinity
+            }
             frames.append(frame)
             if !network && station.minZoomRank < 0 { endpoints.insert(station.station) }
         }
-        return ";stationLabels:\(frames.count);labelCollisions:\(collisions);tripEndpoints:\(endpoints.count);tripInputs:\(tripInputs.count)"
+        return ";railErrorPt:\(alignmentError);stationLabels:\(frames.count);labelCollisions:\(collisions);tripEndpoints:\(endpoints.count);tripInputs:\(tripInputs.count)"
     }
 
     var geometryStatus: String {
@@ -1782,15 +1830,23 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             #if DEBUG
             let beforeDrawable = CACurrentMediaTime()
             #endif
-            let nextDrawable = metalView.currentDrawable
+            let nextDrawable = (metalView.layer as? CAMetalLayer)?.nextDrawable()
             #if DEBUG
             if measuredStart != nil {
                 maximumDrawableWaitMs = max(maximumDrawableWaitMs, Int((CACurrentMediaTime() - beforeDrawable) * 1000))
             }
             #endif
             RailSignpost.map.end("map.drawable", acquisition)
-            guard let drawable = nextDrawable,
-                  let commandBuffer = renderer.commandQueue.makeCommandBuffer() else { return }
+            guard let drawable = nextDrawable else { return }
+            // A drawable from before a resize would scale trip positions
+            // against a different viewport than the underlying map. Keep
+            // overlayDirty set so even an otherwise idle map retries.
+            guard Self.matchesViewport(encodeCamera, width: drawable.texture.width,
+                                       height: drawable.texture.height) else {
+                setNeedsLayout()
+                return
+            }
+            guard let commandBuffer = renderer.commandQueue.makeCommandBuffer() else { return }
             var placed = LabelLayoutResult()
             if drawTrips {
                 placed = !tripLabelBusy && tripLabelCamera == encodeCamera
