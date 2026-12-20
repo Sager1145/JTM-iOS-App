@@ -63,6 +63,7 @@ struct UtilityDestinationView: View {
     @Environment(\.dismiss) private var dismiss
 
     let destination: UtilityDestination
+    let workspaceScheme: ColorScheme
     @Bindable var itineraries: ItineraryStore
     @Bindable var library: RideLibrary
     @Binding var appearance: String
@@ -96,6 +97,13 @@ struct UtilityDestinationView: View {
                 identifier: "utilityCloseButton"
             ) { dismiss() }
         }
+        #if targetEnvironment(macCatalyst)
+        // Catalyst keeps the old sheet override when nil is restored.
+        // Read the presenting window's scheme so System follows live changes.
+        .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : workspaceScheme)
+        #else
+        .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
+        #endif
         .railSheet(.full)
     }
 }

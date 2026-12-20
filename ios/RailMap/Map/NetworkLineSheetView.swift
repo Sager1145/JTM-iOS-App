@@ -125,6 +125,7 @@ struct NetworkLineChooserView: View {
                 List {
                     ForEach(targets) { target in
                         Button {
+                            RailTrace.mark("Button")
                             onPick(target)
                         } label: {
                             StationCardLineRow(row: target.row)

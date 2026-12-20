@@ -15,7 +15,7 @@ struct EditorVehicleSection: View, JourneyEditorLabelling {
     var body: some View {
         let missing = model.missingDetails
         Section {
-            Button { model.showsVehiclePicker = true } label: {
+            Button { RailTrace.mark("Button"); model.showsVehiclePicker = true } label: {
                 EditorCompactRow(title: localization.text("ios.editor.vehicleType"),
                                  source: model.filledBy[.vehicleType]) {
                     Text(model.draft.vehicleType.flatMap { $0.isEmpty ? nil : $0 }
@@ -59,7 +59,7 @@ struct EditorVehicleSection: View, JourneyEditorLabelling {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-            }
+            }.railTraceTap("NavigationLink")
             .accessibilityIdentifier("newTripCarNumbers")
             EditorCompactRow(title: text("livery", fallback: "Livery"), source: model.filledBy[.livery]) {
                 EditorInlineTextField(title: text("livery", fallback: "Livery"),
@@ -105,7 +105,7 @@ struct EditorVehicleSection: View, JourneyEditorLabelling {
                             "ios.newTrip.fillSource.\(model.filledBy[field]?.rawValue ?? "")", fallback: ""))
                 }
             }
-            TextField(title, text: binding)
+            TextField(title, text: (binding).railTraced("TextField"))
                 .keyboardType(keyboard)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.characters)
@@ -157,14 +157,14 @@ struct EditorTicketSection: View, JourneyEditorLabelling {
         Section {
             HStack(spacing: RailSpacing.s12) {
                 stacked(text("seat", fallback: "Seat"), field: .seat) {
-                    TextField(text("seat", fallback: "Seat"), text: model.ticketText(.seat, \.seat))
+                    TextField(text("seat", fallback: "Seat"), text: (model.ticketText(.seat, \.seat)).railTraced("TextField"))
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("newTripSeat")
                 }
                 Divider()
                 stacked(text("seatClass", fallback: "Class"), field: .seatClass) {
-                    TextField(text("seatClass", fallback: "Class"), text: model.ticketText(.seatClass, \.seatClass))
+                    TextField(text("seatClass", fallback: "Class"), text: (model.ticketText(.seatClass, \.seatClass)).railTraced("TextField"))
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("newTripSeatClass")
                 }
@@ -192,7 +192,7 @@ struct EditorTicketSection: View, JourneyEditorLabelling {
                     Text(model.draft.ticket?.kind.flatMap { $0.isEmpty ? nil : kindLabel($0) } ?? unset)
                         .foregroundStyle(.primary)
                 }
-            }
+            }.railTraceTap("NavigationLink")
             .accessibilityIdentifier("newTripTicketKind")
         } header: {
             EditorSectionHeading(text("ticket", fallback: "Ticket"), "ticket")

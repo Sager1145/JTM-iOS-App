@@ -148,7 +148,8 @@ extension TripDraftModel {
 
     var resolvedTrainNumber: String {
         let number = trainNumber.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard requiresService, !serviceText.isEmpty, isNewTrip || touched.contains(.serviceName) else { return number }
+        guard requiresService, !serviceText.isEmpty, isNewTrip || touched.contains(.serviceName)
+            || serviceText == seed.number else { return number }
         if number.isEmpty { return serviceText }
         if number.localizedCaseInsensitiveContains(serviceText) { return number }
         if let region = ticketRegion, Int(number) != nil {

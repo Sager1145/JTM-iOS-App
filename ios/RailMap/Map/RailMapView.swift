@@ -85,6 +85,13 @@ struct RailMapView: View {
         // network switch independently of which rides are selectable.
         let pickID = controller.tripNotePickTrainID
         let pickRides = controller.tripNotePickRides(from: pickableRides)
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let selection = phone ? (pickID ?? selectedTrainID) : selectedTrainID
+        let isolate = phone && selection != nil
+        // The temporary selection also governs note annotations and taps.
+        // The user's switches remain untouched for the return to the list.
+        let requested = pickID == nil && !comparingRoutes ? controller.layers : Self.pickLayers
+        let effectiveLayers = isolate ? requested.showingSelectedRoute : requested
         Surface(
             rides: pickRides ?? rides,
             // Pick mode draws the picked trip alone, trains included. The
@@ -98,15 +105,15 @@ struct RailMapView: View {
             // Paused while picking: the pick draws 0–1 rides and the host
             // must not diff (or adopt a new baseline) mid-pick.
             workingSetTrainIDs: pickID == nil ? workingSetTrainIDs : nil,
-            selectedTrainID: selectedTrainID,
+            selectedTrainID: selection,
             selectedDate: selectedDate,
             showFullCrossDay: displaySettings?.showFullCrossDay ?? DisplaySettings.Defaults.showFullCrossDay,
-            showsNetwork: showsNetwork,
+            showsNetwork: !isolate && showsNetwork,
             // Read HERE, in a body, for the same reason the 顯示調節 numbers
             // are: `updateUIView` is not a scope SwiftUI installs observation
             // tracking around, so a switch first read down there might never
             // schedule the update that redraws it.
-            layers: pickID == nil && !comparingRoutes ? controller.layers : Self.pickLayers,
+            layers: effectiveLayers,
             draftMap: controller.draftMap,
             tripNoteMap: controller.tripNoteMap,
             tripNotePickRevision: controller.tripNotePickRevision,
@@ -425,6 +432,7 @@ struct RailMapView: View {
             context.coordinator.controller = controller
             context.coordinator.onSelectRide = onSelectRide
             context.coordinator.localization = localization
+            controller.updateTripLabelViewport()
             container.setLabelLanguage(labelLanguage)
             context.coordinator.reconcileDraftPins(draftMap, on: mapView)
             context.coordinator.update(
@@ -450,5 +458,14 @@ struct RailMapView: View {
 
         func makeCoordinator() -> Coordinator { Coordinator() }
 
+    }
+}
+
+private extension MapLayers {
+    var showingSelectedRoute: MapLayers {
+        var copy = self
+        copy.routes = true
+        copy.terminals = true
+        return copy
     }
 }

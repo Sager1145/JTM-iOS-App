@@ -128,7 +128,7 @@ struct ServicePatternPickerView: View {
         let results = searchSnapshot
         List {
             Section {
-                Button { showsDateEditor.toggle() } label: {
+                Button { RailTrace.mark("Button"); showsDateEditor.toggle() } label: {
                     Label(rideDate.map { pickerText("serviceDateValue", ["date": .string($0)]) }
                           ?? localization.text("ios.editor.timetableBrowseDate"), systemImage: "calendar")
                 }
@@ -138,7 +138,7 @@ struct ServicePatternPickerView: View {
                         title: localization.text("ios.editor.timetableBrowseDate"),
                         date: $rideDate, region: Region(rawValue: region) ?? .jp,
                         accessibilityID: "servicePatternDateInput")
-                    Button(localization.text("ios.editor.timetableAnyDate")) { rideDate = nil }
+                    Button(localization.text("ios.editor.timetableAnyDate")) { RailTrace.mark("Button"); rideDate = nil }
                 }
                 Text(localization.text("ios.editor.timetableSearchHelp"))
                     .railText(.tertiary)
@@ -146,7 +146,7 @@ struct ServicePatternPickerView: View {
                     ProgressView(localization.text("ios.editor.timetableSearching"))
                 }
                 if let rideDate {
-                    Toggle(pickerText("showHistory"), isOn: $showsAllHistory)
+                    Toggle(pickerText("showHistory"), isOn: ($showsAllHistory).railTraced("Toggle"))
                         .accessibilityIdentifier("servicePatternHistoryFilter")
                     Text(pickerText("rideDate", ["date": .string(rideDate)]))
                         .railText(.tertiary)
@@ -178,7 +178,7 @@ struct ServicePatternPickerView: View {
                     }
                 } label: {
                     Label(companyChipTitle(companyFilter, results: results), systemImage: "building.2")
-                }
+                }.railTraceTap("NavigationLink")
                 .accessibilityIdentifier("servicePatternCompanyFilter")
                 NavigationLink {
                     TripChoiceList(title: pickerText("allLines"),
@@ -186,11 +186,11 @@ struct ServicePatternPickerView: View {
                                    selection: $lineFilter) { $0 ?? pickerText("allLines") }
                 } label: {
                     Label(lineFilter ?? pickerText("allLines"), systemImage: "arrow.triangle.swap")
-                }
+                }.railTraceTap("NavigationLink")
                 .accessibilityIdentifier("servicePatternLineFilter")
             }
             Section {
-                Button { showsTrainResearch = true } label: {
+                Button { RailTrace.mark("Button"); showsTrainResearch = true } label: {
                     Label(localization.text("ios.ai.researchTitle", fallback: "Ask ChatGPT about a train"),
                           systemImage: "sparkles")
                 }
@@ -205,7 +205,7 @@ struct ServicePatternPickerView: View {
                         ForEach(group.rows) { row in
                             switch row {
                             case .occurrence(let trip):
-                                Button { select(trip) } label: { tripRow(trip) }
+                                Button { RailTrace.mark("Button"); select(trip) } label: { tripRow(trip) }
                                     .disabled(!allowsResultSelection)
                             case .pattern(let pattern):
                                 patternRow(pattern)
@@ -218,7 +218,7 @@ struct ServicePatternPickerView: View {
                         ForEach(results.incompleteTrips) { trip in
                             VStack(alignment: .leading, spacing: RailSpacing.s8) {
                                 tripRow(trip)
-                                Button(pickerText("reviewStops")) { inspectedTrip = trip }
+                                Button(pickerText("reviewStops")) { RailTrace.mark("Button"); inspectedTrip = trip }
                                     .buttonStyle(.railTertiary)
                                     .disabled(!allowsResultSelection)
                                     .accessibilityIdentifier("timetableDetails-\(trip.id)")
@@ -270,10 +270,10 @@ struct ServicePatternPickerView: View {
                     Text(pickerText("outsideConfirm")).font(.subheadline)
                     Text(selection.pattern.label).font(.headline)
                     HStack {
-                        Button(localization.text("ios.cancel")) { pendingSelection = nil }
+                        Button(localization.text("ios.cancel")) { RailTrace.mark("Button"); pendingSelection = nil }
                             .buttonStyle(.railSecondary)
                         Spacer()
-                        Button(pickerText("confirmApply")) { apply(selection) }
+                        Button(pickerText("confirmApply")) { RailTrace.mark("Button"); apply(selection) }
                             .buttonStyle(.railPrimary)
                     }
                 }
@@ -290,8 +290,8 @@ struct ServicePatternPickerView: View {
 
     private func patternRow(_ pattern: TrainServicePatterns.Pattern) -> some View {
         HStack(spacing: 0) {
-            Button { select(pattern, reversed: false) } label: { row(for: pattern) }
-            Button { select(pattern, reversed: true) } label: {
+            Button { RailTrace.mark("Button"); select(pattern, reversed: false) } label: { row(for: pattern) }
+            Button { RailTrace.mark("Button"); select(pattern, reversed: true) } label: {
                 Image(systemName: "arrow.left.arrow.right")
                     .railMinimumTouchTarget()
             }
@@ -509,6 +509,9 @@ struct ServicePatternPickerView: View {
         guard !Task.isCancelled else { return }
         guard snapshot.generation == searchGeneration,
               snapshot.filters == currentFilters else { return }
+        #if DEBUG
+        RailTrace.record("timetable.results", "groups=\(snapshot.groups.count) history=\(showsAllHistory)")
+        #endif
         searchSnapshot = snapshot
     }
 }

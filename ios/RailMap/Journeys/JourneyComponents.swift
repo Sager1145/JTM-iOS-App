@@ -174,6 +174,10 @@ struct RouteTimingView: View {
     var usesSmallTimes = false
     var isListRow = false
 
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @Environment(\.tripExpansion) private var expansion
+    #endif
+
     @Environment(AppLocalization.self) private var localization
     /// The two fonts an endpoint prints in, and the only definition of them.
     /// `endpoint` sets its station name and time in these, and the connector
@@ -205,11 +209,11 @@ struct RouteTimingView: View {
     private func sideBySide(_ start: String, _ end: String, _ duration: String?) -> some View {
         HStack(alignment: .top, spacing: RailSpacing.s12) {
             endpoint(
-                start, time: departure, platform: originPlatform,
+                start, isOrigin: true, time: departure, platform: originPlatform,
                 alignment: isListRow ? .leading : .center)
             connector(.rightwards, elapsed: duration)
             endpoint(
-                end, time: arrival,
+                end, isOrigin: false, time: arrival,
                 platform: destinationPlatform, alignment: isListRow ? .trailing : .center)
         }
     }
@@ -217,11 +221,11 @@ struct RouteTimingView: View {
     private func stacked(_ start: String, _ end: String, _ duration: String?) -> some View {
         VStack(alignment: .leading, spacing: RailSpacing.s4) {
             endpoint(
-                start, time: departure, platform: originPlatform,
+                start, isOrigin: true, time: departure, platform: originPlatform,
                 alignment: .leading)
             connector(.downwards, elapsed: duration)
             endpoint(
-                end, time: arrival,
+                end, isOrigin: false, time: arrival,
                 platform: destinationPlatform, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -279,6 +283,9 @@ struct RouteTimingView: View {
             .font(.footnote.weight(.semibold)) // ui-token-ok: connector glyph sized to the action label
             .foregroundStyle(RailPalette.detail)
             .accessibilityHidden(true)
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            .tripElement(.arrow)
+            #endif
     }
 
     /// One line tall in `font`, with `content` centred on it. The line is a
@@ -312,6 +319,9 @@ struct RouteTimingView: View {
                 // `QuietActionGroup` carries it.
                 .fixedSize()
                 .accessibilityHidden(true)
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                .tripElement(.duration)
+                #endif
             if let font {
                 band(font: font) { label }
             } else {
@@ -347,19 +357,24 @@ struct RouteTimingView: View {
     }
 
     private func endpoint(
-        _ name: String, time: StopTimingStatus.TimeDisplay?, platform: Int?,
+        _ name: String, isOrigin: Bool, time: StopTimingStatus.TimeDisplay?, platform: Int?,
         alignment: HorizontalAlignment
     ) -> some View {
         VStack(alignment: alignment, spacing: 2) {
             Text(name)
                 .font(nameFont)
                 .fixedSize(horizontal: false, vertical: true)
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                .tripElement(isOrigin ? .origin : .destination)
+                #endif
                 .multilineTextAlignment(
                     alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
             if let time {
                 HStack(spacing: RailSpacing.s4) {
                     Text(JourneyTimeText.compact(time.shown))
+                        #if !os(iOS) || targetEnvironment(macCatalyst)
                         .font(timeFont)
+                        #endif
                         .monospacedDigit()
                     if let scheduled = time.scheduled {
                         Text(JourneyTimeText.compact(scheduled))
@@ -368,10 +383,21 @@ struct RouteTimingView: View {
                             .strikethrough()
                     }
                 }
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                .tripElement(isOrigin ? .departure : .arrival)
+                .font(timeFont)
+                #endif
                 DelayMarker(display: time)
+                    #if os(iOS) && !targetEnvironment(macCatalyst)
+                    .tripElement(isOrigin ? .originDelay : .destinationDelay)
+                    #endif
             }
             if let platform, platform >= 0 {
                 PlatformBadge(number: platform)
+                    #if os(iOS) && !targetEnvironment(macCatalyst)
+                    .compositingGroup()
+                    .tripDetailFade(expansion)
+                    #endif
             }
         }
         .frame(
@@ -478,7 +504,7 @@ struct JourneySummaryRow: View {
                 HStack(alignment: .center, spacing: RailSpacing.s12) {
                     RouteLogoSquare(train: train, side: RailSize.listLogo).tripElement(.logo)
                     VStack(alignment: .leading, spacing: RailSpacing.s4) {
-                        listMetadata(translated ? JourneyTitle.cardName(train, showsTranslation: true) : nil)
+                        listMetadata(translated ? JourneyTitle.cardName(localization.journeyDisplayTrain(train), showsTranslation: true) : nil)
                         timing
                     }
                 }
@@ -504,7 +530,7 @@ struct JourneySummaryRow: View {
                 VStack(alignment: .leading, spacing: RailSpacing.s8) {
                     HStack(spacing: RailSpacing.s12) {
                         RouteLogoSquare(train: train)
-                        service(JourneyTitle.cardName(train, showsTranslation: translated))
+                        service(JourneyTitle.cardName(localization.journeyDisplayTrain(train), showsTranslation: translated))
                     }
                     timing
                 }
@@ -547,7 +573,11 @@ struct JourneySummaryRow: View {
                 }
             }
             if let name, name.original != nil {
-                Text(verbatim: name.primary).railText(.tertiary)
+                Text(verbatim: name.primary)
+                    #if os(iOS) && !targetEnvironment(macCatalyst)
+                    .tripElement(.translation)
+                    #endif
+                    .railText(.tertiary)
             }
         }
         .font(.footnote)
@@ -709,7 +739,7 @@ struct QuietActionGroup: View {
                 }
             }
             if let openGroups {
-                Button(action: openGroups) { journeyRowIcon("folder", compact: compact) }
+                Button(action: { [perform = openGroups] in RailTrace.mark("Button"); perform() }) { journeyRowIcon("folder", compact: compact) }
                     .buttonStyle(RailPressStyle())
                     .accessibilityLabel(Text(localization.text("ios.journeyGroup.title")))
                     .accessibilityIdentifier("rideGroups")
@@ -734,7 +764,7 @@ struct QuietActionGroup: View {
     ) -> some View {
         let appearance = action.appearance(localization)
         let title = short ? appearance.shortLabel : appearance.label
-        return Button { perform(action) } label: {
+        return Button { RailTrace.mark("Button"); perform(action) } label: {
             Label(title, systemImage: appearance.systemImage)
                 .font(.footnote.weight(.semibold)) // ui-token-ok: compact action label
                 .lineLimit(1)
@@ -786,7 +816,7 @@ struct QuietActionGroup: View {
         _ action: SecondaryAction, expands: Bool = true, multiline: Bool = false
     ) -> some View {
         let appearance = action.appearance(localization)
-        return Button { performSecondary(action) } label: {
+        return Button { RailTrace.mark("Button"); performSecondary(action) } label: {
             Label(appearance.label, systemImage: appearance.systemImage)
                 .font(.footnote.weight(.semibold)) // ui-token-ok: compact action label
                 .lineLimit(multiline ? nil : 1)
@@ -807,7 +837,7 @@ struct QuietActionGroup: View {
         _ action: JourneyPresentation.PrimaryAction
     ) -> some View {
         let appearance = action.appearance(localization)
-        return Button { perform(action) } label: {
+        return Button { RailTrace.mark("Button"); perform(action) } label: {
             Image(systemName: appearance.systemImage)
                 .railGlyph(.control)
                 .foregroundStyle(Color.white)
@@ -828,6 +858,7 @@ struct QuietActionGroup: View {
     ) -> some View {
         let appearance = action.appearance(localization)
         return Button {
+            RailTrace.mark("Button")
             performSecondary(action)
         } label: {
             journeyRowIcon(appearance.systemImage, compact: compact)
@@ -847,6 +878,7 @@ struct QuietActionGroup: View {
     /// as `journeyRowIconButton`. The identifier is the one the UI tests tap.
     private func journeyRowAddNoteButton(compact: Bool) -> some View {
         Button {
+            RailTrace.mark("Button")
             addNote?()
         } label: {
             journeyRowIcon("exclamationmark.bubble", compact: compact)
@@ -861,7 +893,7 @@ struct QuietActionGroup: View {
     @ViewBuilder
     private func addNoteButton(multiline: Bool) -> some View {
         if let openGroups {
-            Button(action: openGroups) {
+            Button(action: { [perform = openGroups] in RailTrace.mark("Button"); perform() }) {
                 Label(localization.text("ios.journeyGroup.title"), systemImage: "folder")
             }
             .accessibilityIdentifier("rideGroups")
@@ -869,7 +901,7 @@ struct QuietActionGroup: View {
             .modifier(GroupOrigin())
             #endif
         } else if let addNote {
-            Button(action: addNote) {
+            Button(action: { [perform = addNote] in RailTrace.mark("Button"); perform() }) {
                 Label(addNoteLabel, systemImage: "exclamationmark.bubble")
                     .font(.footnote.weight(.semibold)) // ui-token-ok: compact action label
                     .lineLimit(multiline ? nil : 1)
@@ -911,13 +943,13 @@ struct QuietActionGroup: View {
     ) -> some View {
         Menu {
             if openGroups != nil, let addNote {
-                Button(action: addNote) { Label(addNoteLabel, systemImage: "exclamationmark.bubble") }
+                Button(action: { [perform = addNote] in RailTrace.mark("Button"); perform() }) { Label(addNoteLabel, systemImage: "exclamationmark.bubble") }
                     .accessibilityIdentifier("tripNotesAdd")
             }
             menuItems(actions)
         } label: {
             label()
-        }
+        }.railTraceTap("Menu")
         .buttonStyle(RailPressStyle())
         .accessibilityLabel(
             Text(localization.countryText("ios.journey.moreActions", fallback: "More")))
@@ -941,6 +973,7 @@ struct QuietActionGroup: View {
     private func menuButton(_ action: SecondaryAction) -> some View {
         let appearance = action.appearance(localization)
         return Button(role: appearance.isDestructive ? .destructive : nil) {
+            RailTrace.mark("Button")
             performSecondary(action)
         } label: {
             Label(appearance.label, systemImage: appearance.systemImage)
@@ -1012,16 +1045,31 @@ private struct CompactHitArea: ViewModifier {
     }
 }
 
+extension AppLocalization {
+    func journeyDisplayTrain(_ train: Train) -> Train {
+        guard let type = train.trainType, TripDraftModel.serviceTypes.contains(type) else { return train }
+        var display = train
+        display.trainType = text("ios.editor.serviceType.\(type)")
+        return display
+    }
+}
+
 /// Keep the train class, running number and name in the same order in both
 /// places, including records whose number was parsed from a trailing code.
 struct JourneyServiceFields: View {
+    @Environment(AppLocalization.self) private var localization
     let train: Train
 
     var body: some View {
-        let fields = JourneyTitle.listService(train)
+        let fields = JourneyTitle.listService(localization.journeyDisplayTrain(train))
         let singleRow = HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            serviceIdentity(fields.type, fields.number)
+            if !fields.name.isEmpty { Text(verbatim: fields.name).tripElement(.title) }
+            #else
             identity(type: fields.type, number: fields.number)
             if !fields.name.isEmpty { Text(verbatim: fields.name) }
+            #endif
         }
         #if os(iOS) && !targetEnvironment(macCatalyst)
         ViewThatFits(in: .horizontal) {
@@ -1030,10 +1078,8 @@ struct JourneyServiceFields: View {
             // it beside the code and leaving a suffix in a narrow column.
             if !fields.name.isEmpty && (!fields.type.isEmpty || !fields.number.isEmpty) {
                 VStack(alignment: .leading, spacing: RailSpacing.s2) {
-                    HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
-                        identity(type: fields.type, number: fields.number)
-                    }
-                    Text(verbatim: fields.name)
+                    serviceIdentity(fields.type, fields.number)
+                    Text(verbatim: fields.name).tripElement(.title)
                 }
                 .lineLimit(1)
                 .fixedSize()
@@ -1043,12 +1089,23 @@ struct JourneyServiceFields: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .tripElement(.title)
         }
-        .tripElement(.title)
         #else
         singleRow.tripElement(.title)
         #endif
     }
+
+    #if os(iOS) && !targetEnvironment(macCatalyst)
+    @ViewBuilder private func serviceIdentity(_ type: String, _ number: String) -> some View {
+        if !type.isEmpty || !number.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
+                identity(type: type, number: number)
+            }
+            .tripElement(.service)
+        }
+    }
+    #endif
 
     @ViewBuilder private func identity(type: String, number: String) -> some View {
         if !type.isEmpty {

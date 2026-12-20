@@ -56,6 +56,7 @@ struct RailwayLineCardView: View {
                 .accessibilityIdentifier("railwayLineHeading")
                 if let preview {
                     Button {
+                        RailTrace.mark("Button")
                         onLocate(preview.bounds)
                     } label: {
                         Label(localization.countryText("ios.journey.locateRoute"), systemImage: "viewfinder")
@@ -78,7 +79,7 @@ struct RailwayLineCardView: View {
             } else if let failure {
                 Section {
                     Text(failure).foregroundStyle(.secondary)
-                    Button(localization.countryText("ios.journey.retry")) { reload += 1 }
+                    Button(localization.countryText("ios.journey.retry")) { RailTrace.mark("Button"); reload += 1 }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)

@@ -1,10 +1,7 @@
 #!/bin/sh
 # 06-packs.sh — demo transit packs and style pack.
-# Copies japan/taiwan/hk/mo .railpack files from the demo app's build
-# output and style.pack from the demo app's Resources, keeping the demo
-# filenames at the bundle root. Sources default to the sibling
-# transit-style-test-app checkout (via $here/../../transit-style-test-app)
-# and can be overridden with DEMO_PACKS_DIR / DEMO_STYLE_PACK.
+# Ship a self-contained snapshot. Set DEMO_PACKS_DIR and DEMO_STYLE_PACK
+# explicitly to try a different generation during local development.
 # A .trippack joins its .railpack by integer level ordinals, so the pair
 # must come from one generation: a trippack rebuilt newer than its
 # railpack (e.g. tools/build_region_packages.py --skip-railpack in the
@@ -23,13 +20,13 @@ here="${1:?usage: 06-packs.sh <ios-dir> <source-dir> <target-dir>}"
 source_dir="${2:?usage: 06-packs.sh <ios-dir> <source-dir> <target-dir>}"
 target_dir="${3:?usage: 06-packs.sh <ios-dir> <source-dir> <target-dir>}"
 
-demo_packs_dir="${DEMO_PACKS_DIR:-$here/../../transit-style-test-app/build/japan}"
-style_pack="${DEMO_STYLE_PACK:-$here/../../transit-style-test-app/Resources/Style/style.pack}"
+demo_packs_dir="${DEMO_PACKS_DIR:-$here/Resources/RailPacks}"
+style_pack="${DEMO_STYLE_PACK:-$here/Resources/RailPacks/style.pack}"
 
 for pack in japan.railpack taiwan.railpack hk.railpack mo.railpack; do
     package="$demo_packs_dir/$pack"
     if [ ! -f "$package" ]; then
-        echo "error: missing $package — build the demo packs (transit-style-test-app) first" >&2
+        echo "error: missing $package — restore ios/Resources/RailPacks or check DEMO_PACKS_DIR" >&2
         exit 1
     fi
     cp -p "$package" "$target_dir/$pack"
@@ -38,14 +35,14 @@ done
 for pack in japan.trippack taiwan.trippack hk.trippack mo.trippack; do
     package="$demo_packs_dir/$pack"
     if [ ! -f "$package" ]; then
-        echo "error: missing $package — build the demo packs (transit-style-test-app) first" >&2
+        echo "error: missing $package — restore ios/Resources/RailPacks or check DEMO_PACKS_DIR" >&2
         exit 1
     fi
     cp -p "$package" "$target_dir/$pack"
 done
 
 if [ ! -f "$style_pack" ]; then
-    echo "error: missing $style_pack — the demo style pack is required" >&2
+    echo "error: missing $style_pack — restore ios/Resources/RailPacks/style.pack or check DEMO_STYLE_PACK" >&2
     exit 1
 fi
 cp -p "$style_pack" "$target_dir/style.pack"

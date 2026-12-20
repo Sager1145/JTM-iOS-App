@@ -510,10 +510,18 @@ public struct Localization: Sendable {
     /// Prefer a published spelling. Only Japanese names have a reading fallback.
     public func stationName(_ name: String?, code: String? = nil, allowNameFallback: Bool = true) -> String {
         guard let name, !name.isEmpty else { return "" }
-        guard let row = stationReadingRow(code: code, name: name, allowNameFallback: allowNameFallback) else { return name }
+        let reading = stationReadingRow(code: code, name: name, allowNameFallback: allowNameFallback)
+        if stationReadings.country == "JP", language == .en {
+            if let reading, let label = nonEmpty(reading.en) ?? nonEmpty(reading.romaji) {
+                return JapaneseRailNames.englishStationLabel(label)
+            }
+            // The display catalog admits shared spellings without resolving station identity.
+            return allowNameFallback ? JapaneseRailNames.shared?.stations[name] ?? name : name
+        }
+        guard let row = reading else { return name }
         if stationReadings.country == "JP" {
             switch language {
-            case .en: return nonEmpty(row.en) ?? nonEmpty(row.romaji) ?? name
+            case .en: return name
             case .zhHans: return nonEmpty(row.zhHans) ?? name
             case .zhHant: return nonEmpty(row.zhHant) ?? name
             case .ja: return name

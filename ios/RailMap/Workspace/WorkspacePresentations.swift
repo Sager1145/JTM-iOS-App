@@ -35,7 +35,7 @@ struct WorkspacePresentations<SheetContent: View>: ViewModifier {
                     "ios.journey.saveFailedTitle", fallback: "Could not save this journey"),
                 isPresented: saveFailedIsPresented
             ) {
-                Button(localization.text("ios.done", fallback: "Done"), role: .cancel) {}
+                Button(localization.text("ios.done", fallback: "Done"), role: .cancel) { RailTrace.mark("Button") }
             } message: {
                 if case .saveFailed(let detail?) = dialog { Text(detail) }
             }
@@ -46,6 +46,7 @@ struct WorkspacePresentations<SheetContent: View>: ViewModifier {
                 if case .delete(let train) = dialog {
                     Button(localization.countryText("btn.delete", fallback: "Delete"),
                            role: .destructive) {
+                        RailTrace.mark("Button")
                         dialog = nil
                         // Confirmed work, not a presentation: it runs now.
                         onDelete(train)

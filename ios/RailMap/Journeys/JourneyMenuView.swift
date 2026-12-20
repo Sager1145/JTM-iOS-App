@@ -11,6 +11,7 @@ struct WorkspaceJourneyMenu: View {
     /// the docked card and owns its own height; a system sheet resizes with
     /// detents and tells the map how much of it the sheet covers.
     let host: WorkspaceSurfaceHost
+    let panelAtMinimum: Bool
     /// Closes the card by clearing the workspace's sheet, in either host.
     let onClose: () -> Void
     let previewGroup: JourneyGroup?
@@ -29,7 +30,8 @@ struct WorkspaceJourneyMenu: View {
     @State private var cardMorph = PanelMorph()
     @State private var menuMeasurements = MenuMeasurements()
     @State private var focusRequested = false
-    @State private var detent: PresentationDetent = .height(WorkspaceMenuMetrics.journeyCompactHeight)
+    @State private var actionHeight = WorkspaceMenuMetrics.journeyCompactHeight
+    @State private var fullHeight = false
     @State private var tripNoteFlow = TripNoteFlow()
     /// The notes presenter of the details sheet. Held here, not by the sheet,
     /// so its draft survives the sheet stepping aside for a map pick.
@@ -45,7 +47,6 @@ struct WorkspaceJourneyMenu: View {
     @Environment(AppLocalization.self) private var localization
     @Environment(PresentationHost.self) private var presentationHost
     @Environment(RailNetworkStore.self) private var network
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let presentation: (Train) -> JourneyPresentation
     let onSave: (Train, String) -> JourneyEditing.Replaced
@@ -55,7 +56,7 @@ struct WorkspaceJourneyMenu: View {
     let onEditJourney: (Train) -> Void
 
     init(trainID: String, itineraries: ItineraryStore, library: RideLibrary, controller: RailMapController,
-         host: WorkspaceSurfaceHost, onClose: @escaping () -> Void,
+         host: WorkspaceSurfaceHost, panelAtMinimum: Bool, onClose: @escaping () -> Void,
          previewGroup: JourneyGroup?, presentation: @escaping (Train) -> JourneyPresentation,
          onSave: @escaping (Train, String) -> JourneyEditing.Replaced,
          onRebuild: @escaping (Train) -> Int?,
@@ -66,6 +67,7 @@ struct WorkspaceJourneyMenu: View {
         self.library = library
         self.controller = controller
         self.host = host
+        self.panelAtMinimum = panelAtMinimum
         self.onClose = onClose
         self.previewGroup = previewGroup
         _recordID = State(initialValue: trainID)
@@ -77,14 +79,28 @@ struct WorkspaceJourneyMenu: View {
         self.onEditJourney = onEditJourney
     }
 
-    /// The source panel's compact stage must not hide a system sheet's card
-    /// body, so a sheet draws its own full morph. The docked panel IS the
-    /// card's panel: it follows the dock's stage.
-    private struct CardMorphOverride: ViewModifier {
+    // Panel-hosted cards inherit the Main Menu sheet. Only standalone
+    // cards install their own presentation preferences.
+    private struct TripPresentation: ViewModifier {
         let host: WorkspaceSurfaceHost
-        let morph: PanelMorph
-        @ViewBuilder func body(content: Content) -> some View {
-            if host == .panel { content } else { content.environment(morph) }
+        let minimum: PresentationDetent
+        @Binding var fullHeight: Bool
+
+        func body(content: Content) -> some View {
+            if host == .systemSheet {
+                content
+                    .presentationDetents([minimum, .large], selection: Binding(
+                        get: { fullHeight ? .large : minimum },
+                        set: { fullHeight = $0 == .large }))
+                    .presentationDragIndicator(.hidden)
+                    .railMenuPresentationBackground()
+                    .railMenuPresentationCornerRadius()
+                    .presentationContentInteraction(.resizes)
+                    .presentationBackgroundInteraction(.enabled)
+                    .interactiveDismissDisabled()
+            } else {
+                content
+            }
         }
     }
 
@@ -117,7 +133,7 @@ struct WorkspaceJourneyMenu: View {
                     isPresented: Binding(get: { saveFailureDetail != nil },
                         set: { if !$0 { saveFailureDetail = nil } })
                 ) {
-                    Button(localization.text("ios.done", fallback: "Done"), role: .cancel) {}
+                    Button(localization.text("ios.done", fallback: "Done"), role: .cancel) { RailTrace.mark("Button") }
                 } message: {
                     Text(saveFailureDetail ?? "")
                 }
@@ -134,6 +150,14 @@ struct WorkspaceJourneyMenu: View {
 
     private var train: Train? { itineraries.workingTrain(id: recordID) }
 
+    // UIKit lays out the destination before it commits the detent binding.
+    // Restore the action row during that spring, including a header pull
+    // that started while the timeline was scrolled away from the top.
+    private var atActionStop: Bool {
+        let settled = host == .panel ? panelAtMinimum : !fullHeight
+        return settled || (menuMeasurements.height > 0 && menuMeasurements.height <= actionHeight + 1)
+    }
+
     var body: some View {
         Group {
             if let train {
@@ -146,7 +170,7 @@ struct WorkspaceJourneyMenu: View {
                             focusRequested = true
                             if host == .systemSheet {
                                 withAnimation(RailMotion.animation(RailMotion.gesture, reduceMotion: reduceMotion)) {
-                                    detent = lowestDetent
+                                    fullHeight = false
                                 }
                             }
                             focusIfReady()
@@ -167,7 +191,7 @@ struct WorkspaceJourneyMenu: View {
                         var updated = train
                         updated.journeyGroups = groups
                         _ = save(updated)
-                    })
+                    }, atMinimum: atActionStop)
                     #if os(iOS) && !targetEnvironment(macCatalyst)
                     .environment(\.groupOrigin, groupOrigin)
                     .sheet(isPresented: $showsGroups) {
@@ -189,7 +213,7 @@ struct WorkspaceJourneyMenu: View {
                             // holding its draft, offers another try.
                             return await saveAwaitingPersistence(edited)
                         })
-                    .modifier(CardMorphOverride(host: host, morph: cardMorph))
+                    .environment(cardMorph)
                     .padding(.top, RailSpacing.s16)
                     .sheet(isPresented: systemDetailsPresented) { detailsPage(train) }
                     .residentLayer(isTop: host != .panel || !showsDetails)
@@ -209,6 +233,10 @@ struct WorkspaceJourneyMenu: View {
             RailEvents.record(.menu, active ? "details opened" : "details closed")
         }
         #endif
+        .coordinateSpace(name: "tripMenuTop")
+        .onPreferenceChange(TripActionHeightKey.self) { height in
+            if height > 0 { actionHeight = height }
+        }
         .panelNestedSurface(
             host == .panel
                 && (showsGroups || showsDetails || tripNoteFlow.screen != nil || detailsNoteFlow.screen != nil))
@@ -246,22 +274,7 @@ struct WorkspaceJourneyMenu: View {
                 Self.hookOwner = nil
             }
         }
-        .presentationDetents( // ui-token-ok: hand-built detents (spec §0.1 resident surfaces)
-            dynamicTypeSize.isAccessibilitySize
-                ? [.large] : [.height(WorkspaceMenuMetrics.journeyCompactHeight), .medium, .large],
-            selection: $detent)
-        .presentationDragIndicator(.hidden)
-        .railMenuPresentationBackground()
-        .railMenuPresentationCornerRadius()
-        .presentationContentInteraction(.scrolls)
-        // Remove UIKit's dimming view at every height. Dragging resizes the
-        // card; dismissal is reserved for the header's X button.
-        .presentationBackgroundInteraction(.enabled)
-        .interactiveDismissDisabled()
-        .onChange(of: dynamicTypeSize, initial: true) { _, size in
-            detent = size.isAccessibilitySize ? .large
-                : .height(WorkspaceMenuMetrics.journeyCompactHeight)
-        }
+        .modifier(TripPresentation(host: host, minimum: .height(actionHeight), fullHeight: $fullHeight))
         .onChange(of: train == nil, initial: true) { _, missing in
             if missing { onClose() }
         }
@@ -311,25 +324,20 @@ struct WorkspaceJourneyMenu: View {
         // One pick at a time: a second tap must not capture the lowered
         // detent as the one to restore.
         guard controller.tripNotePickTrainID == nil else { finish(nil); return }
-        let restored = detent
+        let restored = fullHeight
         if host == .systemSheet {
             withAnimation(RailMotion.animation(RailMotion.gesture, reduceMotion: reduceMotion)) {
-                detent = lowestDetent
+                fullHeight = false
             }
         }
         controller.beginTripNotePick(trainID: recordID, initial: initial) { anchor in
             if host == .systemSheet {
                 withAnimation(RailMotion.animation(RailMotion.gesture, reduceMotion: reduceMotion)) {
-                    detent = restored
+                    fullHeight = restored
                 }
             }
             finish(anchor)
         }
-    }
-
-    private var lowestDetent: PresentationDetent {
-        dynamicTypeSize.isAccessibilitySize ? .large
-            : .height(WorkspaceMenuMetrics.journeyCompactHeight)
     }
 
     /// Fit only after the sheet reports its lowest available visible edge.
@@ -338,8 +346,7 @@ struct WorkspaceJourneyMenu: View {
         // The panel fits at once: it sits beside the map and has no compact
         // height to wait for. A sheet waits until it has lowered.
         if host == .systemSheet {
-            guard dynamicTypeSize.isAccessibilitySize
-                || menuMeasurements.height <= WorkspaceMenuMetrics.journeyCompactHeight + 1 else { return }
+            guard menuMeasurements.height <= actionHeight + 1 else { return }
             controller.journeyMenuBottomObstruction =
                 menuMeasurements.height + menuMeasurements.bottomInset
         }

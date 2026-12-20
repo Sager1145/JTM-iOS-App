@@ -305,7 +305,7 @@ struct StationPickerView: View {
                     .railInlineNavigation()
                     .railPageSearch(text: queryBinding, isPresented: $isSearchPresented,
                                 placement: .navigationBarDrawer(displayMode: .always),
-                                prompt: Text(localization.text("ios.newTrip.searchBoth"))) {
+                                prompt: Text(localization.text(onSelectWithLine == nil ? "ios.newTrip.searchBoth" : "ios.newTrip.searchPrompt"))) {
                         readHints(latestResponse ?? search.output.response, submitted: true)
                     }
                     .task { if focusesSearchOnAppear { isSearchPresented = true } }
@@ -339,7 +339,7 @@ struct StationPickerView: View {
         } else {
             VStack(spacing: 0) {
                 if reachableStations != nil {
-                    Toggle(localization.text("ios.newTrip.allNetworks"), isOn: $showAllLines)
+                    Toggle(localization.text("ios.newTrip.allNetworks"), isOn: ($showAllLines).railTraced("Toggle"))
                         .font(.subheadline)
                         .padding(.horizontal, RailSpacing.screenInset)
                         .frame(minHeight: RailSize.touch)
@@ -404,15 +404,13 @@ struct StationPickerView: View {
                         Text(localization.text("ios.editor.stationUnmatched")).foregroundStyle(.secondary)
                     }
                 } else if onSelectWithLine != nil, filterOperatorID == nil {
-                    Text(localization.text("ios.newTrip.searchPrompt", fallback: "Search by station, line or company"))
-                        .foregroundStyle(.secondary)
                     suggestedSection
                 } else {
                     suggestedSection
                     if filterOperatorID != nil {
                         // The company's lines: choosing one lists its stations in order.
                         ForEach(filterLines, id: \.id) { line in
-                            Button { filterLineID = line.id } label: {
+                            Button { RailTrace.mark("Button"); filterLineID = line.id } label: {
                                 Text(displayLine(line)).frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
                             }
                             .accessibilityIdentifier("stationPickerFilterLine-\(line.id)")
@@ -428,7 +426,7 @@ struct StationPickerView: View {
                                     }
                                 } label: {
                                     Text(displayLine(group.line)).frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
-                                }
+                                }.railTraceTap("NavigationLink")
                                 .accessibilityIdentifier("rideEditorStationLine-\(group.line.id)")
                             }
                         }
@@ -609,7 +607,7 @@ struct StationPickerView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: RailSpacing.s8) {
                     ForEach(hints.suggested) { filter in
-                        Button { apply(filter) } label: { chip(filter.title, active: false) }
+                        Button { RailTrace.mark("Button"); apply(filter) } label: { chip(filter.title, active: false) }
                             .accessibilityIdentifier("stationPickerSuggestedFilter-\(filter.id)")
                     }
                 }
@@ -661,7 +659,7 @@ struct StationPickerView: View {
                     Text(localization.text("ios.search.suggestedStations", fallback: "Suggested stations"))
                     Spacer()
                     if recentSearches.isEmpty, recentPickCount > 0 {
-                        Button(localization.text("ios.search.clearRecent", fallback: "Clear"), action: clearRecents)
+                        Button(localization.text("ios.search.clearRecent", fallback: "Clear"), action: { [perform = clearRecents] in RailTrace.mark("Button"); perform() })
                             .textCase(nil)
                             .buttonStyle(.railTertiary)
                             .accessibilityIdentifier("stationPickerRecentClear")
@@ -676,7 +674,7 @@ struct StationPickerView: View {
         if !filterOperators.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: RailSpacing.s8) {
-                    Button { filterList = filterList == .company ? nil : .company } label: {
+                    Button { RailTrace.mark("Button"); filterList = filterList == .company ? nil : .company } label: {
                         chip(filterOperators.first { $0.id == filterOperatorID }.map(operatorLabel)
                              ?? localization.text("ios.newTrip.filterCompany", fallback: "Company"),
                              active: filterOperatorID != nil, expanded: filterList == .company)
@@ -684,7 +682,7 @@ struct StationPickerView: View {
                     .buttonStyle(RailPressStyle())
                     .accessibilityIdentifier("stationPickerCompanyFilter")
                     if filterOperatorID != nil, !filterLines.isEmpty {
-                        Button { filterList = filterList == .line ? nil : .line } label: {
+                        Button { RailTrace.mark("Button"); filterList = filterList == .line ? nil : .line } label: {
                             chip(filterLines.first { $0.id == filterLineID }?.name
                                  ?? localization.text("ios.newTrip.filterLine", fallback: "Line"),
                                  active: filterLineID != nil, expanded: filterList == .line)
@@ -694,6 +692,7 @@ struct StationPickerView: View {
                     }
                     if filterOperatorID != nil {
                         Button {
+                            RailTrace.mark("Button")
                             filterList = nil
                             filterOperatorID = nil
                             filterLineID = nil
@@ -725,7 +724,7 @@ struct StationPickerView: View {
     }
 
     private func filterOption(_ label: String, selected: Bool, apply: @escaping () -> Void) -> some View {
-        Button(action: apply) {
+        Button(action: { [perform = apply] in RailTrace.mark("Button"); perform() }) {
             HStack {
                 Text(label)
                 Spacer()
@@ -878,7 +877,7 @@ struct StationPickerView: View {
     }
 
     private func stationButton(_ row: CatalogStationRow, line: CatalogLine? = nil) -> some View {
-        Button { select(row, line: line) } label: { CatalogStationLabel(row: row) }
+        Button { RailTrace.mark("Button"); select(row, line: line) } label: { CatalogStationLabel(row: row) }
             .buttonStyle(RailRowPressStyle(cornerRadius: 0))
             .disabled(!accepts(row.station, line: line))
             .accessibilityIdentifier(stationIdentifier(row.station, line: line))
@@ -890,6 +889,7 @@ struct StationPickerView: View {
     }
     private func retiredStationButton(_ station: RetiredStation) -> some View {
         Button {
+            RailTrace.mark("Button")
             onSelectRetired?(station)
             if inlineQuery == nil { dismiss() }
         } label: { RetiredStationLabel(station: station, rideDate: rideDate, regionCode: regionCode) }
@@ -1053,7 +1053,7 @@ private struct StationLinePickerView: View {
 
     var body: some View {
         List(rows) { row in
-            Button { onSelect(row) } label: {
+            Button { RailTrace.mark("Button"); onSelect(row) } label: {
                 CatalogStationLabel(row: row)
             }
             .buttonStyle(RailRowPressStyle(cornerRadius: 0))

@@ -43,6 +43,7 @@ struct EditorStationFill: View, JourneyEditorLabelling {
         Section {
             if model.timetableTrain != nil {
                 Button {
+                    RailTrace.mark("Button")
                     model.editAppliedStops(original: original)
                 } label: {
                     Label(text("editCalls", fallback: "Edit these stops"), systemImage: "pencil")
@@ -54,12 +55,13 @@ struct EditorStationFill: View, JourneyEditorLabelling {
                     CallingPatternChoices(model: model, original: original)
                 } label: {
                     Label(text("fillCalls", fallback: "Fill scheduled stops"), systemImage: "tram.fill")
-                }
+                }.railTraceTap("NavigationLink")
                 .disabled(model.serviceGuidance.key != model.guidanceKey ||
                           (model.routeEdited && model.selectedCorridor == nil && model.timetableTrain == nil))
                 .accessibilityIdentifier("newTripFillCalls")
             }
             Button {
+                RailTrace.mark("Button")
                 Task { await model.fillPasses(original: original) }
             } label: {
                 HStack {
@@ -101,6 +103,7 @@ private struct CallingPatternChoices: View, JourneyEditorLabelling {
             } else {
                 ForEach(results) { item in
                     Button {
+                        RailTrace.mark("Button")
                         if model.fillCalls(item, original: original) { dismiss() } else { conflict = true }
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {

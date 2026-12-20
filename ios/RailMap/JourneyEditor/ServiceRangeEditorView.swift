@@ -75,19 +75,19 @@ struct ServiceRangeEditorView: View {
                         value: localization.sectionEndpoint(name: leg.from, code: leg.fromStationCode, in: train, stopIndex: leg.fromStopIndex))
                     LabeledContent(localization.text("ios.editor.toStation"),
                         value: localization.sectionEndpoint(name: leg.to, code: leg.toStationCode, in: train, stopIndex: leg.toStopIndex))
-                    Button { usesRecordedRange = true } label: {
+                    Button { RailTrace.mark("Button"); usesRecordedRange = true } label: {
                         Label(localization.text("ios.editor.endpoints"), systemImage: "pencil")
                     }
                     .accessibilityIdentifier("rideEditorChangeServiceRange")
                 } else {
-                    Picker(localization.text("ios.editor.fromStation"), selection: fromSelection) {
+                    Picker(localization.text("ios.editor.fromStation"), selection: (fromSelection).railTraced("Picker")) {
                         ForEach(stopChoices.dropLast(), id: \.self) { index in
                             Text(station(at: index)).tag(index)
                         }
                     }
                     .pickerStyle(.navigationLink)
                     .accessibilityIdentifier("rideEditorServiceFrom")
-                    Picker(localization.text("ios.editor.toStation"), selection: $toIndex) {
+                    Picker(localization.text("ios.editor.toStation"), selection: ($toIndex).railTraced("Picker")) {
                         ForEach(stopChoices.filter { $0 > fromIndex }, id: \.self) { index in
                             Text(station(at: index)).tag(index)
                         }
@@ -110,8 +110,9 @@ struct ServiceRangeEditorView: View {
                 } label: {
                     LabeledContent(localization.text("ios.editor.searchLines"),
                                    value: lines.joined(separator: " · "))
-                }
+                }.railTraceTap("NavigationLink")
                 Button(localization.text("ios.editor.automaticRoute")) {
+                    RailTrace.mark("Button")
                     linesText = ""
                     operatorsText = ""
                     selection = ([], [], [])
@@ -136,6 +137,7 @@ struct ServiceRangeEditorView: View {
             if leg != nil {
                 Section {
                     Button(localization.text("ios.editor.clearSectionService"), role: .destructive) {
+                        RailTrace.mark("Button")
                         apply(RouteSectionServiceInfo(), ids: [])
                         dismiss()
                     }

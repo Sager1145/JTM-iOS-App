@@ -61,7 +61,7 @@ struct EditorMapLegend: View {
                 }
             }
             ForEach(comparison.entries) { row in
-                Button { select(row.id) } label: {
+                Button { RailTrace.mark("Button"); select(row.id) } label: {
                     HStack {
                         Text("\(row.index + 1)").font(.subheadline.bold())
                             .foregroundStyle(.white)

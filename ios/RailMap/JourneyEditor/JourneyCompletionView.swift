@@ -135,13 +135,13 @@ struct JourneyCompletionView: View {
         Section {
             Text(text("rawInstructions"))
                 .railText(.secondary)
-            TextEditor(text: $rawText)
+            TextEditor(text: ($rawText).railTraced("TextEditor"))
                 .font(.caption.monospaced())
                 .frame(minHeight: RailSize.textEditorMinHeight)
                 .accessibilityLabel(text("rawInput"))
                 .accessibilityIdentifier("aiRawInput")
                 .disabled(isWorking)
-            Button { extractRawText() } label: {
+            Button { RailTrace.mark("Button"); extractRawText() } label: {
                 Label(text("extract"), systemImage: "text.viewfinder")
             }
             .disabled(
@@ -161,7 +161,7 @@ struct JourneyCompletionView: View {
                             .textSelection(.enabled)
                     }
                 }
-                Button { confirmRawDraft(rawDraft) } label: {
+                Button { RailTrace.mark("Button"); confirmRawDraft(rawDraft) } label: {
                     Label(
                         text(rawWasConfirmed ? "confirmed" : "confirmExtracted"),
                         systemImage: rawWasConfirmed ? "checkmark.circle.fill" : "checkmark.circle")
@@ -193,6 +193,7 @@ struct JourneyCompletionView: View {
                 Text(text("stationMatch"))
                     .railText(.tertiary)
                 Button {
+                    RailTrace.mark("Button")
                     guard rawSelections[stop.id] != nil else { return }
                     rawSelections[stop.id] = nil
                     invalidateRawConfirmation()
@@ -211,6 +212,7 @@ struct JourneyCompletionView: View {
                 .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
                 ForEach(Array(stop.candidates.enumerated()), id: \.element.key) { index, station in
                     Button {
+                        RailTrace.mark("Button")
                         guard rawSelections[stop.id] != station.key else { return }
                         rawSelections[stop.id] = station.key
                         invalidateRawConfirmation()
@@ -317,19 +319,19 @@ struct JourneyCompletionView: View {
 
     private var promptSection: some View {
         Section {
-            TextField(text("remarks"), text: $remarks, axis: .vertical)
+            TextField(text("remarks"), text: ($remarks).railTraced("TextField"), axis: .vertical)
                 .lineLimit(3...8)
                 .disabled(isWorking)
                 .accessibilityIdentifier("aiCompletionRemarks")
             Text(text("remarksInfo")).railText(.secondary)
-            Toggle(text("keepRemarks"), isOn: $keepsRemarks)
+            Toggle(text("keepRemarks"), isOn: ($keepsRemarks).railTraced("Toggle"))
                 .disabled(isWorking || remarks.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("aiCompletionKeepRemarks")
             Text(text("instructions"))
             ShareLink(item: prompt) {
                 Label(text("share"), systemImage: "square.and.arrow.up")
-            }.disabled(prompt.isEmpty)
-            Button(text("open")) { openURL(URL(string: "https://chatgpt.com/")!) }
+            }.railTraceTap("ShareLink").disabled(prompt.isEmpty)
+            Button(text("open")) { RailTrace.mark("Button"); openURL(URL(string: "https://chatgpt.com/")!) }
             DisclosureGroup(text("prompt")) {
                 Text(prompt).font(.caption.monospaced()).textSelection(.enabled)
             }
@@ -338,13 +340,13 @@ struct JourneyCompletionView: View {
 
     private var responseSection: some View {
         Section {
-            TextEditor(text: $response)
+            TextEditor(text: ($response).railTraced("TextEditor"))
                 .font(.caption.monospaced())
                 .frame(minHeight: RailSize.textEditorMinHeight)
                 .accessibilityLabel(text("response"))
                 .accessibilityIdentifier("aiCompletionResponse")
                 .disabled(isWorking)
-            Button(text("preview")) { preview() }
+            Button(text("preview")) { RailTrace.mark("Button"); preview() }
                 .disabled(isWorking || response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("aiCompletionPreview")
         } header: { Text(text("response")) }
@@ -373,6 +375,7 @@ struct JourneyCompletionView: View {
                 }
             }
             Button(text("apply")) {
+                RailTrace.mark("Button")
                 guard !allowsRawImport || rawDraft == nil || rawWasConfirmed else { return }
                 onApply(reviewed)
                 dismiss()
@@ -392,13 +395,14 @@ struct JourneyCompletionView: View {
                 LabeledContent(text("account"), value: auth.accountLabel ?? "ChatGPT")
                 if let plan = auth.planLabel { LabeledContent(text("plan"), value: plan) }
                 if !models.isEmpty {
-                    Picker(text("model"), selection: $selectedModel) {
+                    Picker(text("model"), selection: ($selectedModel).railTraced("Picker")) {
                         ForEach(models) { model in Text(model.displayName).tag(model.id) }
                     }.disabled(isWorking)
                 }
-                Button(text("refreshModels")) { run { try await loadModels() } }
+                Button(text("refreshModels")) { RailTrace.mark("Button"); run { try await loadModels() } }
                     .disabled(isWorking)
                 Button {
+                    RailTrace.mark("Button")
                     run {
                         let requestPrompt = try makePrompt()
                         let requestRevision = inputRevision
@@ -413,11 +417,13 @@ struct JourneyCompletionView: View {
                     .disabled(isWorking || prompt.isEmpty || !models.contains { $0.id == selectedModel })
                     .accessibilityIdentifier("aiSubscriptionComplete")
                 Button(text("signOut"), role: .destructive) {
+                    RailTrace.mark("Button")
                     do { try auth.signOut(); models = []; selectedModel = "" }
                     catch { failure = error.localizedDescription }
                 }.disabled(isWorking)
             } else {
                 Button(text("signIn")) {
+                    RailTrace.mark("Button")
                     run {
                         ownsLogin = true
                         defer { ownsLogin = false }
@@ -432,7 +438,7 @@ struct JourneyCompletionView: View {
                 Text(code).font(.title2.monospaced()).textSelection(.enabled)
                     .accessibilityIdentifier("aiSubscriptionCode")
                 Text(text("deviceInstructions")).railText(.secondary)
-                Button(text("authorize")) { openURL(auth.loginURL) }
+                Button(text("authorize")) { RailTrace.mark("Button"); openURL(auth.loginURL) }
             }
             if isWorking {
                 HStack {
@@ -440,6 +446,7 @@ struct JourneyCompletionView: View {
                     Text(text(auth.isSigningIn ? "waitingLogin" : "working"))
                 }
                 Button(text("cancelRequest")) {
+                    RailTrace.mark("Button")
                     request.cancel()
                     if ownsLogin { auth.cancelLogin() }
                 }

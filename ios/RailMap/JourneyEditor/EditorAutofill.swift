@@ -103,8 +103,13 @@ extension TripDraftModel {
 
     /// The fare in whole units, with the region's currency when it has one.
     var fareText: Binding<String> {
-        readerBinding(.fare, get: { self.draft.ticket?.fare.map(String.init) ?? "" }, set: { value in
-            let fare = Int(value.filter(\.isASCIIDigit).prefix(9))
+        readerBinding(.fare, get: { self.invalidFareText ?? self.draft.ticket?.fare.map(String.init) ?? "" }, set: { value in
+            guard value.count <= 9, value.allSatisfy(\.isASCIIDigit) else {
+                self.invalidFareText = value
+                return
+            }
+            self.invalidFareText = nil
+            let fare = Int(value)
             self.updateTicket { ticket in
                 ticket.fare = fare
                 if fare == nil {

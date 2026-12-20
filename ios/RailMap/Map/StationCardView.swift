@@ -169,7 +169,7 @@ struct StationCardView: View {
                     // the same station, opened here instead of sent. Apple Maps
                     // knows what is around a station — the exits, the streets,
                     // the walk to it — and this map deliberately does not.
-                    Button(action: openInMaps) {
+                    Button(action: { [perform = openInMaps] in RailTrace.mark("Button"); perform() }) {
                         Label(
                             localization.text("ios.openInMaps", fallback: "Open in Maps"),
                             systemImage: "map")
@@ -203,7 +203,7 @@ struct StationCardView: View {
                                     onLocate: requestLineFocus)
                             } label: {
                                 StationCardLineRow(row: row)
-                            }
+                            }.railTraceTap("NavigationLink")
                             .accessibilityIdentifier("stationLine.\(row.lineID)")
                         }
                     } header: {

@@ -17,7 +17,7 @@ struct WorkspacePanelActions<ScopeFilter: View, Share: View,
         scopeFilter()
         Menu(content: destinationMenu) {
             SheetIconLabel(systemImage: "gearshape")
-        }
+        }.railTraceTap("Menu")
         .accessibilityLabel(Text(localization.text(
             "nav.utilities", fallback: "Data and settings")))
         .accessibilityIdentifier("utilityMenuButton")
@@ -34,9 +34,9 @@ struct WorkspaceUtilityMenuItems: View {
     let onOpenSettings: () -> Void
 
     var body: some View {
-        Button(action: onOpenData) { label(for: .data) }
+        Button(action: { [perform = onOpenData] in RailTrace.mark("Button"); perform() }) { label(for: .data) }
             .accessibilityIdentifier("utilityDataButton")
-        Button(action: onOpenSettings) { label(for: .settings) }
+        Button(action: { [perform = onOpenSettings] in RailTrace.mark("Button"); perform() }) { label(for: .settings) }
             .accessibilityIdentifier("utilitySettingsButton")
     }
 

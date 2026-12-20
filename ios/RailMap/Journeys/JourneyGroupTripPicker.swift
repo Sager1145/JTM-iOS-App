@@ -89,6 +89,7 @@ struct JourneyGroupTripPicker<Results: View>: View {
             if editing {
                 HStack {
                     Button(text("reset")) {
+                        RailTrace.mark("Button")
                         filter = Filter()
                         bounds = .init()
                         query = ""
@@ -98,6 +99,7 @@ struct JourneyGroupTripPicker<Results: View>: View {
                     .accessibilityIdentifier("groupFilterReset")
                     Spacer()
                     Button {
+                        RailTrace.mark("Button")
                         stationFocus = false
                         savedFilter = filter
                         savedBounds = bounds
@@ -122,6 +124,7 @@ struct JourneyGroupTripPicker<Results: View>: View {
                 HStack(spacing: 0) {
                     JourneySearchField(query: $query, isFocused: $searchFocus)
                     Button {
+                        RailTrace.mark("Button")
                         searchFocus = false
                         filter = savedFilter
                         bounds = savedBounds
@@ -255,6 +258,7 @@ struct JourneyGroupTripPicker<Results: View>: View {
                 Label(text(key), systemImage: symbol).font(.subheadline.weight(.semibold))
                 Spacer()
                 Button(text("reset")) {
+                    RailTrace.mark("Button")
                     first.wrappedValue = ""
                     last.wrappedValue = ""
                 }
@@ -278,7 +282,7 @@ struct JourneyGroupTripPicker<Results: View>: View {
         return VStack(alignment: .leading, spacing: RailSpacing.s4) {
             Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
             HStack(spacing: 0) {
-                TextField(date ? "YYYY-MM-DD" : "HH:mm", text: value)
+                TextField(date ? "YYYY-MM-DD" : "HH:mm", text: (value).railTraced("TextField"))
                     .keyboardType(.numbersAndPunctuation)
                     .autocorrectionDisabled()
                     .textFieldStyle(.plain)
@@ -288,26 +292,27 @@ struct JourneyGroupTripPicker<Results: View>: View {
                     .accessibilityLabel(label)
                     .accessibilityIdentifier(id)
                     .onSubmit {
+                        RailTrace.mark("onSubmit")
                         if let canonical = Filter.Bounds.formatted(value.wrappedValue, date: date) {
                             value.wrappedValue = canonical
                         }
                     }
                 Menu {
-                    Button(text("any")) { value.wrappedValue = "" }
+                    Button(text("any")) { RailTrace.mark("Button"); value.wrappedValue = "" }
                     ForEach(options) { section in
                         if options.count == 1 {
                             optionRows(section, value: value)
                         } else {
                             Menu(date ? section.id : section.id + ":00") {
                                 optionRows(section, value: value)
-                            }
+                            }.railTraceTap("Menu")
                         }
                     }
                 } label: {
                     Image(systemName: "chevron.down")
                         .frame(width: RailSize.touch, height: RailSize.touch)
                         .contentShape(Rectangle())
-                }
+                }.railTraceTap("Menu")
                 .menuStyle(.button)
                 .jtmPlainAction()
                 .accessibilityLabel(label)
@@ -322,7 +327,7 @@ struct JourneyGroupTripPicker<Results: View>: View {
 
     private func optionRows(_ section: RecordedOptions, value: Binding<String>) -> some View {
         ForEach(section.values, id: \.self) { item in
-            Button { value.wrappedValue = item } label: {
+            Button { RailTrace.mark("Button"); value.wrappedValue = item } label: {
                 if value.wrappedValue == item { Label(item, systemImage: "checkmark") }
                 else { Text(verbatim: item) }
             }
@@ -333,7 +338,7 @@ struct JourneyGroupTripPicker<Results: View>: View {
         HStack {
             Text(text(key)).fixedSize(horizontal: true, vertical: false)
             Spacer()
-            Picker(text(key), selection: value) {
+            Picker(text(key), selection: (value).railTraced("Picker")) {
                 Text(text("any")).tag(String?.none)
                 ForEach(options, id: \.self) { option in Text(verbatim: option).tag(Optional(option)) }
             }

@@ -12,7 +12,7 @@ struct RailDebugPanel: View {
                 Text("RailMap").font(.headline)
                 Text("DEBUG").font(.caption2.monospaced().bold()).foregroundStyle(green)
                 Spacer()
-                Button { controller.setExpanded(false) } label: {
+                Button { RailTrace.mark("Button"); controller.setExpanded(false) } label: {
                     Image(systemName: "chevron.down").railMinimumTouchTarget()
                 }
                 .accessibilityLabel("Collapse")
@@ -20,7 +20,7 @@ struct RailDebugPanel: View {
             }
             StorageBanner()
             LiveReadout(sampler: controller.sampler)
-            JTMSegments("Page", selection: $controller.page, choices: DevToolsController.Page.allCases) {
+            JTMSegments("Page", selection: ($controller.page).railTraced("JTMSegments"), choices: DevToolsController.Page.allCases) {
                 $0 == .state ? "Modes" : $0.rawValue
             }
             Group {
@@ -73,7 +73,7 @@ private struct PanelCommands: View {
     var body: some View {
         if advanced {
             VStack {
-                Button("Back to menu triggers") { advanced = false }
+                Button("Back to menu triggers") { RailTrace.mark("Button"); advanced = false }
                 TriggersPage(controller: controller)
             }
         } else {
@@ -81,15 +81,16 @@ private struct PanelCommands: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(PanelInspector.shared.state).font(.body.monospaced())
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                        Button("Test warning") { RailEvents.record(.debug, "test warning", .warning) }
-                        Button("Test error") { RailEvents.record(.debug, "test error", .error) }
+                        Button("Test warning") { RailTrace.mark("Button"); RailEvents.record(.debug, "test warning", .warning) }
+                        Button("Test error") { RailTrace.mark("Button"); RailEvents.record(.debug, "test error", .error) }
                         ForEach(PanelInspector.Action.allCases, id: \.self) { action in
                             Button {
+                                RailTrace.mark("Button")
                                 NotificationCenter.default.post(name: PanelInspector.command, object: action)
                             } label: { Text(action.rawValue) }
                         }
                     }.buttonStyle(TriggerStyle())
-                    Button("More developer actions…") { advanced = true }
+                    Button("More developer actions…") { RailTrace.mark("Button"); advanced = true }
                 }
             }
         }
@@ -113,21 +114,21 @@ private struct PanelModes: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(inspector.state).font(.body.monospaced())
             if details {
-                Button("Back to modes") { details = false }
+                Button("Back to modes") { RailTrace.mark("Button"); details = false }
                 StatePage()
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Toggle("Trip row bounds", isOn: $inspector.layout)
-                        Toggle("Control hit boxes", isOn: $inspector.hitBoxes)
+                        Toggle("Trip row bounds", isOn: ($inspector.layout).railTraced("Toggle"))
+                        Toggle("Control hit boxes", isOn: ($inspector.hitBoxes).railTraced("Toggle"))
                         Text("Trip spring speed")
-                        JTMSegments("Speed", selection: $inspector.speed, choices: [0.25, 0.5, 1, 2]) {
+                        JTMSegments("Speed", selection: ($inspector.speed).railTraced("JTMSegments"), choices: [0.25, 0.5, 1, 2]) {
                             String(format: "%g×", $0)
                         }
                         HStack {
-                            Button("Inspect app state") { details = true }
+                            Button("Inspect app state") { RailTrace.mark("Button"); details = true }
                             Spacer()
-                            Button("Reset modes") { inspector.reset() }
+                            Button("Reset modes") { RailTrace.mark("Button"); inspector.reset() }
                         }.buttonStyle(.bordered)
                     }
                 }
@@ -157,25 +158,25 @@ private struct EventConsole: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Menu {
-                    Picker("Area", selection: $area) {
+                    Picker("Area", selection: ($area).railTraced("Picker")) {
                         Text("All areas").tag(nil as RailEvents.Area?)
                         ForEach(RailEvents.Area.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                     }
                 } label: {
                     Label(area?.rawValue ?? "Area", systemImage: "line.3.horizontal.decrease")
-                }.accessibilityIdentifier("debugArea")
+                }.railTraceTap("Menu").accessibilityIdentifier("debugArea")
                 Menu {
-                    Picker("Level", selection: $level) {
+                    Picker("Level", selection: ($level).railTraced("Picker")) {
                         Text("All levels").tag(nil as RailEvents.Level?)
                         ForEach(RailEvents.Level.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                     }
                 } label: {
                     Label(level?.rawValue ?? "Level", systemImage: "chevron.down")
-                }.accessibilityIdentifier("debugLevel")
+                }.railTraceTap("Menu").accessibilityIdentifier("debugLevel")
                 Spacer(minLength: 0)
-                ShareLink(item: export(entries)) { Image(systemName: "square.and.arrow.up") }
+                ShareLink(item: export(entries)) { Image(systemName: "square.and.arrow.up") }.railTraceTap("ShareLink")
                     .accessibilityLabel("Export JSON")
-                Button { RailEvents.shared.clear() } label: { Image(systemName: "trash") }
+                Button { RailTrace.mark("Button"); RailEvents.shared.clear() } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Clear console")
             }.buttonStyle(.bordered).lineLimit(1).minimumScaleFactor(0.72)
             ScrollView {

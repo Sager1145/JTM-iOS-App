@@ -95,6 +95,7 @@ struct RideDetailView: View {
                 if offersNotes, let tripNoteFlow {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(localization.text("ios.tripNotes.add"), systemImage: "exclamationmark.bubble") {
+                            RailTrace.mark("Button")
                             tripNoteFlow.beginAdd(train: train)
                         }
                         .accessibilityIdentifier("tripNotesAdd")
@@ -103,6 +104,7 @@ struct RideDetailView: View {
                 if onSave != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(localization.text("ios.edit", fallback: "Edit"), systemImage: "pencil") {
+                            RailTrace.mark("Button")
                             beginEdit()
                         }
                         .accessibilityIdentifier("rideDetailEdit")
@@ -500,7 +502,7 @@ struct RideDetailContent: View {
     /// once ``TraversedLineDetector`` lands.
     private var identityDetailText: String {
         let route = pendingConfirmationIDs.contains(train.id) ? "" : routeSummary
-        return [train.trainType.flatMap { $0.isEmpty ? nil : $0 },
+        return [localization.journeyDisplayTrain(train).trainType.flatMap { $0.isEmpty ? nil : $0 },
                 route.isEmpty ? nil : route]
             .compactMap { $0 }
             .joined(separator: " · ")
@@ -653,10 +655,10 @@ struct RideDetailContent: View {
         return LazyVStack(alignment: .leading, spacing: 0) {
             Text(localization.countryText("sec.stops", fallback: "Stops"))
                 .railText(.cardTitle)
-            Toggle(localization.text("ios.detail.autoPasses"), isOn: Binding(
+            Toggle(localization.text("ios.detail.autoPasses"), isOn: (Binding(
                 get: { enabled },
                 set: { expansionRequest = $0 ? request : nil }
-            ))
+            )).railTraced("Toggle"))
             .disabled(train.requiresRouteConfirmation || pendingConfirmationIDs.contains(train.id))
             .accessibilityIdentifier("rideDetailAutoPasses")
             .task(id: enabled ? request : nil) {
@@ -1020,7 +1022,7 @@ struct RideDetailContent: View {
                 .railText(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let enable {
-                Button(localization.text(action)) { enable(true) }
+                Button(localization.text(action)) { RailTrace.mark("Button"); enable(true) }
                     .modifier(DetailActionSizing(prominent: true, visualHeight: actionButtonHeight))
             }
         }
@@ -1068,7 +1070,7 @@ struct RideDetailContent: View {
                     localization.countryText("field.company", fallback: "Operator"),
                     value: (result ?? seed)?.company ?? JourneyBranding.companyText(company))
             }
-            if let type = train.trainType, !type.isEmpty {
+            if let type = localization.journeyDisplayTrain(train).trainType, !type.isEmpty {
                 LabeledContent(
                     localization.countryText("field.trainType", fallback: "Train type"), value: type)
             }
@@ -1097,6 +1099,7 @@ struct RideDetailContent: View {
                     localization.text("ios.detail.markNotRidden"),
                     systemImage: "circle.dashed"
                 ) {
+                    RailTrace.mark("Button")
                     onSetRidden(false)
                 }
                 .modifier(DetailActionSizing(visualHeight: actionButtonHeight))
@@ -1113,6 +1116,7 @@ struct RideDetailContent: View {
             // one control on one screen is two answers to one question.
             if let onSetVisible, train.visible != false {
                 Button(localization.text("ios.detail.hideFromMap"), systemImage: "eye.slash") {
+                    RailTrace.mark("Button")
                     onSetVisible(false)
                 }
                 .accessibilityIdentifier("rideDetailHide")
@@ -1366,6 +1370,7 @@ private struct RideRouteStateCard: View {
             // spec names.
             if needsHumanFix, let onEditStops {
                 Button(localization.text("ios.route.editStops"), systemImage: "list.bullet") {
+                    RailTrace.mark("Button")
                     onEditStops()
                 }
                 .buttonStyle(.railPrimary(fillsWidth: true))
@@ -1374,7 +1379,7 @@ private struct RideRouteStateCard: View {
                 let button = Button(
                     localization.countryText("btn.rebuildRoute", fallback: "Rebuild route"),
                     systemImage: "arrow.trianglehead.2.clockwise.rotate.90",
-                    action: onRebuild
+                    action: { [perform = onRebuild] in RailTrace.mark("Button"); perform() }
                 )
                 .disabled(isBusy)
                 // §3.1: exactly one filled button on a surface. When the stops
@@ -1452,8 +1457,14 @@ private struct RideRouteStateCard: View {
             // §13.3 line two — what it affected. A load failure carries its own
             // message; the ordinary "no path fits the constraints" case is said
             // in the catalog's words, which both apps already share.
-            reason
-                ?? (localization.text(
+            reason.map { message in
+                guard let separator = message.firstIndex(of: ":"),
+                      ["unmappedStation", "unresolvedStation"].contains(String(message[..<separator])) else {
+                    return message
+                }
+                let station = String(message[message.index(after: separator)...])
+                return localization.text("ios.route.stationNotMatched", params: ["station": .string(station)])
+            } ?? (localization.text(
                     "ios.route.unavailableDetail", params: ["expected": .number(Double(expected))])
                     + "\n"
                     + localization.countryText("status.routeNoPath", fallback: ""))

@@ -30,9 +30,9 @@ struct AddDateAlert: ViewModifier {
                 localization.countryText("ios.journey.addDateTitle", fallback: "Add a date"),
                 isPresented: $isPresented
             ) {
-                TextField("YYYY-MM-DD", text: $draft)
-                Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) {}
-                Button(localization.countryText("btn.add", fallback: "Add")) { add(draft) }
+                TextField("YYYY-MM-DD", text: ($draft).railTraced("TextField"))
+                Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) { RailTrace.mark("Button") }
+                Button(localization.countryText("btn.add", fallback: "Add")) { RailTrace.mark("Button"); add(draft) }
                     // The same test `ManualDates.add` applies, asked early so
                     // the button is dim rather than silent. Duplicated on
                     // purpose: a disabled control and a refused action are two

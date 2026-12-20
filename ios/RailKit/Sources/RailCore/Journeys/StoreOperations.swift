@@ -148,7 +148,7 @@ public enum StoreOperations {
 
     /// `duplicateTrain` — a deep copy under a fresh id, appended and selected.
     @discardableResult
-    public static func duplicateTrain(_ trainID: String?, in workspace: inout Workspace)
+    public static func duplicateTrain(_ trainID: String?, in workspace: inout Workspace, preserveService: Bool = false)
         -> MutationResult?
     {
         guard let train = train(withID: trainID, in: workspace) else { return nil }
@@ -158,7 +158,9 @@ public enum StoreOperations {
         copy.id = uniqueID("\(train.id)-copy", in: workspace)
         // `${train.number || "Train"} Copy` — an empty number produces the
         // literal "Train Copy".
-        copy.number = "\(train.number.isEmpty ? "Train" : train.number) Copy"
+        if !preserveService {
+            copy.number = "\(train.number.isEmpty ? "Train" : train.number) Copy"
+        }
         workspace.store.trains.append(copy)
         workspace.selectedTrainID = copy.id
         workspace.focusedTrainID = copy.id

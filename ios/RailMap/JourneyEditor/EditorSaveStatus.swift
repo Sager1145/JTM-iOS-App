@@ -10,6 +10,7 @@ enum EditorSaveBlocker: Equatable {
     case invalidOrder
     case repairing
     case regionConflict
+    case invalidFare
     case groupName
     case timetableStops
     case times
@@ -31,6 +32,7 @@ enum EditorSaveBlocker: Equatable {
         case .invalidOrder: "ios.newTrip.invalidOrder"
         case .repairing: "ios.newTrip.blocker.repairing"
         case .regionConflict: "ios.newTrip.blocker.regionConflict"
+        case .invalidFare: "ios.newTrip.blocker.invalidFare"
         case .groupName: "ios.newTrip.blocker.groupName"
         case .timetableStops: "ios.newTrip.blocker.timetableStops"
         case .times: "ios.newTrip.blocker.times"
@@ -50,6 +52,7 @@ enum EditorSaveBlocker: Equatable {
         case .chooseOrigin, .regionConflict, .chooseDestination: .origin
         case .dateRequired, .departureRequired, .arrivalRequired, .times: .time
         case .typeRequired, .serviceRequired, .mismatch, .checking: .service
+        case .invalidFare: .ticket
         case .groupName: .details
         case .repairing, .timetableStops, .noRoute, .findingRoute, .chooseRoute: .route
         }
@@ -99,6 +102,7 @@ extension TripDraftModel {
 
     /// One gate for the toolbar, keyboard shortcut and persistence.
     var saveBlocker: EditorSaveBlocker? {
+        if invalidFareText != nil { return .invalidFare }
         if draft.journeyGroups.contains(where: { $0.name.isEmpty }) { return .groupName }
         if repair.isRunning { return .repairing }
         if !regionConflicts.isEmpty { return .regionConflict }
@@ -144,7 +148,7 @@ struct EditorSaveStatusRow: View, JourneyEditorLabelling {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if let anchor {
-                    Button { jump(anchor) } label: {
+                    Button { RailTrace.mark("Button"); jump(anchor) } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             if !model.saveIssues.isEmpty {
                                 ForEach(model.saveIssues) { issue in
@@ -171,7 +175,7 @@ struct EditorSaveStatusRow: View, JourneyEditorLabelling {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("newTripReady")
                 }
-                Button { showsSections.toggle() } label: {
+                Button { RailTrace.mark("Button"); showsSections.toggle() } label: {
                     SheetIconLabel(systemImage: showsSections ? "chevron.up" : "list.bullet")
                         .railSymbolChange()
                 }
@@ -191,7 +195,7 @@ struct EditorSaveStatusRow: View, JourneyEditorLabelling {
                             link(.route, "route", "Route")
                         }
                         if model.showsRecordRoute && !model.draft.stops.isEmpty {
-                            Button(localization.text("sec.stops")) { jump(.stops) }
+                            Button(localization.text("sec.stops")) { RailTrace.mark("Button"); jump(.stops) }
                                 .buttonStyle(.railSecondary)
                         }
                         link(.status, "rideSettings", "Trip settings")
@@ -210,7 +214,7 @@ struct EditorSaveStatusRow: View, JourneyEditorLabelling {
     }
 
     private func link(_ anchor: EditorAnchor, _ key: String, _ fallback: String) -> some View {
-        Button(text(key, fallback: fallback)) { jump(anchor) }
+        Button(text(key, fallback: fallback)) { RailTrace.mark("Button"); jump(anchor) }
             .buttonStyle(.railSecondary)
             .accessibilityIdentifier(anchor.rawValue + "Jump")
     }

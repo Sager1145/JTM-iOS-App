@@ -290,11 +290,13 @@ public final class MetalRailRenderer {
             sprites.encode(labels, encoder: encoder, drawableSizePx: drawableSizePx,
                            pool: bufferPool, passIndex: passIndex, completedPass: donePass)
         }
-        let focused = scene.trips?.hasSelection == true
+        // Network names sit behind a selection. Trip-only names stay on
+        // top of the tracks and must not trigger the network dimming pass.
+        let focused = scene.trips?.hasSelection == true && frame != nil
         if !covered {
             if focused { drawLabels() }
             tripLayer.encode(scene.trips, camera: camera, encoder: encoder, drawableSizePx: drawableSizePx,
-                             hasNetwork: frame != nil || !labels.isEmpty)
+                             hasNetwork: frame != nil)
         }
         outgoing?.draw(on: encoder, pipeline: zoomPipeline, camera: camera, weight: weight)
         if !focused && !replay { drawLabels() }

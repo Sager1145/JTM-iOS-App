@@ -35,7 +35,7 @@ struct LineServiceCatalogView: View {
                                     } ?? (text("reviewed") + " " + kind.observedOn))
                                         .font(.caption2).foregroundStyle(.secondary)
                                 }
-                            }
+                            }.railTraceTap("Link")
                         }
                     }
                     if let date = serviceDate {
@@ -51,7 +51,7 @@ struct LineServiceCatalogView: View {
                                 }
                                 Text(text("timetableNote")).railText(.tertiary)
                                 if let url = URL(string: trip.sourceURL) {
-                                    Link(text("timetable"), destination: url)
+                                    Link(text("timetable"), destination: url).railTraceTap("Link")
                                 }
                             }
                         }
@@ -101,7 +101,7 @@ struct LocalLineServicesSection: View {
             if let catalog {
                 if !kinds.isEmpty {
                     Picker(localization.countryText("field.trainType", fallback: "Train type"),
-                        selection: $trainType) {
+                        selection: ($trainType).railTraced("Picker")) {
                         if !kinds.contains(where: { $0.trainType == trainType }) {
                             Text(trainType.isEmpty ? text("choose") : trainType).tag(trainType)
                         }
@@ -116,7 +116,7 @@ struct LocalLineServicesSection: View {
                 }
                 NavigationLink {
                     LocalLineServiceBrowser(package: package, catalog: catalog)
-                } label: { Text(text("types")) }
+                } label: { Text(text("types")) }.railTraceTap("NavigationLink")
                 .accessibilityIdentifier("rideEditorLineServiceDatabase")
             } else if failed {
                 Text(text("unknown")).foregroundStyle(.secondary)
@@ -171,7 +171,7 @@ private struct LocalLineServiceBrowser: View {
                             .railText(.tertiary)
                     }
                 }
-            }
+            }.railTraceTap("NavigationLink")
         }
         .navigationTitle(localization.text("ios.localFill.types"))
         .railInlineNavigation()

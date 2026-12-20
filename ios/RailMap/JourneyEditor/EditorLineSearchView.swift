@@ -269,6 +269,7 @@ struct EditorLineSearchView: View {
         let selected = selectedIDs.contains(lineID)
         let operatorName = line.operatorIDs.compactMap { operatorNameByID[$0] }.first { !$0.isEmpty }
         return Button {
+            RailTrace.mark("Button")
             if selected { selectedIDs.remove(lineID) } else { selectedIDs.insert(lineID) }
             refreshSelection()
             userEdited = true

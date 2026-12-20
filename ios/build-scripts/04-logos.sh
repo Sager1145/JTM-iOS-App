@@ -57,6 +57,11 @@ for family in logos line-logos operator-logos service-logos; do
     /usr/bin/ditto "$source" "$target_dir/rail/$family"
 done
 
+# A standalone web checkout also contains Korean badges. The four native
+# regions do not ship those assets. Validate the exact set copied below.
+rm -f "$target_dir/rail/line-logos"/kr-*.svg \
+    "$target_dir/rail/operator-logos/korail.svg" "$target_dir/rail/operator-logos/sr.svg"
+
 # …and the PNG companions for the 95 of those files that are SVG.
 #
 # ImageIO ships no SVG decoder on iOS. macOS has one — which is why this went
@@ -82,7 +87,7 @@ fi
 svg_list_file=$(mktemp)
 png_list_file=$(mktemp)
 trap 'rm -f "$svg_list_file" "$png_list_file"' EXIT
-(cd "$source_dir" && find logos line-logos operator-logos -name '*.svg' 2>/dev/null) | sed 's/\.svg$//' | sort >"$svg_list_file"
+(cd "$target_dir/rail" && find logos line-logos operator-logos -name '*.svg' 2>/dev/null) | sed 's/\.svg$//' | sort >"$svg_list_file"
 (cd "$raster" && find logos line-logos operator-logos -name '*.svg.png' 2>/dev/null) | sed 's/\.svg\.png$//' | sort >"$png_list_file"
 badge_mismatch=$(comm -3 "$svg_list_file" "$png_list_file")
 rm -f "$svg_list_file" "$png_list_file"

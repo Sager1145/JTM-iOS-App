@@ -32,7 +32,9 @@ extension JourneyEditorLabelling {
     func missingText(_ missing: MissingTripDetails) -> String {
         var parts: [String] = []
         if missing.vehicleType { parts.append(localization.text("ios.editor.vehicleType")) }
-        if missing.platformCount > 0 {
+        if missing.platformCount == 1 && localization.language == .en {
+            parts.append(text("missingOnePlatform", fallback: "1 platform"))
+        } else if missing.platformCount > 0 {
             parts.append(text("missingPlatforms", fallback: "{count} platforms",
                               ["count": .string(String(missing.platformCount))]))
         }

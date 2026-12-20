@@ -23,6 +23,7 @@ struct RailWorkspaceView: View {
     @Bindable var store: RailNetworkStore
     @Bindable var itineraries: ItineraryStore
     @Bindable var library: RideLibrary
+    @Environment(\.undoManager) private var undoManager
     @Bindable var riddenRoutes: RiddenRouteStore
     @Bindable var controller: RailMapController
     /// §5.3's numbers, computed once for the whole app.
@@ -180,6 +181,12 @@ struct RailWorkspaceView: View {
     #endif
     /// A panel popup shows a surface of its own; the workspace Esc stands down.
     @State private var panelNestedSurface = false
+    @State private var tripActionHeight: CGFloat?
+    @State private var tripHeaderHeight: CGFloat = 0
+    private var tripMinimum: CGFloat? {
+        guard case .detail = panelSheet, journeyEditor == nil else { return nil }
+        return tripActionHeight
+    }
 
     /// The live shape of the menu panel — see ``PanelMorph``. Shared by both
     /// compositions so `PanelHeader`, `RideCard` and `WorkspacePanelPage` read
@@ -285,6 +292,9 @@ struct RailWorkspaceView: View {
                 if tabSelection != shown { tabSelection = shown }
             }
             .onChange(of: showsGroups) { _, showing in
+                #if DEBUG
+                RailTrace.record("groups", showing ? "open" : "close")
+                #endif
                 if !showing { groupPage = .library }
             }
             .onChange(of: groupPage) { _, _ in
@@ -349,6 +359,7 @@ struct RailWorkspaceView: View {
                 // `sheet` non-nil: the system dismissal callback cleans up then.
                 if previous != nil, current == nil, sheet == nil { sheetDidDismiss() }
                 panelNestedSurface = false
+                if current == nil { tripActionHeight = nil }
                 if previous == nil, current != nil {
                     // The hidden search field must not keep taking keystrokes.
                     searchFocused = false
@@ -384,15 +395,22 @@ struct RailWorkspaceView: View {
         .environment(riddenRoutes)
         .environment(\.openShare, OpenShareAction { AnyView(shareComposer($0)) })
         .focusedSceneValue(\.railCommandBridge, railCommands)
-        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        #if DEBUG
         .onChange(of: debugPanelState, initial: true) { _, state in
+            #if os(iOS) && !targetEnvironment(macCatalyst)
             PanelInspector.shared.state = state
+            #endif
             RailEvents.record(.navigation, state)
         }
         .onChange(of: sheet?.id) { previous, current in
             if previous != nil { RailEvents.record(.menu, "closed") }
             if current != nil { RailEvents.record(.menu, "presented") }
         }
+        .onChange(of: addTripMenuPresented) { _, active in
+            RailTrace.record("addMenu", active ? "open" : "close")
+        }
+        #endif
+        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
         .onReceive(NotificationCenter.default.publisher(for: PanelInspector.command)) { note in
             if let action = note.object as? PanelInspector.Action { debugAction(action) }
         }
@@ -441,8 +459,13 @@ struct RailWorkspaceView: View {
             if !enabled { controller.cancelAutoFocus() }
         }
         .task(id: journeySearchRequest) {
-            await journeySearch.search(journeySearchRequest,
-                alsoNamed: localization.localizedStationNames(of:))
+            let request = journeySearchRequest
+            await journeySearch.search(request, alsoNamed: localization.localizedStationNames(of:))
+            if !Task.isCancelled, !request.query.isEmpty, request == journeySearchRequest,
+               journeySearch.days.count == 1, let matches = journeySearch.days.first?.trains,
+               matches.count == 1, let match = matches.first, journeyEditor == nil, sheet == nil {
+                controller.requestAutoFocus(.journey(match.id), enabled: autoFocusZoom)
+            }
         }
         .task { manualDates.load() }
 #if DEBUG
@@ -755,8 +778,21 @@ struct RailWorkspaceView: View {
             onDelete: { train in
                 // The confirmation was accepted before PresentationHost's
                 // delay; the store decides now whether the delete happens.
+                guard let records = itineraries.store?.trains,
+                      let index = records.firstIndex(where: { $0.id == train.id }) else { return }
+                let deleted = records[index]
                 let commit = itineraries.delete(train.id)
                 guard commit.outcome, let save = commit.save else { return }
+                undoManager?.registerUndo(withTarget: itineraries) { [weak library] store in
+                    guard let library else { return }
+                    let restored = store.restoreDeleted(deleted, at: index, in: library)
+                    if let write = restored.save {
+                        Task { @MainActor in
+                            let result = await write.value
+                            if !result.saved, dialog == nil { dialog = .saveFailed(result.error) }
+                        }
+                    }
+                }
                 signal(.deleted)
                 Task {
                     let result = await save.value
@@ -874,13 +910,18 @@ struct RailWorkspaceView: View {
         return tappedTrip
     }
 
-    #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+    #if DEBUG
     private var debugPanelState: String {
-        let menu = sheet?.id.split(separator: ":").first.map(String.init) ?? "list"
+        let menu: String
+        if case .utility(let destination) = sheet { menu = destination.rawValue }
+        else { menu = sheet?.id.split(separator: ":").first.map(String.init) ?? "list" }
         let page = journeyEditor == nil ? menu : "editor"
         return "\(tabSelection) · \(stageSelection) · \(page)"
     }
 
+    #endif
+
+    #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
     private func debugAction(_ action: PanelInspector.Action) {
         guard journeyEditor == nil, dialog == nil, !panelNestedSurface, !addTripMenuPresented else {
             RailEvents.record(.debug, "dismiss active form first", .warning)
@@ -919,18 +960,38 @@ struct RailWorkspaceView: View {
     }
     #endif
     private func closeSurface(_ presented: WorkspaceSheet) {
-        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        #if DEBUG
         RailEvents.record(.menu, "dismiss requested")
         #endif
         guard sheet?.id == presented.id else { return }
         guard let motion = tripMotion(for: panelSheet) else {
-            sheet = nil
+            if case .detail = panelSheet {
+                withAnimation(reduceMotion ? RailMotion.crossfade : RailMotion.cardReturn) { sheet = nil }
+            } else {
+                sheet = nil
+            }
             return
         }
-        motion.close {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // Restoring the list detent moves the source row underneath the
+        // spring. Slide the lowered card out as a unit instead of targeting
+        // a snapshot that becomes stale on the first frame of the resize.
+        let slide = stageSelection != .expanded
+        #else
+        let slide = false
+        #endif
+        motion.close(slide: slide) { [weak motion] in
             // A map pick during the spring can already own a different card.
-            guard self.tappedTrip === motion, self.sheet?.id == presented.id else { return }
+            guard let motion, self.tappedTrip === motion, self.sheet?.id == presented.id else { return }
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            // Resize only after the live Trip has slid out, otherwise the
+            // native sheet reveals extra timeline rows during the exit.
+            var handoff = Transaction(animation: motion.slidingOut ? RailMotion.gesture : nil)
+            handoff.disablesAnimations = !motion.slidingOut
+            withTransaction(handoff) { self.sheet = nil }
+            #else
             self.sheet = nil
+            #endif
         }
     }
 
@@ -949,7 +1010,7 @@ struct RailWorkspaceView: View {
             case .detail(let id):
                 WorkspaceJourneyMenu(
                     trainID: id, itineraries: itineraries, library: library, controller: controller,
-                    host: host, onClose: {
+                    host: host, panelAtMinimum: stageSelection != .expanded, onClose: {
                         #if os(iOS) && !targetEnvironment(macCatalyst)
                         // A pending save may rename the train before persistence answers.
                         guard journeyEditor == nil else { return }
@@ -967,13 +1028,12 @@ struct RailWorkspaceView: View {
                     onPrimary: { action, train in
                         #if os(iOS) && !targetEnvironment(macCatalyst)
                         if action == .locate, host == .panel, renderedLayoutMode == .compactOverlay {
-                            stageSelection = .compact
+                            stageSelection = .medium
                         }
                         #endif
                         // System sheets report their own map obstruction.
                         if action == .locate, host == .systemSheet {
                             stageSelection = .compact
-                            controller.journeyMenuBottomObstruction = WorkspaceMenuMetrics.journeyCompactHeight
                         }
                         perform(action, on: train)
                     },
@@ -1033,7 +1093,7 @@ struct RailWorkspaceView: View {
                         editing: editing)
                 }
             case .utility(let destination):
-                UtilityDestinationView(destination: destination, itineraries: itineraries,
+                UtilityDestinationView(destination: destination, workspaceScheme: colorScheme, itineraries: itineraries,
                     library: library, appearance: $appearance, network: store, controller: controller)
             }
         }
@@ -1094,7 +1154,7 @@ struct RailWorkspaceView: View {
             screenHeight: geometry.size.height,
             // The tab bar's band does not scale; the title row over it does.
             compactRow: BottomChromeMetrics.compactTabBand + compactHeaderRows,
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize, tripMinimum: tripMinimum)
     }
 
     /// The bound detent, derived from the stage rather than stored.
@@ -1151,6 +1211,8 @@ struct RailWorkspaceView: View {
             }
             #if os(iOS) && !targetEnvironment(macCatalyst)
             .environment(\.railTabsCovered, panelSheet != nil)
+            .environment(\.tripCoversTabs, panelSheet?.surfaceKind == .tripCard
+                         && (tripMotion(for: panelSheet)?.phase ?? .expanded) == .expanded)
             #endif
             .modifier(TripListLayer(isTop: panelSheet == nil, motion: tripMotion(for: panelSheet)))
             .railLevel(.content)
@@ -1160,23 +1222,37 @@ struct RailWorkspaceView: View {
                         if let motion = tripMotion(for: panelSheet) {
                             ExpandingTripCard(motion: motion, dismiss: {
                                 if !panelNestedSurface { closeSurface(panelSheet) }
-                            }, canDrag: !panelNestedSurface && !editingCard) { presentedSheet(panelSheet) }
+                            }) { presentedSheet(panelSheet) }
                         } else {
                             ArrivingJourneyCard(reduceMotion: reduceMotion) { presentedSheet(panelSheet) }
+                                .transition(reduceMotion || panelSheet.surfaceKind != .tripCard
+                                    ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                         }
                     }
                     .id(panelSheet.id)
+                    .onPreferenceChange(TripHeaderHeightKey.self) { height in
+                        if case .detail = panelSheet, height > 0 { tripHeaderHeight = height }
+                    }
+                    .onPreferenceChange(TripActionHeightKey.self) { height in
+                        // The slide translates the viewport by up to 96 pt.
+                        // That motion must never enlarge the resting detent.
+                        if case .detail = panelSheet, height > 0,
+                           tripMotion(for: panelSheet)?.slidingOut != true {
+                            tripActionHeight = height
+                        }
+                    }
                     .onPreferenceChange(PanelNestedSurfaceKey.self) { panelNestedSurface = $0 }
-                    // Esc closes the panel's card, as it does a sheet. It
-                    // stands down over a nested surface (details, a note,
+                    // Trips reserve dismissal for X. Other cards answer Esc and
+                    // stand down over a nested surface (details, a note,
                     // a save), which answers Esc itself.
                     .background {
                         Button(localization.text("ios.close", fallback: "Close")) {
                             // A card with a back step steps back first.
+                            RailTrace.mark("Button")
                             if let back = panelBackStep(for: panelSheet) { back() } else { closeSurface(panelSheet) }
                         }
                         .keyboardShortcut(.cancelAction)
-                        .disabled(panelNestedSurface)
+                        .disabled(panelNestedSurface || panelSheet.surfaceKind == .tripCard)
                         .railPassThrough()
                         .opacity(0)
                         .accessibilityHidden(true)
@@ -1232,6 +1308,7 @@ struct RailWorkspaceView: View {
                 set: { if !$0 { journeySaveFailureDetail = nil } })
         ) {
             Button(localization.text("ios.done", fallback: "Done"), role: .cancel) {
+                RailTrace.mark("Button")
                 journeySaveFailureDetail = nil
             }
         } message: {
@@ -1574,6 +1651,7 @@ struct RailWorkspaceView: View {
             scopeFilter: {
                 if tab.isJourneyList {
                     Button {
+                        RailTrace.mark("Button")
                         searchFocused = false
                         if !showsGroups, stageSelection == .compact { performTogglePanel() }
                         withAnimation(RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)) {
@@ -1652,6 +1730,7 @@ struct RailWorkspaceView: View {
             }
             Section(localization.text("ios.stats.scope")) {
                 Button {
+                    RailTrace.mark("Button")
                     presentationHost.afterTeardown { statisticsScopePresented = true }
                 } label: {
                     Label(
@@ -1667,7 +1746,7 @@ struct RailWorkspaceView: View {
                 isActive: regionScope != nil || !statistics.dateSelection.isEmpty
                     || statistics.selectedJourneyGroupID != nil || tripHide.isActive,
                 badge: tripHide.activeCount)
-        }
+        }.railTraceTap("Menu")
         .popover(isPresented: $statisticsScopePresented) {
             StatisticsScopePicker(
                 statistics: statistics,
@@ -1725,7 +1804,7 @@ struct RailWorkspaceView: View {
                 systemImage: "line.3.horizontal.decrease",
                 isActive: regionScope != nil || selectedDate != Dates.allDates || tripHide.isActive,
                 badge: tripHide.activeCount)
-        }
+        }.railTraceTap("Menu")
         .accessibilityLabel(Text(localization.text("ios.journey.filter", fallback: "Filter")))
         .accessibilityValue(Text("\(regionScopeName), \(dateBucketLabel(selectedDate))"))
         .accessibilityIdentifier("journeyFilterButton")
@@ -1737,6 +1816,7 @@ struct RailWorkspaceView: View {
     private var hideTripsSection: some View {
         Section {
             Button {
+                RailTrace.mark("Button")
                 presentationHost.afterTeardown { sheet = .hideTrips }
             } label: {
                 Label(
@@ -1749,6 +1829,7 @@ struct RailWorkspaceView: View {
             .accessibilityIdentifier("tripHideMenuItem")
             if tripHide.isActive {
                 Button {
+                    RailTrace.mark("Button")
                     tripHide.showAll()
                 } label: {
                     Label(localization.text("ios.hide.showAll", fallback: "Show all"), systemImage: "eye")
@@ -1780,6 +1861,7 @@ struct RailWorkspaceView: View {
             // 全部 first, and above a divider: it is not a sixth region, it is
             // the absence of the scope the other five apply.
             Button {
+                RailTrace.mark("Button")
                 regionScope = nil
                 statisticsArea = nil
             } label: {
@@ -1793,6 +1875,7 @@ struct RailWorkspaceView: View {
                     japanAreaMenu
                 } else {
                     Button {
+                        RailTrace.mark("Button")
                         selectRegion(candidate)
                     } label: {
                         Label(
@@ -1815,6 +1898,7 @@ struct RailWorkspaceView: View {
     private var japanAreaMenu: some View {
         Menu {
             Button {
+                RailTrace.mark("Button")
                 selectStatisticsArea(nil)
             } label: {
                 Label(
@@ -1825,6 +1909,7 @@ struct RailWorkspaceView: View {
             areaButton(.hokkaido)
             Menu {
                 Button {
+                    RailTrace.mark("Button")
                     selectStatisticsArea(.honshu)
                 } label: {
                     Label(
@@ -1838,7 +1923,7 @@ struct RailWorkspaceView: View {
                     localization.text(StatisticsArea.honshu.localizationKey,
                                       fallback: StatisticsArea.honshu.fallbackName),
                     systemImage: StatisticsArea.honshu.systemImage)
-            }
+            }.railTraceTap("Menu")
             areaButton(.shikoku)
             areaButton(.kyushu)
             areaButton(.okinawa)
@@ -1846,11 +1931,11 @@ struct RailWorkspaceView: View {
             Label(
                 localization.text(Region.jp.localizationKey, fallback: Region.jp.fallbackName),
                 systemImage: regionScope == .jp ? "checkmark" : "map")
-        }
+        }.railTraceTap("Menu")
     }
 
     private func areaButton(_ area: StatisticsArea) -> some View {
-        Button { selectStatisticsArea(area) } label: {
+        Button { RailTrace.mark("Button"); selectStatisticsArea(area) } label: {
             Label(
                 localization.text(area.localizationKey, fallback: area.fallbackName),
                 systemImage: statisticsArea == area ? "checkmark" : area.systemImage)
@@ -1883,6 +1968,7 @@ struct RailWorkspaceView: View {
             let ahead = aheadIDs
             let current = shareListTrains
             Button {
+                RailTrace.mark("Button")
                 shareJourneys(current, title: shareListTitle)
             } label: {
                 Label(localization.text("ios.share.currentList"), systemImage: "list.bullet")
@@ -1892,6 +1978,7 @@ struct RailWorkspaceView: View {
                 let upcoming = localization.text("ios.tab.upcoming")
                 let history = localization.text("ios.tab.history")
                 Button {
+                    RailTrace.mark("Button")
                     shareJourneys(trains.filter { ahead.contains($0.id) }, title: upcoming)
                 } label: {
                     Label(upcoming, systemImage: "calendar")
@@ -1899,6 +1986,7 @@ struct RailWorkspaceView: View {
                 .disabled(!trains.contains { ahead.contains($0.id) })
                 .accessibilityIdentifier("shareUpcoming")
                 Button {
+                    RailTrace.mark("Button")
                     shareJourneys(trains.filter { !ahead.contains($0.id) }, title: history)
                 } label: {
                     Label(history, systemImage: "clock.arrow.circlepath")
@@ -1913,16 +2001,17 @@ struct RailWorkspaceView: View {
                 }
                 ForEach(groups) { group in
                     Button(group.name) {
+                        RailTrace.mark("Button")
                         shareJourneys(trains.filter { $0.belongs(to: group.id) }, title: group.name)
                     }
                     .accessibilityIdentifier("shareGroup-\(group.id)")
                 }
             } label: {
                 Label(localization.text("ios.journeyGroup.groups"), systemImage: "folder")
-            }
+            }.railTraceTap("Menu")
         } label: {
             SheetIconLabel(systemImage: "square.and.arrow.up")
-        }
+        }.railTraceTap("Menu")
         .accessibilityLabel(Text(localization.text("ios.share.listButton", fallback: "Share journeys")))
         .accessibilityIdentifier("journeysShareButton")
     }
@@ -1934,6 +2023,7 @@ struct RailWorkspaceView: View {
 
     private var statisticsShareButton: some View {
         Button {
+            RailTrace.mark("Button")
             openShare(ShareRequest(scope: .statistics))
         } label: {
             SheetIconLabel(systemImage: "square.and.arrow.up")
@@ -2057,12 +2147,14 @@ struct RailWorkspaceView: View {
                 .multilineTextAlignment(.center)
             HStack(spacing: RailSpacing.s12) {
                 Button {
+                    RailTrace.mark("Button")
                     perform(JourneyPresentation.PrimaryAction.add, on: nil)
                 } label: {
                     Label(localization.text("ios.addTrip.new", fallback: "New trip"), systemImage: "plus")
                 }
                 .buttonStyle(.railSecondary)
                 Button {
+                    RailTrace.mark("Button")
                     if upcoming { selection = .all }
                     else { perform(SecondaryAction.importData, on: nil) }
                 } label: {
@@ -2090,6 +2182,7 @@ struct RailWorkspaceView: View {
     /// whether a window is wide enough to dock a card at all — a local
     /// constant here could drift from the one the policy actually measured
     /// against.
+    private static let dockTabLift: CGFloat = 2
     private static let dockInset = CGFloat(WorkspaceLayoutPolicy.dockInset)
 
     /// The one wide-window composition: a full-window map with the same menu
@@ -2133,8 +2226,8 @@ struct RailWorkspaceView: View {
                 hingedCardLayout(size: size, safe: safe, expandedDisplay: expandedDisplay,
                                  tab: pageTab(tab))
             }, controls: {
-                DuoMapToolbar(controller: controller, onLayers: { sheet = .mapLayers },
-                        onInfo: { sheet = .mapInfo },
+                DuoMapToolbar(controller: controller, onLayers: { if sheet?.surfaceKind != .tripCard { sheet = .mapLayers } },
+                        onInfo: { if sheet?.surfaceKind != .tripCard { sheet = .mapInfo } },
                         isMenuHidden: sidebarMenuHidden,
                         onToggleMenu: expandedDisplay ? { sidebarMenuHidden.toggle() } : nil,
                         onSelectPage: !expandedDisplay && searchFocused ? { tab in
@@ -2454,7 +2547,7 @@ struct RailWorkspaceView: View {
         let metrics = BottomChromeMetrics(
             screenHeight: room,
             compactRow: BottomChromeMetrics.compactTabBand + compactHeaderRows,
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize, tripMinimum: tripMinimum.map { min(room, $0 + Self.dockTabLift) })
         return ZStack(alignment: .bottomLeading) {
             wideMapSurface(in: geometry, panelWidth: panelWidth)
             HStack(alignment: .top, spacing: RailSpacing.s8) {
@@ -2464,12 +2557,17 @@ struct RailWorkspaceView: View {
                     room: room,
                     metrics: metrics,
                     settledStage: metrics.available(stageSelection),
-                    morph: panelMorph)
+                    morph: panelMorph,
+                    headerDragHeight: tripHeaderHeight,
+                    headerDragTop: room - metrics.height(of: metrics.available(stageSelection)),
+                    onStageChange: tripMinimum != nil && !panelNestedSurface
+                        ? { settleDock(at: $0, metrics: metrics) } : nil)
                 dockPanelToggle(metrics: metrics)
             }
+            .frame(height: room, alignment: .bottomLeading)
+            .coordinateSpace(name: DockedCardDragSpace.container)
+            .animation(reduceMotion ? nil : RailMotion.gesture, value: metrics.tripMinimum)
             .environment(panelMorph)
-            // The adjacent toggle resizes the docked card with the app's
-            // normal spring. Its title has no custom drag behavior.
             .animation(reduceMotion ? nil : RailMotion.gesture, value: stageSelection)
                 // Inside the safe area, not clipped to it: the phone sheet
                 // reaches the same clearance from the status bar and the home
@@ -2548,7 +2646,7 @@ struct RailWorkspaceView: View {
                 // The system bar sits 2 pt closer to the card's bottom than to
                 // its sides; lifting it by that much makes all three gaps
                 // 11.5 pt.
-                .padding(.bottom, 2)
+                .padding(.bottom, Self.dockTabLift)
                 // Expose the same panel sizes to assistive technology as the
                 // adjacent toggle offers to touch and keyboard users.
                 .environment(
@@ -2580,6 +2678,7 @@ struct RailWorkspaceView: View {
             let label = dockToggleLabel(from: stage, metrics: metrics, docked: true)
             let pointsDown = dockToggleSymbol(from: stage, metrics: metrics, docked: true) == "chevron.down"
             Button {
+                RailTrace.mark("Button")
                 settleDock(at: next, metrics: metrics)
             } label: {
                 Image(systemName: pointsDown ? "chevron.down" : "chevron.up")
@@ -2690,8 +2789,12 @@ struct RailWorkspaceView: View {
         railCommands.canPresentPanels = journeyEditor == nil && sheet == nil && dialog == nil
         railCommands.newJourneyTitle = localization.text(
             "ios.newJourney", fallback: "New journey")
-        railCommands.searchTitle = localization.countryText(
-            "sec.search", fallback: "Search")
+        railCommands.searchTitle = localization.text("ios.tab.search")
+        railCommands.settingsTitle = localization.text("ios.settings") + "…"
+        railCommands.performSettings = {
+            guard self.journeyEditor == nil, self.sheet == nil, self.dialog == nil else { return }
+            self.openSettings()
+        }
         railCommands.zoomInTitle = localization.text("ios.zoomIn", fallback: "Zoom in")
         railCommands.zoomOutTitle = localization.text("ios.zoomOut", fallback: "Zoom out")
         railCommands.toggleNetworkTitle = localization.text(
@@ -2886,8 +2989,8 @@ struct RailWorkspaceView: View {
         if controller.isMapReady, let mapView = controller.mapView {
             MapControlBar(
                 mapView: mapView, controller: controller,
-                onLayers: { sheet = .mapLayers },
-                onInfo: { sheet = .mapInfo })
+                onLayers: { if sheet?.surfaceKind != .tripCard { sheet = .mapLayers } },
+                onInfo: { if sheet?.surfaceKind != .tripCard { sheet = .mapInfo } })
             // The buttons' real frame, for the focus fit's free area
             // (`FocusFramePolicy`): measured on the bar itself, inside the
             // bleed padding and the offset below, so it is where the buttons
@@ -2968,7 +3071,7 @@ struct RailWorkspaceView: View {
             #if os(iOS) && !targetEnvironment(macCatalyst)
             if let id = itineraries.groupVisibility.solo,
                let group = itineraries.orderedJourneyGroups.first(where: { $0.id == id }) {
-                Button { itineraries.groupVisibility.isolate(id) } label: {
+                Button { RailTrace.mark("Button"); itineraries.groupVisibility.isolate(id) } label: {
                     Label(group.name, systemImage: "xmark.circle.fill").lineLimit(1)
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(RailPalette.accent.opacity(0.12), in: Capsule())
@@ -2981,7 +3084,16 @@ struct RailWorkspaceView: View {
             journeyListState(searchQuery: page == .search ? needle : "", partition: list)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        #if targetEnvironment(macCatalyst)
+        .onKeyPress(.escape) {
+            guard sheet == nil, journeyEditor == nil, dialog == nil,
+                  !searchFocused, itineraries.selectedTrainID != nil else { return .ignored }
+            RailMotion.withoutAnimation { selectFromMap([]) }
+            return .handled
+        }
+        #else
         .background { keyboardShortcuts.railPassThrough() }
+        #endif
         .task(id: journeySearchRegionCode) {
             recentJourneySearches = RecentSearchStore.load(
                 .journeys, regionCode: journeySearchRegionCode, defaults: searchPreferences)
@@ -3027,7 +3139,7 @@ struct RailWorkspaceView: View {
                 Image(systemName: "eye.slash").font(.largeTitle).foregroundStyle(.tertiary)
                 Text(localization.text("ios.hide.allHidden", fallback: "All trips are hidden by the filter."))
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button(localization.text("ios.hide.showAll", fallback: "Show all")) { tripHide.showAll() }
+                Button(localization.text("ios.hide.showAll", fallback: "Show all")) { RailTrace.mark("Button"); tripHide.showAll() }
                     .buttonStyle(.railSecondary)
                     .accessibilityIdentifier("tripHideEmptyShowAll")
             }
@@ -3065,6 +3177,7 @@ struct RailWorkspaceView: View {
                         Text(localization.text("ios.search.noneHere", fallback: "No matches in this list."))
                             .font(.subheadline).foregroundStyle(.secondary)
                         Button(localization.text(other.tabLocalizationKey, fallback: other.tabFallbackName)) {
+                            RailTrace.mark("Button")
                             tabSelection = other
                         }
                         .buttonStyle(.railSecondary)
@@ -3102,10 +3215,14 @@ struct RailWorkspaceView: View {
         // date filter and search where they are — the same rule as a tap on
         // empty map (§4.4), and the same code.
         Button(localization.text("ios.cancel", fallback: "Cancel")) {
+            RailTrace.mark("Button")
             guard sheet == nil, journeyEditor == nil, dialog == nil else { return }
             RailMotion.withoutAnimation { selectFromMap([]) }
         }
         .keyboardShortcut(.escape, modifiers: [])
+        .frame(width: 0, height: 0)
+        .clipped()
+        .allowsHitTesting(false)
         .disabled(sheet != nil || journeyEditor != nil || dialog != nil)
         .opacity(0)
         .accessibilityHidden(true)
@@ -3123,32 +3240,32 @@ struct RailWorkspaceView: View {
     @ViewBuilder
     private var phoneKeyboardShortcuts: some View {
         if UIDevice.current.userInterfaceIdiom == .phone {
-            Button(railCommands.newJourneyTitle) { railCommands.newJourney() }
+            Button(railCommands.newJourneyTitle) { RailTrace.mark("Button"); railCommands.newJourney() }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(!railCommands.canPerform || !railCommands.canCreateOrSearch)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button(railCommands.searchTitle) { railCommands.search() }
+            Button(railCommands.searchTitle) { RailTrace.mark("Button"); railCommands.search() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(!railCommands.canPerform || !railCommands.canCreateOrSearch)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button(railCommands.zoomInTitle) { railCommands.zoomIn() }
+            Button(railCommands.zoomInTitle) { RailTrace.mark("Button"); railCommands.zoomIn() }
                 .keyboardShortcut("+", modifiers: .command)
                 .disabled(!railCommands.canPerform)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button(railCommands.zoomInTitle) { railCommands.zoomIn() }
+            Button(railCommands.zoomInTitle) { RailTrace.mark("Button"); railCommands.zoomIn() }
                 .keyboardShortcut("=", modifiers: .command)
                 .disabled(!railCommands.canPerform)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button(railCommands.zoomOutTitle) { railCommands.zoomOut() }
+            Button(railCommands.zoomOutTitle) { RailTrace.mark("Button"); railCommands.zoomOut() }
                 .keyboardShortcut("-", modifiers: .command)
                 .disabled(!railCommands.canPerform)
                 .opacity(0)
                 .accessibilityHidden(true)
-            Button(railCommands.togglePanelTitle) { railCommands.togglePanel() }
+            Button(railCommands.togglePanelTitle) { RailTrace.mark("Button"); railCommands.togglePanel() }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(!railCommands.canPerform)
                 .opacity(0)
@@ -3286,7 +3403,10 @@ struct RailWorkspaceView: View {
             }
         case .duplicate:
             guard let train else { return }
-            _ = itineraries.duplicate(train.id)
+            if let id = itineraries.duplicate(train.id).outcome,
+               let copy = itineraries.workingTrain(id: id) {
+                pick(copy)
+            }
         case .hide, .show:
             guard let train else { return }
             _ = itineraries.toggleVisibility(train.id)
@@ -3404,6 +3524,7 @@ struct RailWorkspaceView: View {
         _ loaded: ItineraryStore.Loaded, dates: [String]
     ) -> some View {
         Button {
+            RailTrace.mark("Button")
             selectDate(Dates.allDates)
         } label: {
             Label(
@@ -3412,6 +3533,7 @@ struct RailWorkspaceView: View {
         }
         ForEach(dates, id: \.self) { date in
             Button {
+                RailTrace.mark("Button")
                 selectDate(date)
             } label: {
                 Label(
@@ -3422,6 +3544,7 @@ struct RailWorkspaceView: View {
         Group {
             Divider()
             Button {
+                RailTrace.mark("Button")
                 presentationHost.present(closing: sheet == nil ? nil : { sheet = nil }) {
                     dialog = .addDate
                 }
@@ -3431,6 +3554,7 @@ struct RailWorkspaceView: View {
                     systemImage: "calendar.badge.plus")
             }
             Button(role: .destructive) {
+                RailTrace.mark("Button")
                 manualDates.prune(keeping: Set(loaded.days.map(\.date)))
                 if selectedDate != Dates.allDates,
                     !availableDates(loaded).contains(selectedDate)
@@ -3447,20 +3571,19 @@ struct RailWorkspaceView: View {
             Toggle(
                 localization.journeyText(
                     "toggle.currentDate", fallback: "Map shows the selected date only"),
-                isOn: $mapFollowsSelectedDate)
+                isOn: ($mapFollowsSelectedDate).railTraced("Toggle"))
             // Beside the date filter because they are the same kind of
             // decision — what the MAP does when the list's scope
             // changes — and the web app keeps its own 自動縮放 button in the
             // date bar for the same reason.
-            Toggle(autoFocusLabel, isOn: $autoFocusZoom)
+            Toggle(autoFocusLabel, isOn: ($autoFocusZoom).railTraced("Toggle"))
         }
     }
 
     /// A date bucket as the reader reads it — the two sentinels need a word,
     /// a real day labels itself.
     private func dateBucketLabel(_ date: String) -> String {
-        let key = Dates.dateLabelKey(date)
-        return localization.text(key, fallback: date)
+        TripDateLabel.label(date, .compact, language: localization.language)
     }
 
     /// 自動縮放, without the separator the web app's button needs.
@@ -3546,12 +3669,15 @@ struct RailWorkspaceView: View {
 
     private var mapSelectionID: String? {
         if let groupPreview { return groupPreview.cardID }
+        if selection == .search, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let id = itineraries.selectedTrainID, journeyMenuSelection == nil,
+           !journeySearch.days.contains(where: { $0.trains.contains(where: { $0.id == id }) }) { return nil }
         if selection == .stats, let id = itineraries.selectedTrainID,
            !statisticsScope.ids.contains(id) { return nil }
         return itineraries.selectedTrainID
     }
 
-    #if os(iOS) && !targetEnvironment(macCatalyst)
+    #if os(iOS)
     @State private var noteRides: [RiddenRouteStore.DrawnRide] = []
 
     private var noteTrains: [Train] {
@@ -3599,7 +3725,7 @@ struct RailWorkspaceView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(localization.text("ios.map", fallback: "Map")))
         .accessibilityIdentifier("railwayMap")
-        #if os(iOS) && !targetEnvironment(macCatalyst)
+        #if os(iOS)
         .task(id: noteTrains) {
             let trains = noteTrains
             guard !trains.isEmpty else {
@@ -3658,7 +3784,7 @@ struct RailWorkspaceView: View {
             if old?.cardID != nil && new?.cardID == nil { controller.cancelAutoFocus() }
         }
         .onChange(of: itineraries.groupVisibility) { _, _ in
-            #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+            #if DEBUG
             RailEvents.record(.group, "visibility changed")
             #endif
             publishTripNoteMap()
@@ -3758,7 +3884,8 @@ struct RailWorkspaceView: View {
     /// The tap rules of ``WorkspaceSurfacePolicy/mapTapAnswer`` with this
     /// workspace's state.
     private func mapTapAnswer(_ tap: MapTapKind) -> MapTapCardAnswer {
-        WorkspaceSurfacePolicy.mapTapAnswer(
+        if case .detail = sheet { return .blocked }
+        return WorkspaceSurfacePolicy.mapTapAnswer(
             tap, cardHost: sheet.map(surfaceHost(of:)), leaseHeld: journeyMenuOwnsSelection,
             linePreviewShown: linePreview != nil, editorOpen: journeyEditor != nil,
             nestedSurfaceUp: panelNestedSurface)
@@ -3767,7 +3894,7 @@ struct RailWorkspaceView: View {
     /// Focus the tapped journey and open its separate menu. The source
     /// destination, filters and panel size are retained while it slides away.
     private func pick(_ train: Train, from row: TripRowMeasurements? = nil) {
-        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        #if DEBUG
         RailEvents.record(.trip, "selected")
         #endif
         tappedTrip = row.map { TripCardMotion(id: train.id, row: $0) }
@@ -3828,6 +3955,7 @@ struct RailWorkspaceView: View {
         let total = mapTripTotal
         if total > MapTripCap.limit {
             Button {
+                RailTrace.mark("Button")
                 presentationHost.afterTeardown { sheet = .hideTrips }
             } label: {
                 Label(localization.text(
@@ -3856,6 +3984,9 @@ struct RailWorkspaceView: View {
             // Use the live membership snapshot, without waiting for the
             // asynchronous date regroup or changing any saved map switches.
             return derived.previewTrains(itineraries.store?.trains ?? [], scope: groupPreview)
+        }
+        if selection == .search, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return journeySearch.days.flatMap(\.trains)
         }
         // A folder can span past and upcoming journeys across several regions.
         if showsGroups && selection.isJourneyList { return scopedTrains }

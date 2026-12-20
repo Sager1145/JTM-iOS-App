@@ -52,7 +52,7 @@ struct TransferGuideImportView: View {
                 if case .failure(let error) = completionCatalogResult {
                     Section {
                         Text(error.localizedDescription).railText(.secondary)
-                        Button(localization.text("ios.journeyShare.retry")) { catalogAttempt += 1 }
+                        Button(localization.text("ios.journeyShare.retry")) { RailTrace.mark("Button"); catalogAttempt += 1 }
                     }
                 }
                 if let loadError { failureSection(key: "ios.guide.failUndecodable", detail: loadError) }
@@ -73,7 +73,7 @@ struct TransferGuideImportView: View {
                         noteSection(draft)
                         rawSection(draft)
                         Section {
-                            Button { showsAICompletion = true } label: {
+                            Button { RailTrace.mark("Button"); showsAICompletion = true } label: {
                                 Label(localization.text("ios.ai.title", fallback: "AI completion"), systemImage: "sparkles")
                             }
                             .disabled(!draft.build.trains.contains(where: completionEligible))
@@ -152,7 +152,7 @@ struct TransferGuideImportView: View {
         let choosePhotos = localization.text("ios.guide.choosePhotos")
         Section {
             PhotosPicker(
-                selection: $picked, maxSelectionCount: 8, selectionBehavior: .ordered, matching: .images,
+                selection: ($picked).railTraced("PhotosPicker"), maxSelectionCount: 8, selectionBehavior: .ordered, matching: .images,
                 photoLibrary: .shared()
             ) {
                 Label(choosePhotos, systemImage: "photo")
@@ -160,7 +160,7 @@ struct TransferGuideImportView: View {
             .accessibilityIdentifier("guidePhotoPicker")
             .disabled(isLoadingPages || flow.isRunning || flow.isCommitting || !hasNetwork)
 
-            Button { choosesFiles = true } label: {
+            Button { RailTrace.mark("Button"); choosesFiles = true } label: {
                 Label(localization.text("ios.guide.chooseFiles"), systemImage: "folder")
             }
             .accessibilityIdentifier("guideFilePicker")
@@ -317,9 +317,9 @@ struct TransferGuideImportView: View {
             }
             DatePicker(
                 localization.text("ios.guide.date"),
-                selection: Binding(
+                selection: (Binding(
                     get: { draft.date },
-                    set: { flow.setDate($0, existingIDs: existingIDs) }),
+                    set: { flow.setDate($0, existingIDs: existingIDs) })).railTraced("DatePicker"),
                 displayedComponents: .date)
                 .environment(\.timeZone, TransferGuideImport.clock.timeZone)
                 .environment(\.calendar, TransferGuideImport.clock.calendar)
@@ -338,9 +338,9 @@ struct TransferGuideImportView: View {
     private func statusSection(_ draft: TransferGuideImport.Draft) -> some View {
         Section {
             JTMSegments(localization.text("ios.guide.status"),
-                selection: Binding(
+                selection: (Binding(
                     get: { draft.ridden },
-                    set: { flow.setRidden($0, existingIDs: existingIDs) }), choices: [true, false]) { choice in
+                    set: { flow.setRidden($0, existingIDs: existingIDs) })).railTraced("JTMSegments"), choices: [true, false]) { choice in
                 choice == true ? localization.text("ios.guide.ridden") : localization.text("ios.guide.planned")
             }
         } header: {
@@ -372,9 +372,9 @@ struct TransferGuideImportView: View {
         let included = draft.included.indices.contains(position) ? draft.included[position] : true
         VStack(alignment: .leading, spacing: RailSpacing.s4) {
             Toggle(
-                isOn: Binding(
+                isOn: (Binding(
                     get: { included },
-                    set: { flow.setIncluded($0, at: position, existingIDs: existingIDs) })
+                    set: { flow.setIncluded($0, at: position, existingIDs: existingIDs) })).railTraced("Toggle")
             ) {
                 VStack(alignment: .leading, spacing: RailSpacing.s2) {
                     Text(record(draft, position: position)?.number ?? leg.service).font(.headline)
@@ -391,9 +391,9 @@ struct TransferGuideImportView: View {
             }
 
             DisclosureGroup(
-                isExpanded: Binding(
+                isExpanded: (Binding(
                     get: { expandedLeg == position },
-                    set: { expandedLeg = $0 ? position : nil })
+                    set: { expandedLeg = $0 ? position : nil })).railTraced("DisclosureGroup")
             ) {
                 ForEach(Array(leg.calls.enumerated()), id: \.offset) { index, call in
                     callRow(draft, position: position, index: index, call: call)
@@ -487,7 +487,7 @@ struct TransferGuideImportView: View {
     @ViewBuilder
     private func rawSection(_ draft: TransferGuideImport.Draft) -> some View {
         Section {
-            DisclosureGroup(isExpanded: $showsRaw) {
+            DisclosureGroup(isExpanded: ($showsRaw).railTraced("DisclosureGroup")) {
                 Text(draft.reading.rawRows.joined(separator: "\n"))
                     .font(.system(.caption2, design: .monospaced))
                     .textSelection(.enabled)
@@ -523,6 +523,7 @@ struct TransferGuideImportView: View {
             if let draft = flow.draft {
                 VStack(spacing: RailSpacing.s4) {
                     Button {
+                        RailTrace.mark("Button")
                         Task {
                             let groups = itineraries.orderedJourneyGroups
                             guard destination.isValid(in: groups) else { return }
@@ -553,6 +554,7 @@ struct TransferGuideImportView: View {
         case .imported(_, let saveError):
             if saveError != nil {
                 Button {
+                    RailTrace.mark("Button")
                     Task { await flow.retrySave(into: itineraries, library: library) }
                 } label: {
                     HStack {
@@ -567,7 +569,7 @@ struct TransferGuideImportView: View {
                 .padding(.horizontal, RailSpacing.screenInset)
                 .padding(.vertical, RailSpacing.s8)
             } else {
-                Button { dismiss() } label: {
+                Button { RailTrace.mark("Button"); dismiss() } label: {
                     Text(localization.text("ios.done", fallback: "Done")).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.railPrimary(fillsWidth: true))

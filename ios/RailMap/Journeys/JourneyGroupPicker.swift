@@ -24,6 +24,7 @@ struct JourneyGroupChoiceFields: View {
             let selected = selection.contains { $0.id == group.id }
             HStack {
                 Button {
+                    RailTrace.mark("Button")
                     withAnimation(RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)) {
                         if selected {
                             if !group.name.isEmpty && !groups.contains(where: { $0.id == group.id }) { drafts.append(group) }
@@ -57,6 +58,7 @@ struct JourneyGroupChoiceFields: View {
             }
         }
         Button {
+            RailTrace.mark("Button")
             withAnimation(RailMotion.animation(RailMotion.spring, reduceMotion: reduceMotion)) {
                 selection.append(JourneyGroup(name: ""))
             }
@@ -75,7 +77,7 @@ private struct DraftGroupName: View {
     @State private var name = ""
 
     var body: some View {
-        TextField(localization.text("ios.journeyGroup.name"), text: $name)
+        TextField(localization.text("ios.journeyGroup.name"), text: ($name).railTraced("TextField"))
             .onAppear { name = group.name }
             .onChange(of: name) { _, input in
                 name = String(input.prefix(JourneyGroup.maxNameLength))
@@ -119,6 +121,7 @@ struct JourneyGroupAssignmentView: View {
                         ForEach(groups) { group in
                             let active = editing.itineraries.groupVisibility.solo == group.id
                             Button {
+                                RailTrace.mark("Button")
                                 editing.itineraries.groupVisibility.isolate(group.id)
                             } label: {
                                 HStack {
@@ -176,7 +179,7 @@ struct JourneyGroupAssignmentView: View {
             return
         }
         current.journeyGroups = selection
-        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        #if DEBUG
         RailEvents.record(.group, "assignment requested")
         #endif
         let result = editing.replaceAndPersist(current, replacing: train.id)
@@ -184,13 +187,13 @@ struct JourneyGroupAssignmentView: View {
         saving = true
         Task { @MainActor in
             if await persistence.value.saved {
-                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                #if DEBUG
                 RailEvents.record(.group, "assignment saved")
                 #endif
                 close()
             } else {
                 _ = result.rollback?()
-                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                #if DEBUG
                 RailEvents.record(.group, "assignment failed", .error)
                 #endif
                 failed = true
@@ -232,7 +235,7 @@ struct JourneyGroupDestinationFields: View {
         HStack {
             Label(localization.text("ios.journeyGroup.destination"), systemImage: "folder")
             Spacer()
-            Picker(localization.text("ios.journeyGroup.destination"), selection: $destination.choice) {
+            Picker(localization.text("ios.journeyGroup.destination"), selection: ($destination.choice).railTraced("Picker")) {
                 Text(localization.text("ios.journeyGroup.noAdditional")).tag(JourneyGroupDestination.Choice.none)
                 ForEach(groups) { group in
                     Text(group.name).tag(JourneyGroupDestination.Choice.existing(group.id))
@@ -246,7 +249,7 @@ struct JourneyGroupDestinationFields: View {
         }
         .frame(minHeight: RailSize.touch)
         if destination.choice == .create {
-            TextField(localization.text("ios.journeyGroup.name"), text: $destination.name)
+            TextField(localization.text("ios.journeyGroup.name"), text: ($destination.name).railTraced("TextField"))
                 .textFieldStyle(.roundedBorder)
                 .onChange(of: destination.name) { _, value in
                     destination.name = String(value.prefix(JourneyGroup.maxNameLength))

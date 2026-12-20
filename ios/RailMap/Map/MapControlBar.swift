@@ -266,7 +266,12 @@ private struct ControlButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button(action: {
+            #if DEBUG
+            RailTrace.record("Button", identifier)
+            #endif
+            action()
+        }) {
             mark
                 // §9.1's 状态替换: `location` becoming `location.fill`, or a
                 // station ring filling in, is one mark replacing another IN
@@ -342,9 +347,27 @@ private struct MapCompassButton: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MKCompassButton {
         let compass = MKCompassButton(mapView: mapView)
+        #if DEBUG
+        let observer = UITapGestureRecognizer(target: context.coordinator, action: #selector(Observer.tapped))
+        observer.cancelsTouchesInView = false
+        observer.delaysTouchesEnded = false
+        observer.delegate = context.coordinator
+        compass.addGestureRecognizer(observer)
+        #endif
         compass.compassVisibility = .adaptive
         return compass
     }
+
+    #if DEBUG
+    // MapKit exposes a view, not a UIControl. Observe taps without consuming its gesture.
+    final class Observer: NSObject, UIGestureRecognizerDelegate {
+        @objc func tapped() { RailTrace.mark("map.compassTap") }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+
+    func makeCoordinator() -> Observer { Observer() }
+    #endif
 
     func updateUIView(_ compass: MKCompassButton, context: Context) {
         compass.mapView = mapView
@@ -407,6 +430,7 @@ struct DuoMapToolbar: ToolbarContent {
                 Menu {
                     ForEach(WorkspaceTab.allCases) { tab in
                         Button {
+                            RailTrace.mark("Button")
                             onSelectPage(tab)
                         } label: {
                             Label(localization.text(tab.tabLocalizationKey, fallback: tab.tabFallbackName),
@@ -418,11 +442,11 @@ struct DuoMapToolbar: ToolbarContent {
                         mapActions
                     } label: {
                         Label(localization.text("ios.keyboard.map", fallback: "Map"), systemImage: "map")
-                    }
+                    }.railTraceTap("Menu")
                     .accessibilityIdentifier("duoKeyboardMapMenu")
                 } label: {
                     Label(localization.text("ios.duo.more", fallback: "More"), systemImage: "ellipsis")
-                }
+                }.railTraceTap("Menu")
                 .accessibilityIdentifier("duoKeyboardMoreButton")
             }
 #if !targetEnvironment(macCatalyst)
@@ -441,6 +465,7 @@ struct DuoMapToolbar: ToolbarContent {
         ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .topBarTrailing) {
             Button {
+                RailTrace.mark("Button")
                 controller.toggleFollowUser()
             } label: {
                 Label(localization.text("ios.currentLocation", fallback: "Current location"),
@@ -457,7 +482,7 @@ struct DuoMapToolbar: ToolbarContent {
         if let onToggleMenu {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) {
-                Button(action: onToggleMenu) {
+                Button(action: { [perform = onToggleMenu] in RailTrace.mark("Button"); perform() }) {
                     Label(localization.text(isMenuHidden ? "ios.menu.show" : "ios.menu.hide",
                         fallback: isMenuHidden ? "Show menu card" : "Hide menu card"),
                         systemImage: "sidebar.right")
@@ -476,6 +501,7 @@ struct DuoMapToolbar: ToolbarContent {
     @ViewBuilder
     private var mapActions: some View {
         Button {
+            RailTrace.mark("Button")
             controller.showsNetwork.toggle()
         } label: {
             Label(localization.text("map.allRailways", fallback: "Rail network"),
@@ -485,6 +511,7 @@ struct DuoMapToolbar: ToolbarContent {
         .accessibilityAddTraits(controller.showsNetwork ? [.isSelected] : [])
 
         Button {
+            RailTrace.mark("Button")
             controller.layers.routes.toggle()
         } label: {
             Label(localization.countryText("map.routes", fallback: "Train routes"),
@@ -494,13 +521,13 @@ struct DuoMapToolbar: ToolbarContent {
         .accessibilityIdentifier("mapRoutesToggle")
         .accessibilityAddTraits(controller.layers.routes ? [.isSelected] : [])
 
-        Button(action: onLayers) {
+        Button(action: { [perform = onLayers] in RailTrace.mark("Button"); perform() }) {
             Label(localization.text("map.layers", fallback: "Map layers"),
                 systemImage: "square.3.layers.3d")
         }
         .accessibilityIdentifier("mapLayersButton")
 
-        Button(action: onInfo) {
+        Button(action: { [perform = onInfo] in RailTrace.mark("Button"); perform() }) {
             Label(localization.countryText("info.button", fallback: "Legend and sources"),
                 systemImage: "info.circle")
         }

@@ -83,6 +83,29 @@ struct ShareJourneyTests {
         #expect(all.canvas(.square, showsMap: true).height > ShareCardAspect.square.size.height)
     }
 
+    @Test func tallPreviewCanZoomBothWaysFromReadingWidth() {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 300, height: 3600)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let view = SharePreviewScrollView(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        view.setImage(image)
+        view.layoutIfNeeded()
+        #expect(view.bouncesZoom)
+        #expect(view.pinchGestureRecognizer?.isEnabled == true)
+        #expect(abs(view.zoomScale - 2) < 0.001)
+        #expect(view.minimumZoomScale < view.zoomScale)
+        #expect(view.maximumZoomScale >= view.zoomScale * 4)
+        view.zoomScale = 3
+        view.layoutIfNeeded()
+        #expect(abs(view.zoomScale - 3) < 0.001)
+        view.zoomScale = view.minimumZoomScale
+        view.layoutIfNeeded()
+        #expect(abs(view.contentSize.height - view.bounds.height) < 1)
+    }
+
     @Test func longTripRendersOnePNGIncludingLastStop() throws {
         let stops = (0..<217).map { index in
             Stop(name: "Station \(index)", arrival: index == 216 ? "34:00" : nil,

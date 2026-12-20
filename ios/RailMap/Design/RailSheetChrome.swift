@@ -10,7 +10,7 @@ struct RailSheetCloseButton: View {
 
     var body: some View {
         if #available(iOS 26.0, *) {
-            Button(role: .close, action: action)
+            Button(role: .close, action: { [perform = action] in RailTrace.mark("Button"); perform() })
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel(label)
         } else {
@@ -61,7 +61,12 @@ struct RailEditingToolbar: ToolbarContent {
         // bubble (or crowds the back button on a pushed page).
         if let cancelTitle {
             ToolbarItem(placement: .cancellationAction) {
-                Button(role: .cancel, action: onCancel) { cancelTitle }
+                Button(role: .cancel, action: {
+                    #if DEBUG
+                    RailTrace.record("Button", cancelID ?? "toolbar.cancel")
+                    #endif
+                    onCancel()
+                }) { cancelTitle }
                     .disabled(cancelDisabled)
                     .optionalIdentifier(cancelID)
             }
@@ -75,7 +80,12 @@ struct RailEditingToolbar: ToolbarContent {
 
     @ViewBuilder
     private func confirmButton(title: Text, action: @escaping () -> Void) -> some View {
-        let button = Button(action: action) { title }
+        let button = Button(action: {
+            #if DEBUG
+            RailTrace.record("Button", confirmID ?? "toolbar.confirm")
+            #endif
+            action()
+        }) { title }
             .disabled(!canConfirm)
             .optionalShortcut(confirmShortcut)
             .optionalIdentifier(confirmID)
@@ -114,6 +124,19 @@ enum RailSheetHeight {
 }
 
 extension View {
+    @ViewBuilder
+    func railMapPanelSizing() -> some View {
+        #if targetEnvironment(macCatalyst)
+        if #available(macCatalyst 18, *) {
+            presentationSizing(.page)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
     func railSheet(_ height: RailSheetHeight, anchor: UnitPoint = .bottom) -> some View {
         railSheetDetents(height)
             .jtmMenuArrival(anchor)

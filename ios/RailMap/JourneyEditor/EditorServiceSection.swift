@@ -25,7 +25,7 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
                     Text(trainTypeLabel(model.typeChosen ? model.trainType : ""))
                         .foregroundStyle(model.typeChosen ? Color.primary : Color.secondary)
                 }
-            }
+            }.railTraceTap("NavigationLink")
             .accessibilityIdentifier("newTripTrainType")
             .id(EditorAnchor.service.rawValue)
             if !model.typeChosen, let suggested = suggestions[.trainType] {
@@ -46,7 +46,7 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
                     } label: {
                         Label(text("serviceSuggestions", fallback: "Service suggestions"),
                               systemImage: "list.bullet")
-                    }
+                    }.railTraceTap("NavigationLink")
                     .accessibilityIdentifier("newTripChooseService")
                 }
             }
@@ -54,12 +54,14 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
                 RailStatusLabel(kind: .warning, text: localization.text("ios.newTrip." + message))
                 if model.acknowledgedMismatch != model.mismatchIdentity {
                     Button(text("keepRoute", fallback: "Keep my selection")) {
+                        RailTrace.mark("Button")
                         model.acknowledgedMismatch = model.mismatchIdentity
                     }
                     .accessibilityIdentifier("newTripKeepRoute")
                 }
             } else if model.serviceGuidance.key == model.guidanceKey, model.serviceGuidance.ambiguous {
                 Button(text("multipleServices", fallback: "Multiple trains match. Review timetables.")) {
+                    RailTrace.mark("Button")
                     model.showsFillDetails = true
                 }
             }
@@ -81,7 +83,7 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
                 EditorCompactRow(title: companyTitle, source: model.filledBy[.company]) {
                     Text(model.companyName.isEmpty ? anyCompany : model.companyName).foregroundStyle(.primary)
                 }
-            }
+            }.railTraceTap("NavigationLink")
             .accessibilityIdentifier("newTripCompany")
             if model.companyName.isEmpty, let suggested = suggestions[.company],
                model.companyOptions.contains(suggested) {
@@ -118,7 +120,7 @@ struct EditorServiceSection: View, JourneyEditorLabelling {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: RailSpacing.s4)
-            Button(text("timetableRemove", fallback: "Remove"), action: model.removeTimetable)
+            Button(text("timetableRemove", fallback: "Remove"), action: { [perform = model.removeTimetable] in RailTrace.mark("Button"); perform() })
                 .jtmBorderlessAction()
                 .accessibilityIdentifier("newTripTimetableRemove")
         }
@@ -150,6 +152,7 @@ private struct ServiceNameChoices: View, JourneyEditorLabelling {
                                 : text("serviceSuggestions", fallback: "Service suggestions")) {
                             ForEach(group, id: \.name) { option in
                                 Button {
+                                    RailTrace.mark("Button")
                                     model.serviceBinding.wrappedValue = option.name
                                     dismiss()
                                 } label: {
@@ -173,6 +176,7 @@ private struct ServiceNameChoices: View, JourneyEditorLabelling {
             }
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button {
+                    RailTrace.mark("Button")
                     model.serviceBinding.wrappedValue = query.trimmingCharacters(in: .whitespacesAndNewlines)
                     dismiss()
                 } label: {
@@ -195,7 +199,8 @@ private struct ServiceNameChoices: View, JourneyEditorLabelling {
             matches = filtered
             finished = input
         }
-        .railPageSearch(text: $query, placement: .navigationBarDrawer(displayMode: .always))
+        .railPageSearch(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: Text(text("serviceName", fallback: "Service name")))
         .navigationTitle(text("serviceName", fallback: "Service name"))
         .railInlineNavigation()
     }

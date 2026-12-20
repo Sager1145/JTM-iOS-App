@@ -50,6 +50,7 @@ struct StatisticsScopeBar<Value: Hashable>: View {
     private func choice(_ label: String, value: Value?) -> some View {
         let selected = selection == value
         return Button {
+            RailTrace.mark("Button")
             select(value)
         } label: {
             Text(label)

@@ -51,6 +51,7 @@ struct TripChoiceList<Value: Hashable>: View {
     var body: some View {
         List(values, id: \.self) { value in
             Button {
+                RailTrace.mark("Button")
                 selection = value
                 dismiss()
             } label: {

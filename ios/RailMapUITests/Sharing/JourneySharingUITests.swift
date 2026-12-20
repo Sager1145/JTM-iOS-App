@@ -103,6 +103,39 @@ final class JourneySharingUITests: XCTestCase {
         dismissShareSheet(in: app)
     }
 
+    func testSharePreviewOpensFullScreenZoomsAndCloses() {
+        let id = "journey_A9554752F257CDA52831A6C0EED248AF"
+        let app = launch(journeyID: id)
+        let row = element("journeyRow-\(id)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 60), app.debugDescription)
+        row.press(forDuration: 1)
+        let information = app.buttons["Journey information"]
+        XCTAssertTrue(information.waitForExistence(timeout: 5))
+        information.tap()
+        let share = element("journeyShareButton", in: app)
+        XCTAssertTrue(share.waitForExistence(timeout: 10))
+        share.tap()
+
+        let preview = element("sharePreview", in: app)
+        XCTAssertTrue(preview.waitForExistence(timeout: 30), app.debugDescription)
+        let spoken = preview.value as? String
+        preview.tap()
+
+        let zoom = element("sharePreviewZoom", in: app)
+        XCTAssertTrue(zoom.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertEqual(zoom.value as? String, spoken)
+        zoom.pinch(withScale: 3, velocity: 2)
+        zoom.pinch(withScale: 0.2, velocity: -2)
+        XCTAssertTrue(zoom.exists)
+
+        let close = element("sharePreviewCloseButton", in: app)
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(zoom.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(element("shareCloseButton", in: app).waitForExistence(timeout: 10))
+        closeShare(in: app)
+    }
+
     private func closeShare(in app: XCUIApplication) {
         let close = element("shareCloseButton", in: app)
         XCTAssertTrue(close.waitForExistence(timeout: 5))

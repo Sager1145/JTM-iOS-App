@@ -107,9 +107,9 @@ public enum JourneyPresentationResolver {
                         fallback: "Generating N02 railway route for {train}...")
                     : .key(Keys.routeNotReady, fallback: "Route is not ready yet"),
                 tone: .neutral),
-            // §13.2 / §3.3: nothing to press. Offering "Rebuild" against a
-            // solve already in flight is a second answer to one question.
-            primaryAction: nil,
+            // Locate queues the camera fit until geometry arrives. It keeps
+            // the four Trip controls stable without starting another solve.
+            primaryAction: .locate,
             secondaryActions: [.edit, .inspectDetails])
     }
 

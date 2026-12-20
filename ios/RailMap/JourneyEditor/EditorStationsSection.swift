@@ -10,6 +10,18 @@ struct EditorRegionRow: View, JourneyEditorLabelling {
     @Bindable var model: TripDraftModel
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        Picker(selection: $model.region) {
+            ForEach(Region.enabledOrdered, id: \.self) { region in
+                Text(localization.text(region.localizationKey, fallback: region.fallbackName)).tag(region)
+            }
+        } label: {
+            EditorSectionHeading(text("journey", fallback: "Journey"), "point.topleft.down.to.point.bottomright.curvepath")
+        }
+        .pickerStyle(.menu)
+        .accessibilityLabel(text("region", fallback: "Region"))
+        .accessibilityIdentifier("newTripRegion")
+        #else
         NavigationLink {
             TripChoiceList(title: text("region", fallback: "Region"), values: Region.enabledOrdered,
                            selection: $model.region) { region in
@@ -24,10 +36,11 @@ struct EditorRegionRow: View, JourneyEditorLabelling {
                     .foregroundStyle(.tint)
             }
             .frame(minHeight: RailSize.touch)
-        }
+        }.railTraceTap("NavigationLink")
         .accessibilityLabel(text("region", fallback: "Region"))
         .accessibilityValue(localization.text(model.region.localizationKey, fallback: model.region.fallbackName))
         .accessibilityIdentifier("newTripRegion")
+        #endif
     }
 }
 
@@ -65,14 +78,14 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
                             ForEach(model.vias) { via in
                                 Text(stationTitle(via.station))
                             }
-                            .onMove(perform: model.moveVias)
+                            .onMove(perform: { [move = model.moveVias] indices, destination in RailTrace.mark("onMove"); move(indices, destination) })
                         }
                         .environment(\.editMode, .constant(.active))
                         .navigationTitle(localization.text("ios.newTrip.orderStations"))
                         .railInlineNavigation()
                     } label: {
                         Label(localization.text("ios.newTrip.orderStations"), systemImage: "arrow.up.arrow.down")
-                    }
+                    }.railTraceTap("NavigationLink")
                 }
             }
         }
@@ -133,7 +146,7 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
         // Room for Swap, so a long station name never runs under it.
         .padding(.trailing, RailSize.touch + 6)
         .overlay(alignment: .trailing) {
-            Button(action: model.swapStations) {
+            Button(action: { [perform = model.swapStations] in RailTrace.mark("Button"); perform() }) {
                 Image(systemName: "arrow.up.arrow.down")
                     .railGlyph(.control)
                     .frame(width: RailSize.compactControl, height: RailSize.compactControl)
@@ -158,6 +171,7 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
                     .accessibilityHidden(true)
                 ForEach(Array(model.nearbyStations.enumerated()), id: \.element.id) { index, nearby in
                     Button {
+                        RailTrace.mark("Button")
                         model.assign(nearby.station, to: .origin, reduceMotion: true)
                     } label: {
                         Text(text("nearbyStation", fallback: "{station} · {distance} m",
@@ -191,6 +205,7 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
             }
             .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
             Button {
+                RailTrace.mark("Button")
                 model.clearTimetable()
                 model.vias.removeAll { $0.id == via.id }
             } label: {
@@ -246,7 +261,7 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
         identifier: String,
         choose: @escaping () -> Void
     ) -> some View {
-        Button(action: choose) {
+        Button(action: { [perform = choose] in RailTrace.mark("Button"); perform() }) {
             HStack(spacing: RailSpacing.s12) {
                 marker(identifier == "newTripOrigin" ? .origin : .destination)
                 VStack(alignment: .leading, spacing: 3) {

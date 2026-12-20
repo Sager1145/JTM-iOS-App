@@ -80,6 +80,11 @@ struct AppControlCameraRun {
         func round(_ value: Double, _ places: Double = 10) -> AppControlJSON {
             .number((value * places).rounded() / places)
         }
+        let labels = (mapView.superview as? MetalRailHostView)?.debugStationLabels
+        let names: [AppControlJSON] = labels?.frames.map { text, rect in
+            ["name": .string(text), "x": round(rect.minX), "y": round(rect.minY),
+             "width": round(rect.width), "height": round(rect.height)]
+        } ?? []
         let builds = meter.buildMilliseconds.sorted()
         func percentile(_ fraction: Double) -> AppControlJSON {
             guard !builds.isEmpty else { return .null }
@@ -87,6 +92,10 @@ struct AppControlCameraRun {
         }
         return [
             "action": .string(action.name),
+            "stationLabels": .array(names),
+            "labelsPending": .bool(labels?.pending ?? false),
+            "networkVisible": .bool(labels?.network ?? false),
+            "tripInputs": .number(Double(labels?.trips ?? 0)),
             "steps": .number(Double(steps)),
             "camera": [
                 "from": start.json, "to": end.json,

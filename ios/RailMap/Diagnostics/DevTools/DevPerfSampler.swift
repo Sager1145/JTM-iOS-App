@@ -79,6 +79,7 @@ final class DevPerfSampler {
         let sample = Sample(
             id: nextID, time: Date(), fps: Double(frames) / elapsed, hitches: hitches,
             longestFrameMs: longest * 1000, memoryMB: memory, cpuPercent: Self.cpuPercent())
+        RailTrace.record("performance", "fps=\(Int(sample.fps)) hitches=\(sample.hitches) longestMs=\(Int(sample.longestFrameMs)) memoryMB=\(Int(memory))")
         nextID += 1
         #if os(iOS) && !targetEnvironment(macCatalyst)
         var measured = sample

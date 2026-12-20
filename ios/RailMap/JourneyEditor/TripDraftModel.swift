@@ -195,6 +195,7 @@ final class TripDraftModel {
     /// Interchange codes folded together, for joining sections at a via.
     var sectionAliases: [String: String] = [:]
     var autofillFailed = false
+    var invalidFareText: String?
     var saveIssues: [RideDraftIssue] = []
     /// Catalog operator id → display name. Rebuilt when the catalog or stations change.
     var operatorNameByID: [String: String] = [:]
@@ -296,7 +297,15 @@ final class TripDraftModel {
         departure = seeded.departure
         arrival = seeded.arrival
         previousDeparture = seeded.departure
-        if !isNew { seedActualTimes(from: train) }
+        if !isNew {
+            seedActualTimes(from: train)
+            // Restore only known, name-only services. Leave opaque train codes intact.
+            if initialRegion == .jp, serviceClass == "highSpeed",
+               TicketServiceType.trainType(serviceName: seeded.number, region: .jp) == "highSpeed" {
+                limitedExpressName = seeded.number
+                trainNumber = ""
+            }
+        }
     }
 
     // MARK: - actual times
@@ -646,7 +655,7 @@ final class TripDraftModel {
             return true
         }
         if isNewTrip && (!limitedExpressName.isEmpty || !touched.isDisjoint(with: [.date, .trainType])) { return true }
-        if trainType != seed.trainType || trainNumber != seed.number || companyName != seed.company
+        if invalidFareText != nil || trainType != seed.trainType || resolvedTrainNumber != seed.number || companyName != seed.company
             || departure != seed.departure || arrival != seed.arrival { return true }
         if clearedClocks.contains(.departure) && seed.departureKnown
             || clearedClocks.contains(.arrival) && seed.arrivalKnown { return true }
@@ -1223,6 +1232,9 @@ final class TripDraftModel {
     func commit(
         confirmedRemoval: Bool, original train: Train, existingIDs: Set<String>, onSave: (Train) -> Void
     ) {
+        #if DEBUG
+        RailTrace.record("editor.commit", "ready=\(canSave) origin=\(origin != nil) destination=\(destination != nil) timetable=\(timetableTrain != nil)")
+        #endif
         guard canSave else { return }
         var result: Train
         if let timetableTrain {
@@ -1259,10 +1271,12 @@ final class TripDraftModel {
         let blocking = RideDraftValidation.issues(
             for: result, originalID: train.id, existingIDs: existingIDs).blocking
         guard blocking.isEmpty else {
+            RailTrace.mark("editor.validationFailed")
             saveIssues = blocking
             return
         }
         saveIssues = []
+        RailTrace.mark("editor.validated")
         onSave(result)
     }
 

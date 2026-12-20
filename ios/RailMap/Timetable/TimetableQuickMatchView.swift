@@ -16,7 +16,7 @@ struct TimetableQuickMatchView: View {
 
     var body: some View {
         Section {
-            Button { controller.search(input) } label: {
+            Button { RailTrace.mark("Button"); controller.search(input) } label: {
                 if controller.isSearching {
                     Label {
                         Text(localization.text("ios.editor.timetableSearching"))
@@ -40,6 +40,7 @@ struct TimetableQuickMatchView: View {
                     ? "ios.editor.timetableVerifiedRoute"
                     : "ios.editor.timetablePublishedDraft")
                 Button {
+                    RailTrace.mark("Button")
                     onSelect(trip)
                     controller.didSelectMatch()
                 } label: {
@@ -57,7 +58,7 @@ struct TimetableQuickMatchView: View {
                         ForEach(sources) { source in
                             if let url = URL(string: source.urlOrLocator),
                                ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
-                                Link(source.title, destination: url)
+                                Link(source.title, destination: url).railTraceTap("Link")
                             } else {
                                 Text(source.title).foregroundStyle(.secondary)
                             }

@@ -925,6 +925,10 @@ public enum TrainValidation {
         let value = jsTrim(jsToString(code ?? .null))
         let units = Array(value.utf16)
 
+        // Reviewed additions in the Japan station catalog. They use the
+        // Japan lookup path, without accepting arbitrary alphanumeric IDs.
+        if value == "M000001" || value == "M000002" { return "N02" }
+
         // ^\d{6}$ — ASCII digits only, because JavaScript's \d has no /u flag.
         if units.count == 6 && units.allSatisfy(isASCIIDigit) { return "N02" }
 

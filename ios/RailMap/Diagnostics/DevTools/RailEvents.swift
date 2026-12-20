@@ -1,4 +1,4 @@
-#if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+#if DEBUG
 import SwiftUI
 import OSLog
 
@@ -21,7 +21,9 @@ import OSLog
     private(set) var entries: [Entry] = []
 
     // Only fixed event names and app-defined enum values, never trip contents.
-    static func record(_ area: Area, _ event: String, _ level: Level = .info) {
+    static func record(_ area: Area, _ event: String, _ level: Level = .info,
+                       file: StaticString = #fileID, line: Int = #line, member: StaticString = #function) {
+        RailTrace.record(area.rawValue + "." + level.rawValue, event, file: file, line: line, member: member)
         let log = shared
         log.sequence += 1
         let entry = Entry(id: log.sequence, time: Date(), area: area, level: level, event: event)
@@ -34,6 +36,9 @@ import OSLog
     func clear() { entries.removeAll(keepingCapacity: true) }
 }
 
+#endif
+
+#if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
 @MainActor @Observable final class PanelInspector {
     static let shared = PanelInspector()
     enum Action: String, CaseIterable {

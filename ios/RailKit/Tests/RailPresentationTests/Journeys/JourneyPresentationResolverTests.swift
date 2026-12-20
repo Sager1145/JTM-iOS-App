@@ -192,10 +192,9 @@ struct JourneyPresentationResolverTests {
         #expect(primary(.resolved, .editing(isDirty: true, isValid: false)) == nil)
         // Nothing has changed yet, so there is nothing to save.
         #expect(primary(.resolved, .editing(isDirty: false, isValid: true)) == nil)
-        // A solve already in flight has no button: §13.2, and pressing
-        // "rebuild" against it would be a second answer to one question.
-        #expect(primary(.resolving(completed: 1, total: 3), nil) == nil)
-        #expect(primary(.unknown, nil) == nil)
+        // Camera focus can wait for the current solve.
+        #expect(primary(.resolving(completed: 1, total: 3), nil) == .locate)
+        #expect(primary(.unknown, nil) == .locate)
     }
 
     // MARK: - §7.5 / §11.2 no permanent success badge

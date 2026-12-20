@@ -54,11 +54,11 @@ struct EditorInsertionView: View, JourneyEditorLabelling {
                             allowedLineIDs: allowOtherStations || candidateLineIDs.isEmpty ? nil : candidateLineIDs)
                     } label: {
                         Label(localization.text("ios.newTrip.searchStation"), systemImage: "magnifyingglass")
-                    }
+                    }.railTraceTap("NavigationLink")
                     .accessibilityIdentifier("newTripSearchInsert")
                     .disabled(!loaded)
                     if !suggestedStations.isEmpty || !candidateLineIDs.isEmpty {
-                        Toggle(localization.text("ios.newTrip.allowOutside"), isOn: $allowOtherStations)
+                        Toggle(localization.text("ios.newTrip.allowOutside"), isOn: ($allowOtherStations).railTraced("Toggle"))
                             .accessibilityIdentifier("newTripAllowOutside")
                     }
                     if conflict { Text(localization.text("ios.newTrip.fillConflict")).foregroundStyle(.secondary) }
@@ -69,7 +69,7 @@ struct EditorInsertionView: View, JourneyEditorLabelling {
                 }
                 Section(localization.text("ios.newTrip.insertSection")) {
                     if !insertion.recorded && model.awaitingRouteRequest {
-                        Button(localization.text("ios.newTrip.findRoutes")) { model.requestRoutes() }
+                        Button(localization.text("ios.newTrip.findRoutes")) { RailTrace.mark("Button"); model.requestRoutes() }
                             .disabled(model.requiredInput != nil || model.invalidNewOrder)
                             .accessibilityIdentifier("newTripFindSectionRoutes")
                     } else if !loaded || (!query.isEmpty && filteredQuery != query) { ProgressView() }
@@ -88,11 +88,12 @@ struct EditorInsertionView: View, JourneyEditorLabelling {
                         let narrow = !includesService && !direct.isEmpty && matching.contains { Set($0.choice.lineIDs).count > 1 }
                         let visible = narrow && !includeChanges ? direct : matching
                         if narrow {
-                            Toggle(localization.text("ios.newTrip.otherPaths"), isOn: $includeChanges)
+                            Toggle(localization.text("ios.newTrip.otherPaths"), isOn: ($includeChanges).railTraced("Toggle"))
                                 .accessibilityIdentifier("newTripInsertOtherPaths")
                         }
                         if visible.contains(where: { available.contains($0.id) }), let compareRoutes {
                             Button {
+                                RailTrace.mark("Button")
                                 let usable = visible.filter { available.contains($0.id) }
                                 let original = codes
                                 compareRoutes(EditorRouteComparison(model: model, candidates: usable,
@@ -109,7 +110,7 @@ struct EditorInsertionView: View, JourneyEditorLabelling {
                         if available.isEmpty && !searchLimited { Text(localization.text("ios.newTrip.fillConflict")) }
                         ForEach(visible) { route in
                             let permitted = available.contains(route.id) && (!model.isNewTrip || model.requiredInput == nil)
-                            Button { apply(route) } label: {
+                            Button { RailTrace.mark("Button"); apply(route) } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     if permitted && visible.first(where: { available.contains($0.id) })?.id == route.id {
                                         Label(localization.text("ios.newTrip.recommended"), systemImage: "checkmark.circle")

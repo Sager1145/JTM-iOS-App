@@ -61,6 +61,7 @@ struct MapInfoView: View {
         // §4.2: this sheet is ABOUT the map, so it must not cover all of it —
         // half by default, full when the reader pulls it up. Declared here
         // rather than at the presenter.
+        .railMapPanelSizing()
         .railSheet(.half)
     }
 
@@ -234,7 +235,7 @@ private struct SourceRow: View {
                                     } ?? link.label,
                                     systemImage: "arrow.up.right.square")
                                     .font(.footnote) // ui-token-ok: link label
-                            }
+                            }.railTraceTap("Link")
                         }
                     }
                 }

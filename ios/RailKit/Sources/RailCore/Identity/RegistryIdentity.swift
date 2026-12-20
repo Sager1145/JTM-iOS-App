@@ -785,10 +785,9 @@ public enum RegistryIdentityLookup {
     /// Async overload. Child tasks inherit the override; `Task.detached` does not.
     @_spi(Testing) public static func withTestPhase<T>(
         _ provider: PhaseProvider?,
-        isolation: isolated (any Actor)? = #isolation,
-        operation: () async throws -> T
+        operation: nonisolated(nonsending) () async throws -> T
     ) async rethrows -> T {
-        try await $testOverride.withValue(.phase(provider), operation: operation, isolation: isolation)
+        try await $testOverride.withValue(.phase(provider), operation: operation)
     }
 
     /// The app's background-preload provider. A nil provider is unavailable for every region.

@@ -54,9 +54,9 @@ struct EditorTextField: View {
     }
 
     private var textField: some View {
-        TextField(title, text: $text, prompt: Text(prompt ?? title))
+        TextField(title, text: ($text).railTraced("TextField"), prompt: Text(prompt ?? title))
             .labelsHidden()
-            .onSubmit { onSubmit?() }
+            .onSubmit { RailTrace.mark("onSubmit"); onSubmit?() }
     }
 }
 
@@ -126,7 +126,7 @@ struct EditorInlineTextField: View {
     var keyboard: UIKeyboardType = .default
 
     var body: some View {
-        TextField(title, text: $text)
+        TextField(title, text: ($text).railTraced("TextField"))
             .multilineTextAlignment(.trailing)
             .keyboardType(keyboard)
             .autocorrectionDisabled()
@@ -142,7 +142,7 @@ struct EditorSuggestionChip: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button(action: { [perform = action] in RailTrace.mark("Button"); perform() }) {
             Label(value, systemImage: "clock.arrow.circlepath")
                 .font(.footnote) // ui-token-ok: button label inside capsule style
                 .lineLimit(1)

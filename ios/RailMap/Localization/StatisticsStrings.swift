@@ -51,9 +51,9 @@ enum StatisticsStrings {
             .en: "Activity", .ja: "乗車の推移", .zhHans: "乘车趋势", .zhHant: "乘車趨勢",
         ],
         "ios.stats.coverageBasis": [
-            .en: "Each section counts once, even if you travelled it several times.",
-            .ja: "同じ区間を何度乗っても、乗車距離には一度だけ含めます。",
-            .zhHans: "重复乘坐的区段只计一次。", .zhHant: "重複搭乘的區段只計一次。",
+            .en: "Each section counts once in the network total. Categories can overlap and vary by region.",
+            .ja: "路線網の合計では各区間を一度だけ数えます。分類は地域により異なり、重複する場合があります。",
+            .zhHans: "路网总里程中每个区段只计一次。分类因地区而异，可能重叠。", .zhHant: "路網總里程中每個區段只計一次。分類依地區而異，可能重疊。",
         ],
         "ios.stats.serviceDistance": [
             .en: "Distance by service", .ja: "列車種別ごとの距離",
@@ -360,8 +360,8 @@ enum StatisticsStrings {
             .zhHans: "显示 {n} 个行程", .zhHant: "顯示 {n} 個行程",
         ],
         "ios.stats.totalRiddenKm": [
-            .en: "Total ridden km", .ja: "乗車した全区間",
-            .zhHans: "已乘总里程", .zhHant: "已乘總里程",
+            .en: "Unique track distance", .ja: "乗車区間の距離（重複除外）",
+            .zhHans: "已乘区段去重里程", .zhHant: "已乘區段不重複里程",
         ],
         "ios.stats.currentRiddenKm": [
             .en: "Current network ridden", .ja: "現行路線の乗車",

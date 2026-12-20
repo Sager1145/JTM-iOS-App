@@ -596,7 +596,7 @@ enum EditorStrings {
             .zhHant: "{count} 個區間都畫在實測鐵路上。",
             .zhHans: "{count} 个区间都画在实测铁路上。",
             .ja: "{count} 区間すべてを実測の線形上に描画しました。",
-            .en: "All {count} sections are drawn on surveyed railway.",
+            .en: "All {count} track sections are drawn. One stop-to-stop leg can use multiple sections.",
         ],
         "ios.route.needsReview": [
             .zhHant: "路線需要檢查", .zhHans: "路线需要检查", .ja: "経路の確認が必要です",
@@ -611,6 +611,12 @@ enum EditorStrings {
         "ios.route.unavailable": [
             .zhHant: "無法繪製路線", .zhHans: "无法绘制路线", .ja: "経路を描画できません",
             .en: "Route unavailable",
+        ],
+        "ios.route.stationNotMatched": [
+            .en: "Couldn’t match “{station}” to the railway network. Edit the journey and select the station and line.",
+            .ja: "「{station}」を路線網と照合できませんでした。旅程を編集し、駅と路線を選択してください。",
+            .zhHans: "无法在铁路网中匹配“{station}”。请编辑行程，选择车站和线路。",
+            .zhHant: "無法在鐵路網中配對「{station}」。請編輯行程，選擇車站和路線。",
         ],
         "ios.route.unavailableDetail": [
             .zhHant: "這趟行程的 {expected} 個區間都沒有找到符合目前線路約束的路徑。",

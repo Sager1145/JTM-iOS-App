@@ -47,6 +47,7 @@ public final class LabelLayout: @unchecked Sendable {
     private var previousAnchor: [String: LabelAnchor] = [:]           // list position (map-fixed) held per name key (R-41 §3)
     private var levelCache: [String: [UInt8]] = [:]
     private var levelCacheGraph: UInt64?                                // RailGraph.instanceID the cache belongs to (K-3)
+    private var overviewCache: (graphID: UInt64, ranked: [StationIndex])?
     private var carrierCache: (graphID: UInt64, carriers: Set<StationIndex>)?
     /// Line-label position maps, one per label feature, kept while the feature is in the pass (R-50, LinePlacer.swift).
     private var placers: [LinePlacerKey: LinePlacer] = [:]
@@ -98,23 +99,62 @@ public final class LabelLayout: @unchecked Sendable {
         //    LABEL-008). Band → zoomBand; inside and placed → placed; inside and not placed → unstaged; gone → zoomOutside.
         let carriers = nameCarriers(graph)
         let headingByte = StationLabelSides.headingByte(axisX: camera.axisX)     // R-41 §2.4
-        let named = markers.filter { carriers.contains($0.station) && $0.zone != .outside }
-            .sorted { (graph.stations[$0.station].minZoomRank, $0.station) < (graph.stations[$1.station].minZoomRank, $1.station) }
+        // Phone overviews need names before the desktop icon window opens.
+        // Source those captions from the loaded graph and keep the dot pass unchanged.
+        let overview = profile.phoneStationLabels && zoom.z < 13
+        let overviewStyle = overview ? Self.overviewStyle(period: textStyles.period) : nil
+        let budget = max(4, Int(camera.viewportPt.x * camera.viewportPt.y / (z < 8 ? 44000 : z < 11 ? 23000 : 11500)))
+        let named: [(StationIndex, StationMarker?)]
+        if overview {
+            let indexed = Dictionary(markers.map { ($0.station, $0) }, uniquingKeysWith: { a, _ in a })
+            // Keep the sort off subsequent pinch frames for this merged tile graph.
+            if overviewCache?.graphID != graph.instanceID {
+                let ranked = carriers.filter { i in
+                    let r = graph.stations[i]
+                    return !r.labelSuppressed && r.ownLabel && !r.name.isEmpty
+                        && (!r.lines.isEmpty || !r.children.isEmpty)
+                }.sorted { i, j in
+                    let a = graph.stations[i], b = graph.stations[j]
+                    if a.minZoomRank != b.minZoomRank { return a.minZoomRank < b.minZoomRank }
+                    let lhs = a.lines.count + a.children.count, rhs = b.lines.count + b.children.count
+                    return lhs == rhs ? a.id < b.id : lhs > rhs
+                }
+                overviewCache = (graph.instanceID, ranked)
+            }
+            var candidates: [(StationIndex, StationMarker?)] = []
+            for i in overviewCache?.ranked ?? [] {
+                let r = graph.stations[i]
+                guard (r.maxZoomRank == 0 || zoom.z < Double(r.maxZoomRank)),
+                      viewport.contains(camera.view(r.point)) else { continue }
+                candidates.append((i, indexed[i]))
+                if candidates.count >= budget * 12 { break }
+            }
+            named = candidates
+        } else {
+            named = markers.filter { carriers.contains($0.station) && $0.zone != .outside }
+                .sorted { (graph.stations[$0.station].minZoomRank, $0.station) < (graph.stations[$1.station].minZoomRank, $1.station) }
+                .map { ($0.station, $0) }
+        }
+        var overviewNames = Set<String>()
         var nameKeys = Set<String>()
         var keptStations: [String: StationLabelPlacement] = [:]
         var drawnStationKeys = Set<String>()
-        for m in named {
-            let record = graph.stations[m.station]
+        for (station, marker) in named {
+            if overview && result.stations.count >= budget { break }
+            let record = graph.stations[station]
+            let anchorMap = marker.map { Self.iconCentre($0, camera: camera) } ?? record.point
+            let iconHalf = Double(marker?.radiusPx ?? 0) / camera.contentScale
             let key = "sn:" + record.id
             nameKeys.insert(key)
             // The caption and the station's own icon are one composite label (`CaptionedIconLabelPart`, R-39a §1.3):
             // the caption is tested against every other box, never against its own icon.
-            let ownIcon: Rect2? = m.icon == .none ? nil : {
-                let c = camera.view(Self.iconCentre(m, camera: camera)), r = Double(m.radiusPx) / camera.contentScale
+            let ownIcon: Rect2? = marker.flatMap { m in
+                guard m.icon != .none else { return nil }
+                let c = camera.view(anchorMap), r = iconHalf
                 return Rect2(minX: c.x - r, minY: c.y - r, maxX: c.x + r, maxY: c.y + r)
-            }()
+            }
             func captionFree(_ box: OrientedBox) -> Bool { free(ownIcon.map { Self.outside(box, $0) } ?? [box]) }
-            if m.zone == .band {
+            if !overview && marker?.zone == .band {
                 events.append((key, .zoomBand))
                 if displayState(key) != .hidden, var last = lastStations[key] {
                     last.box = Self.stationBox(last, camera: camera, pad: pad)
@@ -130,8 +170,8 @@ public final class LabelLayout: @unchecked Sendable {
             // complex child without a placement list (R-41 §2.2, no label of its own): no text, no collision box, no
             // ghost; the name key keeps the icon and dots it draws (D-11): placed on screen, unstaged off screen.
             guard let sides = StationLabelSides.sides(record, tileZoom: graph.tileZoom),
-                  let style = textStyles.station(m), style.showsText, style.visible else {
-                let onView = viewport.contains(camera.view(Self.iconCentre(m, camera: camera)))
+                  let style = overviewStyle ?? marker.flatMap(textStyles.station), style.showsText, style.visible else {
+                let onView = viewport.contains(camera.view(anchorMap))
                 events.append((key, onView ? .placed : .unstaged))
                 if onView { drawnStationKeys.insert(key) } else { result.rejected += 1 }
                 continue
@@ -143,13 +183,15 @@ public final class LabelLayout: @unchecked Sendable {
             } ?? record.nameEn
             let native = catalog?.localizedStations[tileLanguage]?[record.name] ?? record.name
             let shown = LabelNames.shown(name: native, nameEn: translated, tileLanguage: tileLanguage)
+            if overview && overviewNames.contains(shown.text) {
+                events.append((key, .zoomOutside))
+                continue
+            }
             let mode = BreakMode(languageTag: shown.languageTag)
             let texts = TextWrap.lines(shown.text, maxChars: style.wrapMaxChars, mode: mode,
                                        sets: textStyles.breakSets[mode] ?? .latin)
             let metrics = texts.map { measurer.line($0, font: style.font, trackingPt: style.trackingPt) }
-            let anchorMap = Self.iconCentre(m, camera: camera)
             let anchorView = camera.view(anchorMap)
-            let iconHalf = Double(m.radiusPx) / camera.contentScale
             let widest = metrics.map(\.width).max() ?? 0
             let reach = iconHalf + max(style.margins.left, style.margins.right) + widest + style.font.size * Double(texts.count + 1)
             guard viewport.insetBy(-reach).contains(anchorView) else {          // off screen: unstaged
@@ -167,8 +209,10 @@ public final class LabelLayout: @unchecked Sendable {
                                       alignment: StationTextOrigin.alignment(a))
                 let offset = StationTextOrigin.offset(position: a, iconHalf: iconHalf, margins: style.margins, block: block)
                 let box = OrientedBox(center: anchorView + offset, halfExtents: block.size / 2 + Vec2(pad, pad))
+                let bounds = box.bounds
+                if overview && (bounds.minX < 0 || bounds.minY < 0 || bounds.maxX > viewport.maxX || bounds.maxY > viewport.maxY) { continue }
                 if onScreen([box]) && captionFree(box) {
-                    placed = StationLabelPlacement(key: key, station: m.station, text: shown.text, lines: block.lines,
+                    placed = StationLabelPlacement(key: key, station: station, text: shown.text, lines: block.lines,
                                                    anchorMapPoint: anchorMap, anchor: a, screenOffset: offset,
                                                    size: block.size, textStyle: style, minZoomRank: record.minZoomRank,
                                                    box: box, outcome: .success, trigger: .placed)
@@ -180,6 +224,7 @@ public final class LabelLayout: @unchecked Sendable {
                 occupied.insert(p.box)
                 events.append((key, .placed))
                 result.stations.append(p)
+                if overview { overviewNames.insert(shown.text) }
                 keptStations[key] = p
                 drawnStationKeys.insert(key)
                 previousAnchor[key] = placedListPosition
@@ -193,6 +238,10 @@ public final class LabelLayout: @unchecked Sendable {
         for (key, var last) in lastStations where keptStations[key] == nil && !drawnStationKeys.contains(key)
             && displayState(key) != .hidden {
             last.box = Self.stationBox(last, camera: camera, pad: pad)
+            if overview {
+                guard free([last.box]), !overviewNames.contains(last.text) else { continue }
+                occupied.insert(last.box)
+            }
             last.trigger = nameKeys.contains(key) ? .unstaged : .zoomOutside
             result.ghostStations.append(last)
             keptStations[key] = last
@@ -402,6 +451,18 @@ public final class LabelLayout: @unchecked Sendable {
 
         result.events = events
         return result
+    }
+
+    private static func overviewStyle(period: Period) -> ResolvedTextStyle {
+        let ink = RGBA8(r: 35, g: 44, b: 58, a: 255)
+        let paper = RGBA8(r: 255, g: 255, b: 255, a: 255)
+        return ResolvedTextStyle(elementId: "phoneStation", recordId: 0,
+            font: TextFont(key: FontKey("%$medium")!, size: 12), sizeInterpolated: false,
+            textColor: period == .dark ? paper : ink, haloColor: period == .dark ? ink : paper,
+            haloWidthPt: 1.5, opacity: 1, colorSource: 0, layoutStyle: 1, showsText: true, visible: true,
+            textSource: 3, trackingPt: 0, wrapMaxChars: 15,
+            margins: LabelMargins(top: 4, left: 4, bottom: 4, right: 4), lineHeight: 1.2,
+            secondaryGapPt: 0, haloMaxDistancePt: 5)
     }
 
     // MARK: Name carrier (H-15)

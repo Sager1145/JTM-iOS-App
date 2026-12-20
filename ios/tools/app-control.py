@@ -255,6 +255,35 @@ def http_ready(a):
     return int(port), token
 
 
+def cmd_telemetry(a):
+    """Read without enqueueing a command, writing a receipt or generating more events."""
+    cursor, session = a.after, None
+    if cursor < 0:
+        out({"error": "--after must be non-negative"}, 1)
+    while True:
+        port, token = http_ready(a)
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/telemetry?after={cursor}",
+            headers={"X-RailControl-Token": token})
+        try:
+            with urllib.request.urlopen(req, timeout=a.timeout or 5) as response:
+                packet = json.load(response)
+        except (OSError, ValueError) as error:
+            out({"error": f"telemetry unavailable: {error}"}, 1)
+        if not a.follow:
+            out(packet, 0)
+        if session is not None and packet["session"] != session:
+            cursor, session = 0, None
+            continue
+        session = packet["session"]
+        if packet["discarded"] > cursor:
+            print(f"Missed {packet['discarded'] - cursor} expired events", file=sys.stderr)
+        for event in packet["events"]:
+            print(json.dumps(dict(event, session=session), ensure_ascii=False), flush=True)
+        cursor = packet["latest"]
+        time.sleep(0.5)
+
+
 def send_http(a, request):
     """POST /command to the app's localhost server; the response IS the result."""
     port, token = http_ready(a)
@@ -667,10 +696,17 @@ def main():
                     help="build/install/launch: product configuration (Release only for check-release)")
     ap.add_argument("--dry-run", action="store_true", help="build: print the xcodebuild command")
     ap.add_argument("--data-only", action="store_true", help="print only the result's data on success")
-    ap.add_argument("action", help="a command, or build|install|launch|terminate|ready|pull-screenshot|devtools|check-release|sweep|memory-score")
+    ap.add_argument("--after", type=int, default=0, help="telemetry: only events after this sequence")
+    ap.add_argument("--follow", action="store_true", help="telemetry: live JSON lines until interrupted")
+    ap.add_argument("action", help="a command, or telemetry|build|install|launch|terminate|ready|pull-screenshot|devtools|check-release|sweep|memory-score")
     ap.add_argument("rest", nargs="*", help="key=value args (or the screenshot name for pull-screenshot)")
     a = ap.parse_args()
 
+    if a.action == "telemetry":
+        try:
+            cmd_telemetry(a)
+        except KeyboardInterrupt:
+            return
     if a.action == "build":
         cmd_build(a)
     if a.action == "memory-score":

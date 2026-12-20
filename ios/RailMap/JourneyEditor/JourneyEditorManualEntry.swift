@@ -34,6 +34,7 @@ struct PlatformEntryBadge: View {
 
     var body: some View {
         Button {
+            RailTrace.mark("Button")
             openPlatform?($platform)
         } label: {
             Text(platform.map { localization.text(
@@ -104,6 +105,7 @@ private struct PlatformPad: View {
             LazyVGrid(columns: columns, spacing: RailSpacing.s4) {
                 ForEach(1...20, id: \.self) { number in
                     Button {
+                        RailTrace.mark("Button")
                         platform = number
                         done()
                     } label: {
@@ -120,16 +122,17 @@ private struct PlatformPad: View {
                 }
             }
             HStack(spacing: RailSpacing.s8) {
-                TextField(localization.text("ios.newTrip.platformOther", fallback: "Other"), text: $other)
+                TextField(localization.text("ios.newTrip.platformOther", fallback: "Other"), text: ($other).railTraced("TextField"))
                     .keyboardType(.numberPad)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: otherFieldWidth)
-                    .onSubmit(commitOther)
-                Button(localization.text("ios.done", fallback: "Done"), action: commitOther)
+                    .onSubmit({ [perform = commitOther] in RailTrace.mark("onSubmit"); perform() })
+                Button(localization.text("ios.done", fallback: "Done"), action: { [perform = commitOther] in RailTrace.mark("Button"); perform() })
                     .lineLimit(1).fixedSize()
                     .disabled(Int(other) == nil)
                 Spacer(minLength: 0)
                 Button(localization.text("ios.newTrip.platformClear", fallback: "Clear"), role: .destructive) {
+                    RailTrace.mark("Button")
                     platform = nil
                     done()
                 }
@@ -163,11 +166,11 @@ struct VehiclePickerView: View {
         List {
             Section {
                 HStack {
-                    TextField(localization.text("ios.editor.vehicleType"), text: $typed)
+                    TextField(localization.text("ios.editor.vehicleType"), text: ($typed).railTraced("TextField"))
                         .submitLabel(.done)
-                        .onSubmit(commitTyped)
+                        .onSubmit({ [perform = commitTyped] in RailTrace.mark("onSubmit"); perform() })
                         .accessibilityIdentifier("vehiclePickerField")
-                    Button(localization.text("ios.done", fallback: "Done"), action: commitTyped)
+                    Button(localization.text("ios.done", fallback: "Done"), action: { [perform = commitTyped] in RailTrace.mark("Button"); perform() })
                         .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -185,6 +188,7 @@ struct VehiclePickerView: View {
             if vehicleType != nil {
                 Section {
                     Button(localization.text("ios.newTrip.platformClear", fallback: "Clear"), role: .destructive) {
+                        RailTrace.mark("Button")
                         vehicleType = nil
                         dismiss()
                     }

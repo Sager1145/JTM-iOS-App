@@ -175,6 +175,12 @@ final class TileScheduler: @unchecked Sendable {
     private var dirty = true
     private var drawn: Set<TileKey> = []
     private var lastSignature: [Int]?
+
+    // The consumer may have discarded its frame while this pack was inactive.
+    // Republish even when the camera and tile generation are unchanged.
+    func invalidatePublishedFrame() {
+        lastSignature = nil
+    }
     private var counters = LoadStats()
     private var latencies: [Double] = []                 // ms, last 256
 

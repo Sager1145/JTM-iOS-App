@@ -62,7 +62,7 @@ struct ShareRegionPicker: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
-        }
+        }.railTraceTap("Menu")
         .menuStyle(.button)
         .jtmPlainAction()
         .accessibilityLabel(localization.text("ios.stats.shareCardRegion"))
@@ -71,7 +71,7 @@ struct ShareRegionPicker: View {
     }
 
     private func choice(_ value: ShareRegion) -> some View {
-        Button { selection = value } label: {
+        Button { RailTrace.mark("Button"); selection = value } label: {
             if selection == value {
                 Label(value.title(localization), systemImage: "checkmark")
             } else {

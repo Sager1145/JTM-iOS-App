@@ -28,11 +28,12 @@ struct EditorDateField: View {
                 dateTextField
             }
             .frame(minHeight: RailSize.touch)
-            DatePicker(title, selection: pickerSelection, displayedComponents: .date)
+            DatePicker(title, selection: (pickerSelection).railTraced("DatePicker"), displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .environment(\.timeZone, clock.timeZone)
                 .environment(\.calendar, clock.calendar)
             Button(localization.text("ios.editor.useSelectedDate")) {
+                RailTrace.mark("Button")
                 let formatted = RecordDate.text(from: pickerSelection.wrappedValue, in: clock)
                 if case .valid(_, _, _, let canonical) = EditorTime.parseDate(formatted) {
                     date = canonical
@@ -55,13 +56,14 @@ struct EditorDateField: View {
     }
 
     private var baseTextField: some View {
-        TextField(title, text: text, prompt: Text(localization.text("ios.newTrip.dateHint", fallback: "YYYY-MM-DD")))
+        TextField(title, text: (text).railTraced("TextField"), prompt: Text(localization.text("ios.newTrip.dateHint", fallback: "YYYY-MM-DD")))
             .keyboardType(.numbersAndPunctuation)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .accessibilityIdentifier(accessibilityID ?? "")
             // Short forms (1105, 11/5, 20261105) become the full date on Return.
             .onSubmit {
+                RailTrace.mark("onSubmit")
                 let year = clock.calendar.component(.year, from: pickerSelection.wrappedValue)
                 if case .valid(_, _, _, let canonical) = EditorTime.parseDateInput(date, defaultYear: year) {
                     date = canonical
@@ -111,7 +113,7 @@ struct CivilClockInput: View {
     @Environment(AppLocalization.self) private var localization
 
     var body: some View {
-        TextField(title, text: Binding(
+        TextField(title, text: (Binding(
             get: { JourneyTimeText(serviceTime).clock },
             set: { input in
                 let day = editingDay ?? JourneyTimeText(serviceTime).dayOffset
@@ -123,7 +125,7 @@ struct CivilClockInput: View {
                 }
                 serviceTime = updated
             }
-        ), prompt: Text(localization.text("ios.newTrip.clockHint", fallback: "H:MM")))
+        )).railTraced("TextField"), prompt: Text(localization.text("ios.newTrip.clockHint", fallback: "H:MM")))
         .focused($focused)
         .onChange(of: focused) { _, active in if !active { editingDay = nil } }
         .keyboardType(.numbersAndPunctuation)
@@ -171,14 +173,14 @@ struct EditorTimeField: View {
             if let dateBounds {
                 DatePicker(
                     localization.text("ios.editor.date"),
-                    selection: pickerDateSelection,
+                    selection: (pickerDateSelection).railTraced("DatePicker"),
                     in: dateBounds,
                     displayedComponents: .date)
                     .environment(\.timeZone, regionClock.timeZone)
                     .environment(\.calendar, regionClock.calendar)
                     .accessibilityIdentifier("\(accessibilityID ?? "rideEditorTime")Date")
             } else {
-                Picker(localization.text("ios.editor.serviceDay"), selection: pickerDay) {
+                Picker(localization.text("ios.editor.serviceDay"), selection: (pickerDay).railTraced("Picker")) {
                     Text(localization.text("ios.editor.today")).tag(ServiceDay.today)
                     Text(localization.text("ios.editor.nextServiceDay")).tag(ServiceDay.next)
                     Text(localization.text("ios.editor.later")).tag(ServiceDay.later)
@@ -188,15 +190,16 @@ struct EditorTimeField: View {
                         localization.text("ios.editor.serviceDaysLater", params: [
                             "count": .number(Double(pickerDayOffset.wrappedValue))
                         ]),
-                        value: pickerDayOffset,
+                        value: (pickerDayOffset).railTraced("Stepper"),
                         in: 2...Self.maximumPickerDayOffset
                     )
                 }
             }
-            DatePicker(title, selection: pickerSelection, displayedComponents: .hourAndMinute)
+            DatePicker(title, selection: (pickerSelection).railTraced("DatePicker"), displayedComponents: .hourAndMinute)
                 .environment(\.timeZone, regionClock.timeZone)
                 .environment(\.calendar, regionClock.calendar)
             Button(localization.text("ios.editor.useSelectedTime")) {
+                RailTrace.mark("Button")
                 let parts = regionClock.calendar.dateComponents(
                     [.hour, .minute], from: pickerSelection.wrappedValue)
                 let confirmed = EditorTime.confirmPicker(
@@ -377,7 +380,7 @@ struct TypedDateTimeField: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
-                TextField(localization.text("ios.newTrip.dateHint", fallback: "YYYY-MM-DD"), text: input(.date))
+                TextField(localization.text("ios.newTrip.dateHint", fallback: "YYYY-MM-DD"), text: (input(.date)).railTraced("TextField"))
                     .keyboardType(.numbersAndPunctuation)
                     .font(.body.weight(.medium).monospacedDigit())
                     .multilineTextAlignment(.center)
@@ -387,8 +390,8 @@ struct TypedDateTimeField: View {
                     .background(RailPalette.field, in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
                     .accessibilityLabel(title)
                     .accessibilityIdentifier("\(identifier)Date")
-                    .onSubmit(submit)
-                TextField(localization.text("ios.newTrip.clockHint", fallback: "H:MM"), text: input(.time))
+                    .onSubmit({ [perform = submit] in RailTrace.mark("onSubmit"); perform() })
+                TextField(localization.text("ios.newTrip.clockHint", fallback: "H:MM"), text: (input(.time)).railTraced("TextField"))
                     .keyboardType(.numbersAndPunctuation)
                     .font(.body.weight(.semibold).monospacedDigit())
                     .multilineTextAlignment(.center)
@@ -398,8 +401,9 @@ struct TypedDateTimeField: View {
                     .background(RailPalette.field, in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
                     .accessibilityLabel("\(title) · \(localization.text("ios.newTrip.time"))")
                     .accessibilityIdentifier("\(identifier)Time")
-                    .onSubmit(submit)
+                    .onSubmit({ [perform = submit] in RailTrace.mark("onSubmit"); perform() })
                 Button {
+                    RailTrace.mark("Button")
                     focused = nil
                     showsCalendar.toggle()
                 } label: {
@@ -412,7 +416,7 @@ struct TypedDateTimeField: View {
             }
             if showsCalendar {
                 DatePicker(
-                    title, selection: calendarSelection,
+                    title, selection: (calendarSelection).railTraced("DatePicker"),
                     displayedComponents: timeIsSet ? [.date, .hourAndMinute] : [.date])
                     .environment(\.timeZone, clock.timeZone)
                     .environment(\.calendar, clock.calendar)
@@ -564,6 +568,6 @@ struct TypedDateTimeField: View {
     private func refresh(_ shown: Shown) {
         dateText = RecordDate.text(from: shown.day, in: clock)
         let parts = calendar.dateComponents([.hour, .minute], from: shown.clock)
-        timeText = shown.timeSet ? String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0) : ""
+        timeText = shown.timeSet ? String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0) : ""
     }
 }

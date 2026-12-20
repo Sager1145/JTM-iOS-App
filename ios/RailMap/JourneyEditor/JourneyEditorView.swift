@@ -52,7 +52,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
     @State private var step = Step.basics
     @State private var advancing = true
     @Namespace private var stepIndicator
-    private var showsRoute: Bool { !isNew || step == .route }
+    private var showsRoute: Bool { !isNew || step != .basics }
     private var planKey: String {
         guard !isNew || (showsRoute && model.requestedRouteIdentity == model.routeIdentity &&
                         model.routeEdited && model.timetableTrain == nil) else { return "" }
@@ -129,6 +129,11 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
 
     private var observedStack: some View {
         editorStack
+        #if DEBUG
+        .onChange(of: [model.package != nil, model.origin != nil, model.destination != nil, model.canSave], initial: true) { _, flags in
+            RailTrace.record("editor.state", "package=\(flags[0]) origin=\(flags[1]) destination=\(flags[2]) ready=\(flags[3])")
+        }
+        #endif
         .onChange(of: model.draft, initial: true) { _, value in
             model.detailIssues = RideDraftValidation.issues(
                 for: value, originalID: train.id, existingIDs: itineraries?.trainIDs ?? [])
@@ -261,6 +266,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                 Text(localization.text("ios.routeGuide.removalDetail",
                     params: ["stations": .string(request.stations.joined(separator: "、"))]))
                 Button(localization.text("ios.routeGuide.removeAndApply"), role: .destructive) {
+                    RailTrace.mark("Button")
                     resumeEditing()
                     switch request.action {
                     case .save: commit(confirmedRemoval: true)
@@ -271,10 +277,10 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
             } else {
                 Text(localization.text("ios.editor.discardTitle")).font(.headline)
                 Text(localization.text("ios.editor.discardDetail"))
-                Button(localization.text("ios.editor.discardChanges"), role: .destructive) { onCancel() }
+                Button(localization.text("ios.editor.discardChanges"), role: .destructive) { RailTrace.mark("Button"); onCancel() }
                     .accessibilityIdentifier("newTripDiscard")
             }
-            Button(localization.text("ios.editor.keepEditing"), action: resumeEditing)
+            Button(localization.text("ios.editor.keepEditing"), action: { [perform = resumeEditing] in RailTrace.mark("Button"); perform() })
         }
         .buttonStyle(.railSecondary)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -297,7 +303,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
             ForEach(Step.allCases, id: \.rawValue) { item in
                 let current = step == item
                 let done = item.rawValue < step.rawValue
-                Button { move(to: item) } label: {
+                Button { RailTrace.mark("Button"); move(to: item) } label: {
                     VStack(spacing: RailSpacing.s8) {
                         HStack(spacing: 4) {
                             if done { Image(systemName: "checkmark") }
@@ -364,7 +370,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                             progress
                             if let blocker = model.saveBlocker, step != .basics || model.requiredInput != nil,
                                blocker != .findingRoute || !model.awaitingRouteRequest {
-                                Button { jump(to: blocker.anchor, proxy: proxy) } label: {
+                                Button { RailTrace.mark("Button"); jump(to: blocker.anchor, proxy: proxy) } label: {
                                     Label(localization.text(blocker.key), systemImage: "arrow.down.circle")
                                         .font(.subheadline.weight(.medium))
                                         .multilineTextAlignment(.leading)
@@ -434,7 +440,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                 if isNew { EditorStationsSection(model: model) }
                 if model.awaitingRouteRequest {
                     Section {
-                        Button { model.requestRoutes() } label: {
+                        Button { RailTrace.mark("Button"); model.requestRoutes() } label: {
                             Label(localization.text("ios.newTrip.findRoutes"), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                                 .frame(maxWidth: .infinity, minHeight: RailSize.touch)
                         }
@@ -475,6 +481,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button(localization.text("ios.done", fallback: "Done")) {
+                    RailTrace.mark("Button")
                     UIApplication.shared.sendAction(
                         #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 }

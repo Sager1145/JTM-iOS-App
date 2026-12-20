@@ -31,6 +31,8 @@ enum DataStrings {
             .ja: "サンプルデータ · 読み取り専用プレビュー",
             .en: "Sample data · read-only preview",
         ],
+        "data.oneSavedOnDevice": [.en: "1 journey · saved on this device"],
+        "data.oneNotSavedOnDevice": [.en: "1 journey · not saved on this device yet"],
         "data.savedOnDevice": [
             .zhHant: "{count} 趟行程 · 已儲存在此裝置",
             .zhHans: "{count} 趟行程 · 已保存在此设备",
@@ -92,7 +94,7 @@ enum DataStrings {
             .zhHant: "目前的 {kept} 趟行程全部保留，檔案裡的 {count} 趟接在後面。",
             .zhHans: "当前的 {kept} 趟行程全部保留，文件里的 {count} 趟接在后面。",
             .ja: "現在の {kept} 本はすべて残り、ファイルの {count} 本が後ろに追加されます。",
-            .en: "All {kept} current journeys are kept; the {count} in the file are added after them.",
+            .en: "Existing journeys kept: {kept}. Incoming journeys: {count}.",
         ],
         "data.appendIdRule": [
             .zhHant: "ID 與現有行程相同時，新的一趟會取得新 ID（如 {example}）。現有行程不會被覆寫，也不會依 ID 更新。",
@@ -210,7 +212,7 @@ enum DataStrings {
             .zhHant: "其中 {count} 趟因為 ID 重複而改了 ID。",
             .zhHans: "其中 {count} 趟因为 ID 重复而改了 ID。",
             .ja: "うち {count} 本は ID の重複により ID を変更しました。",
-            .en: "{count} of them were given a new id because their id was already taken.",
+            .en: "Journeys assigned a new ID to avoid duplicates: {count}.",
         ],
         "data.importCancelled": [
             .zhHant: "已取消檢查。目前的行程沒有任何變更。",
@@ -224,6 +226,8 @@ enum DataStrings {
             .ja: "先に {count} 件の問題を直す必要があります。",
             .en: "{count} problems have to be fixed before this can be imported.",
         ],
+        "data.startImportOne": [.en: "Import 1 journey"],
+        "data.importDoneOne": [.en: "Imported 1 journey and saved it on this device."],
         "data.startImport": [
             .zhHant: "匯入 {count} 趟行程",
             .zhHans: "导入 {count} 趟行程",

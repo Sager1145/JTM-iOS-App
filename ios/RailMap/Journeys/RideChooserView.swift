@@ -81,6 +81,7 @@ struct RideChooserView: View {
 
     private func row(_ train: Train) -> some View {
         Button {
+            RailTrace.mark("Button")
             onPick(train)
         } label: {
             JourneySummaryRow(

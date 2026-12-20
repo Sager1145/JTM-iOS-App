@@ -25,6 +25,11 @@ for country in jp tw hk mo; do
 
     for family in stations station-readings station-names; do
         resource="$here/../app/data/$family$suffix.json"
+        # The native JP table keeps only verified translations. The web
+        # table can include character conversions for its own display rules.
+        if [ "$country" = jp ] && [ "$family" = station-names ]; then
+            resource="$here/Resources/jp-station-names.json"
+        fi
         if [ ! -f "$resource" ]; then
             echo "error: missing $resource" >&2
             exit 1

@@ -99,7 +99,9 @@ import Testing
         window.isHidden = false
         defer { window.isHidden = true }
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        let expected: Set<TripElement> = [.logo, .title, .date]
+        let expected: Set<TripElement> = [
+            .logo, .title, .date, .origin, .destination, .departure, .arrival, .arrow, .duration
+        ]
         #else
         let expected: Set<TripElement> = [.logo, .title]
         #endif

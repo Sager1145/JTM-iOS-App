@@ -18,9 +18,9 @@ struct TripHideSheet: View {
                     Section {
                         ForEach(regions) { region in
                             Toggle(localization.text(region.localizationKey, fallback: region.fallbackName),
-                                   isOn: Binding(
+                                   isOn: (Binding(
                                     get: { !filter.isRegionHidden(region) },
-                                    set: { filter.setRegion(region, hidden: !$0) }))
+                                    set: { filter.setRegion(region, hidden: !$0) })).railTraced("Toggle"))
                             .accessibilityIdentifier("tripHideRegion-\(region.code)")
                         }
                     } header: {
@@ -29,16 +29,16 @@ struct TripHideSheet: View {
                 }
                 ForEach(calendar, id: \.year) { entry in
                     Section {
-                        Toggle(String(entry.year), isOn: Binding(
+                        Toggle(String(entry.year), isOn: (Binding(
                             get: { !filter.isYearHidden(entry.year) },
-                            set: { filter.setYear(entry.year, hidden: !$0) }))
+                            set: { filter.setYear(entry.year, hidden: !$0) })).railTraced("Toggle"))
                         .font(.headline)
                         .accessibilityIdentifier("tripHideYear-\(entry.year)")
                         DisclosureGroup(localization.text("ios.hide.months", fallback: "Months")) {
                             ForEach(entry.months, id: \.self) { month in
-                                Toggle(monthLabel(month), isOn: Binding(
+                                Toggle(monthLabel(month), isOn: (Binding(
                                     get: { !filter.isMonthHidden(month) },
-                                    set: { filter.setMonth(month, hidden: !$0) }))
+                                    set: { filter.setMonth(month, hidden: !$0) })).railTraced("Toggle"))
                                 .accessibilityIdentifier("tripHideMonth-\(month)")
                             }
                         }
@@ -46,6 +46,7 @@ struct TripHideSheet: View {
                 }
                 Section {
                     Button(localization.text("ios.hide.showAll", fallback: "Show all")) {
+                        RailTrace.mark("Button")
                         filter.showAll()
                     }
                     .disabled(!filter.isActive)

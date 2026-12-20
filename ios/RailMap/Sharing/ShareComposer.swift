@@ -50,7 +50,10 @@ struct ShareComposer: View {
     /// The Journeys list as currently filtered, and the words for that filter.
     let sourceList: [Train]
     let sourceStatistics: [Train]
-    @State private var listRegion: ShareRegion = .all
+    @State private var independentListRegion: ShareRegion = .all
+    private var listRegion: ShareRegion {
+        request.scope == .statistics ? statsRegion : independentListRegion
+    }
     @State private var stationTicket = false
     @State private var stationNames: ShareStationNames = .translated
     @State private var ticketTitle = ""
@@ -77,7 +80,7 @@ struct ShareComposer: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scope: ShareScope
-    @State private var aspect: ShareCardAspect = .story
+    @AppStorage("journeyShare.aspect") private var aspect: ShareCardAspect = .story
     @State private var look: ColorScheme
     @State private var stopsMode: ShareStopsMode = .key
     let network: RailNetworkStore
@@ -121,6 +124,12 @@ struct ShareComposer: View {
     @State private var exporting = false
     @State private var exportFailed = false
     @State private var sharedFile: SharedFile?
+    @State private var showsZoom = false
+    /// The export bitmap, held only while the full-screen preview is open.
+    private enum ZoomPreview {
+        case loading, ready(UIImage, String), failed
+    }
+    @State private var zoomPreview: ZoomPreview = .loading
 
     struct SharedFile: Identifiable {
         let url: URL
@@ -142,11 +151,14 @@ struct ShareComposer: View {
         self.statistics = statistics
         self.statisticsTitle = statisticsTitle
         self.colorScheme = colorScheme
-        self.sourceList = listTrains
+        // From Stats both previews describe the same dated or grouped rides.
+        // The previously active journey tab may even be Upcoming.
+        self.sourceList = request.scope == .statistics ? statisticsTrains : listTrains
         self.sourceStatistics = statisticsTrains
-        self.listTitle = listTitle
+        self.listTitle = request.scope == .statistics ? statisticsTitle : listTitle
         _scope = State(initialValue: request.scope)
-        _look = State(initialValue: colorScheme)
+        let savedLook = UserDefaults.standard.string(forKey: "journeyShare.look")
+        _look = State(initialValue: savedLook == "dark" ? .dark : savedLook == "light" ? .light : colorScheme)
     }
 
     /// The scopes this opening can offer: the journey only when there is one.
@@ -214,6 +226,14 @@ struct ShareComposer: View {
         .disabled(exporting)
         .railMenuPresentationBackground()
         .accessibilityIdentifier("shareComposerRoot")
+        .onChange(of: look) { _, value in
+            UserDefaults.standard.set(value == .dark ? "dark" : "light", forKey: "journeyShare.look")
+        }
+        #if DEBUG
+        .onChange(of: scope, initial: true) { _, value in RailTrace.record("share.scope", value.rawValue) }
+        .onChange(of: aspect) { _, value in RailTrace.record("share.aspect", value.rawValue) }
+        .onChange(of: stopsMode) { _, value in RailTrace.record("share.stops", value.rawValue) }
+        #endif
         .task(id: scope) {
             guard scope != .journey, regions.contains(.jp) else { return }
             let isStats = scope == .statistics
@@ -274,6 +294,59 @@ struct ShareComposer: View {
         .sheet(item: $sharedFile) { file in
             ActivitySheet(items: [file.url, file.text])
         }
+        .fullScreenCover(isPresented: $showsZoom, onDismiss: { zoomPreview = .loading }) {
+            zoomCover
+        }
+    }
+
+    private func openZoom() {
+        guard content != nil, !showsZoom else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = reduceMotion
+        withTransaction(transaction) { showsZoom = true }
+    }
+
+    /// The picture at export resolution, rendered after the cover is up.
+    private var zoomCover: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            switch zoomPreview {
+            case .ready(let image, let description):
+                SharePreviewZoom(image: image, accessibilityLabel: localization.text("ios.journeyShare.preview"),
+                                 accessibilityValue: description)
+                    .ignoresSafeArea()
+            case .loading:
+                ProgressView().tint(.white)
+            case .failed:
+                ContentUnavailableView(localization.text("ios.journeyShare.failed"), systemImage: "photo")
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            SheetCloseButton(accessibilityLabel: Text(localization.text("ios.close", fallback: "Close"))) {
+                var transaction = Transaction()
+                transaction.disablesAnimations = reduceMotion
+                withTransaction(transaction) { showsZoom = false }
+            }
+            .accessibilityIdentifier("sharePreviewCloseButton")
+            .padding(RailSpacing.s16)
+        }
+        .environment(\.colorScheme, .dark)
+        .task {
+            guard let content else {
+                zoomPreview = .failed
+                return
+            }
+            let description = spokenPreview(content)
+            let image = await shareImage(content)
+            guard !Task.isCancelled, showsZoom else { return }
+            zoomPreview = image.map { .ready($0, description) } ?? .failed
+        }
+    }
+
+    private func spokenPreview(_ content: ShareCardContent) -> String {
+        ([content.spokenText] + (poster.map { card in
+            geometry.terminals.names.map { card.label(for: $0) }
+        } ?? [])).joined(separator: "\n")
     }
 
     private struct PreviewKey: Equatable {
@@ -399,6 +472,7 @@ struct ShareComposer: View {
                 Text(localization.text("ios.journeyShare.failed")).railText(.secondary)
             }
             Button {
+                RailTrace.mark("Button")
                 Task { await export() }
             } label: {
                 if exporting {
@@ -418,18 +492,30 @@ struct ShareComposer: View {
 
     /// Scale the export view without reflowing the ticket or the map labels.
     private func preview(_ content: ShareCardContent, size: CGSize, width: CGFloat) -> some View {
-        card(content, map: mapImage)
-            .scaleEffect(width / size.width, anchor: .topLeading)
-            .frame(width: width, height: width * size.height / size.width, alignment: .topLeading)
-            .clipped()
-            .overlay { if scope != .list { Rectangle().strokeBorder(ShareTheme.rule).railPassThrough() } }
-            .railAnimation(RailMotion.card, value: aspect, reduceMotion: reduceMotion)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(localization.text("ios.journeyShare.preview"))
-            .accessibilityValue(([content.spokenText] + (poster.map { card in
-                geometry.terminals.names.map { card.label(for: $0) }
-            } ?? [])).joined(separator: "\n"))
-            .accessibilityIdentifier("sharePreview")
+        Button(action: { [perform = openZoom] in RailTrace.mark("Button"); perform() }) {
+            card(content, map: mapImage)
+                .scaleEffect(width / size.width, anchor: .topLeading)
+                .frame(width: width, height: width * size.height / size.width, alignment: .topLeading)
+                .clipped()
+                .overlay(alignment: .topTrailing) {
+                    if scope != .list { Rectangle().strokeBorder(ShareTheme.rule) }
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(.black.opacity(0.6), in: Circle())
+                        .padding(8)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .railAnimation(RailMotion.card, value: aspect, reduceMotion: reduceMotion)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(localization.text("ios.journeyShare.preview"))
+        .accessibilityValue(spokenPreview(content))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("sharePreview")
     }
 
     @ViewBuilder private func card(_ content: ShareCardContent, map: UIImage?) -> some View {
@@ -450,12 +536,12 @@ struct ShareComposer: View {
             if scope != .journey, !regions.isEmpty {
                 ShareRegionPicker(localization: localization, regions: regions,
                                   index: scope == .statistics ? statsIndex : listIndex,
-                                  selection: scope == .statistics ? $statsRegion : $listRegion)
+                                  selection: (scope == .statistics || request.scope == .statistics) ? $statsRegion : $independentListRegion)
                 ShareTheme.rule.frame(height: 1)
             }
             if scope != .list {
                 optionRow(compact: compact, localization.text("ios.share.shape", fallback: "Shape")) {
-                    JTMSegments(localization.text("ios.share.shape", fallback: "Shape"), selection: $aspect, choices: ShareCardAspect.allCases) { aspect in
+                    JTMSegments(localization.text("ios.share.shape", fallback: "Shape"), selection: ($aspect).railTraced("JTMSegments"), choices: ShareCardAspect.allCases) { aspect in
                         localization.text(aspect.localizationKey)
                     }
                     .accessibilityIdentifier("shareAspectPicker")
@@ -463,7 +549,7 @@ struct ShareComposer: View {
                 ShareTheme.rule.frame(height: 1)
             }
             optionRow(compact: compact, localization.text("ios.share.look", fallback: "Look")) {
-                JTMSegments(localization.text("ios.share.look", fallback: "Look"), selection: $look, choices: [ColorScheme.light, ColorScheme.dark]) { choice in
+                JTMSegments(localization.text("ios.share.look", fallback: "Look"), selection: ($look).railTraced("JTMSegments"), choices: [ColorScheme.light, ColorScheme.dark]) { choice in
                     choice == ColorScheme.light ? localization.text("ios.share.look.light", fallback: "Light") : localization.text("ios.share.look.dark", fallback: "Dark")
                 }
                 .accessibilityIdentifier("shareLookPicker")
@@ -471,7 +557,7 @@ struct ShareComposer: View {
             if scope != .statistics {
                 ShareTheme.rule.frame(height: 1)
                 optionRow(compact: compact, localization.text("ios.journeyShare.names")) {
-                    JTMSegments(localization.text("ios.journeyShare.names"), selection: $stationNames, choices: [ShareStationNames.translated, ShareStationNames.original]) { choice in
+                    JTMSegments(localization.text("ios.journeyShare.names"), selection: ($stationNames).railTraced("JTMSegments"), choices: [ShareStationNames.translated, ShareStationNames.original]) { choice in
                         choice == ShareStationNames.translated ? localization.text("ios.journeyShare.translated") : localization.text("ios.journeyShare.original")
                     }
                     .accessibilityIdentifier("shareStationNamePicker")
@@ -480,7 +566,7 @@ struct ShareComposer: View {
             if scope == .list {
                 ShareTheme.rule.frame(height: 1)
                 optionRow(compact: compact, localization.text("ios.journeyShare.ticket")) {
-                    JTMSegments(localization.text("ios.journeyShare.ticket"), selection: $stationTicket, choices: [false, true]) { choice in
+                    JTMSegments(localization.text("ios.journeyShare.ticket"), selection: ($stationTicket).railTraced("JTMSegments"), choices: [false, true]) { choice in
                         choice == false ? localization.text("ios.journeyShare.totals") : localization.text("ios.journeyShare.stations")
                     }
                     .accessibilityIdentifier("shareTicketPicker")
@@ -494,15 +580,15 @@ struct ShareComposer: View {
             }
             if scope == .journey {
                 optionRow(compact: compact, localization.text("ios.share.stops", fallback: "Stops")) {
-                    JTMSegments(localization.text("ios.share.stops", fallback: "Stops"), selection: $stopsMode, choices: ShareStopsMode.allCases) { mode in
+                    JTMSegments(localization.text("ios.share.stops", fallback: "Stops"), selection: ($stopsMode).railTraced("JTMSegments"), choices: ShareStopsMode.allCases) { mode in
                         localization.text(mode.localizationKey)
                     }
                     .accessibilityIdentifier("shareStopsPicker")
                 }
-                Toggle(localization.text("ios.share.lineNames"), isOn: $showLineNames)
+                Toggle(localization.text("ios.share.lineNames"), isOn: ($showLineNames).railTraced("Toggle"))
                     .accessibilityIdentifier("shareLineNamesToggle")
                 if showsMap {
-                    Toggle(localization.text("ios.share.network"), isOn: $showNetwork)
+                    Toggle(localization.text("ios.share.network"), isOn: ($showNetwork).railTraced("Toggle"))
                         .accessibilityIdentifier("shareNetworkToggle")
                 }
             }
@@ -511,7 +597,7 @@ struct ShareComposer: View {
     }
 
     private func ticketField(_ key: String, text: Binding<String>) -> some View {
-        TextField(localization.text(key), text: text)
+        TextField(localization.text(key), text: (text).railTraced("TextField"))
             .textFieldStyle(.plain)
             .font(.body)
             .padding(.horizontal, 14)
@@ -555,12 +641,8 @@ struct ShareComposer: View {
             railRegion: scope == .journey && showNetwork ? request.journey.map { RouteScope($0).code } : nil)
     }
 
-    /// Reuse the exact labelled map displayed in the poster preview.
-    private func export() async {
-        guard let content, !exporting else { return }
-        exporting = true
-        exportFailed = false
-        defer { exporting = false }
+    /// The one bitmap the export writes, also shown in the full-screen preview.
+    private func shareImage(_ content: ShareCardContent) async -> UIImage? {
         let map = scope == .list ? mapImage : showsMap ? await renderMap(scale: ShareCardAspect.exportScale) : nil
         let renderer = ImageRenderer(content: card(content, map: map ?? mapImage))
         let canvas = poster?.size ?? content.canvas(aspect, showsMap: showsMap)
@@ -572,7 +654,22 @@ struct ShareComposer: View {
             renderer.isOpaque = true
             image = renderer.uiImage
         }
-        guard let image,
+        return image
+    }
+
+    /// Reuse the exact labelled map displayed in the poster preview.
+    private func export() async {
+        guard let content, !exporting else { return }
+        exporting = true
+        exportFailed = false
+        #if DEBUG
+        let start = ContinuousClock.now
+        defer {
+            RailTrace.record("share.png", "failed=\(exportFailed) duration=\(start.duration(to: .now))")
+        }
+        #endif
+        defer { exporting = false }
+        guard let image = await shareImage(content),
               let url = await ShareArtifactWriter.writePNG(image, kind: scope == .statistics ? .statistics : .journey)
         else {
             exportFailed = true
@@ -605,7 +702,7 @@ struct ShareComposer: View {
     private var pickers: some View {
         VStack(spacing: RailSpacing.s8) {
             if scopes.count > 1 {
-                JTMSegments(localization.text("ios.share.scope"), selection: $scope, choices: scopes) { scope in
+                JTMSegments(localization.text("ios.share.scope"), selection: ($scope).railTraced("JTMSegments"), choices: scopes) { scope in
                     localization.text(scope.localizationKey)
                 }
                 .accessibilityIdentifier("shareScopePicker")

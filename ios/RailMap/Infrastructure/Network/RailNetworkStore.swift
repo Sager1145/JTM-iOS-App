@@ -174,7 +174,7 @@ final class RailNetworkStore {
     func loadAll() {
         guard !badgesLoaded else { return }
         badgesLoaded = true
-        #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+        #if DEBUG
         RailEvents.record(.network, "rail headers loading")
         #endif
         let regions = Region.enabledOrdered
@@ -185,7 +185,7 @@ final class RailNetworkStore {
                       let data = try? Data(contentsOf: url, options: .mappedIfSafe),
                       let headers = try? JSONDecoder().decode(CompactPackage.Headers.self, from: data)
                 else {
-                    #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                    #if DEBUG
                     await RailEvents.record(.network, "rail headers unavailable", .warning)
                     #endif
                     continue
@@ -195,7 +195,7 @@ final class RailNetworkStore {
             let built = merged
             await MainActor.run { [weak self] in
                 self?.badges = built
-                #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+                #if DEBUG
                 RailEvents.record(.network, "rail headers published")
                 #endif
             }

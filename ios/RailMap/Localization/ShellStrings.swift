@@ -133,7 +133,7 @@ enum ShellStrings {
         "ios.share.fact.time": [.en: "On board", .ja: "乗車時間", .zhHans: "乘车时间", .zhHant: "乘車時間"],
         "ios.share.fact.stops": [.en: "Stops", .ja: "停車", .zhHans: "停靠", .zhHant: "停靠"],
         "ios.share.fact.journeys": [.en: "Journeys", .ja: "旅程", .zhHans: "行程", .zhHant: "行程"],
-        "ios.share.fact.stations": [.en: "Stations", .ja: "駅", .zhHans: "车站", .zhHant: "車站"],
+        "ios.share.fact.stations": [.en: "Distinct endpoints", .ja: "発着駅数（重複除外）", .zhHans: "起终点站数（去重）", .zhHant: "起訖站數（去重）"],
         "ios.share.fact.operators": [.en: "Operators", .ja: "事業者", .zhHans: "运营商", .zhHant: "業者"],
         "ios.share.fact.coverage": [.en: "Network", .ja: "路線網", .zhHans: "路网", .zhHant: "路網"],
         "ios.share.rhythm": [.en: "Rides by month", .ja: "月別の乗車", .zhHans: "每月乘车", .zhHant: "每月乘車"],

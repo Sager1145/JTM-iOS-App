@@ -18,6 +18,7 @@ struct StationCopyShareMenuItems: View {
     var body: some View {
         let text = resolveText()
         Button {
+            RailTrace.mark("Button")
             StationQualifierCopy.copy(text)
         } label: {
             Label(localization.text("ios.editor.copyStation", fallback: "Copy"),
@@ -26,6 +27,6 @@ struct StationCopyShareMenuItems: View {
         ShareLink(item: text) {
             Label(localization.text("ios.share", fallback: "Share"),
                   systemImage: "square.and.arrow.up")
-        }
+        }.railTraceTap("ShareLink")
     }
 }

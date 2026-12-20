@@ -132,6 +132,11 @@ public final class RenderCoordinator: @unchecked Sendable {
         animator.animated = d.animateLabels                                       // K-6
     }
 
+    /// Call when reattaching a cached coordinator to an empty host.
+    public func invalidatePublishedFrame() {
+        scheduler.invalidatePublishedFrame()
+    }
+
     /// Once per tick; `now` in s. nil = unchanged since the last call.
     public func frame(camera: CameraState, now: Double) -> StyleFrame? {
         scheduler.pass(camera: camera, now: now, forceHeavy: false, idlePrefetch: debug.idlePrefetch, compose: true,
@@ -433,7 +438,7 @@ public final class RenderCoordinator: @unchecked Sendable {
         let table = sheet.textStyles, period = settings.period, st = state(settings)
         let selected = selectedLine(settings, lines: lines)
         let ic = settings.increaseContrast, factor = settings.labelScaleFactor
-        return LabelTextStyles(
+        var styles = LabelTextStyles(
             station: { m in
                 let r = graph.stations[m.station]
                 let s = TextStyleState(st, selected: selected.map { r.lines.contains($0) } ?? false)
@@ -460,6 +465,8 @@ public final class RenderCoordinator: @unchecked Sendable {
                                   lineColor: lines[l].rgba)
             },
             breakSets: table.breakSets)
+        styles.period = period
+        return styles
     }
 
     // MARK: - Builders (WHAT: restyle, tile, view; A3 §10)

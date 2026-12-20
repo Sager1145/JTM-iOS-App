@@ -135,6 +135,7 @@ struct InsertStationButton: View {
 
     var body: some View {
         Button {
+            RailTrace.mark("Button")
             model.insertion = .init(after: after, recorded: recorded)
         } label: {
             HStack(spacing: 9) {

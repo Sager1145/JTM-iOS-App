@@ -4,8 +4,8 @@ enum DockedCardDragSpace: Hashable {
     case container
 }
 
-/// A docked menu retains its content while changing height. Duo enables a
-/// header drag; other docked workspaces keep their existing stage commands.
+/// A docked menu retains its content while changing height. Duo and Trip
+/// headers accept drags. The timeline keeps its own scrolling gesture.
 struct DockedCard<Content: View>: View {
     let content: Content
     let width: CGFloat
@@ -20,10 +20,18 @@ struct DockedCard<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragTranslation: CGFloat = 0
     @State private var draggingHeader = false
+    @GestureState private var gestureActive = false
 
     private var height: CGFloat {
-        let minimum = metrics.height(of: metrics.stages.first ?? .compact)
-        return min(room, max(minimum, metrics.height(of: settledStage) - dragTranslation))
+        let minimum = min(room, metrics.height(of: metrics.stages.first ?? .compact))
+        let proposed = min(room, metrics.height(of: settledStage)) - dragTranslation
+        let limited = min(room, max(minimum, proposed))
+        guard metrics.tripMinimum != nil, proposed != limited else { return limited }
+        // Use a diminishing response outside either stop. Bound the stretch
+        // so even a fast full-window pull cannot drag the card off screen.
+        let excess = proposed - limited
+        let limit = max(1, minimum * 0.16)
+        return limited + excess * 0.55 / (1 + abs(excess) * 0.55 / limit)
     }
     private var shape: some Shape {
         RoundedRectangle(
@@ -31,11 +39,20 @@ struct DockedCard<Content: View>: View {
     }
 
     var body: some View {
-        if onStageChange != nil {
-            card.simultaneousGesture(headerDrag)
-        } else {
-            card
-        }
+        // Keep one structural identity when a Trip opens or closes so the
+        // source list and its row geometry survive the return animation.
+        card
+            .simultaneousGesture(headerDrag, including: onStageChange == nil ? .subviews : .all)
+            .onChange(of: gestureActive) { _, active in
+                // A system interruption can skip onEnded entirely.
+                if !active && draggingHeader { settle(at: nil) }
+            }
+            .onChange(of: onStageChange != nil) { _, enabled in
+                if !enabled {
+                    draggingHeader = false
+                    dragTranslation = 0
+                }
+            }
     }
 
     private var card: some View {
@@ -56,6 +73,7 @@ struct DockedCard<Content: View>: View {
         // The card's own origin moves as it grows. Measuring there feeds
         // that movement back into translation and makes the height oscillate.
         DragGesture(minimumDistance: 10, coordinateSpace: .named(DockedCardDragSpace.container))
+            .updating($gestureActive) { _, active, _ in active = true }
             .onChanged { value in
                 if !draggingHeader {
                     guard beganInHeader(value) else { return }
@@ -64,22 +82,23 @@ struct DockedCard<Content: View>: View {
                 dragTranslation = value.translation.height
             }
             .onEnded { value in
+                RailTrace.mark("onEnded")
                 guard draggingHeader || beganInHeader(value) else { return }
-                draggingHeader = false
                 let projected = metrics.height(of: settledStage) - value.predictedEndTranslation.height
-                let target = metrics.stage(nearest: projected)
-                // Always settle `dragTranslation` on the gesture spring so a
-                // partial drag returning to the same stage eases back smoothly
-                // rather than snapping in one frame.
-                withAnimation(reduceMotion ? nil : RailMotion.gesture) {
-                    dragTranslation = 0
-                    onStageChange?(target)
-                }
+                settle(at: metrics.stage(nearest: projected))
             }
     }
 
+    private func settle(at target: SheetStage?) {
+        draggingHeader = false
+        withAnimation(reduceMotion ? nil : RailMotion.gesture) {
+            dragTranslation = 0
+            if let target { onStageChange?(target) }
+        }
+    }
+
     private func beganInHeader(_ value: DragGesture.Value) -> Bool {
-        (headerDragTop...headerDragTop + headerDragHeight).contains(value.startLocation.y)
+        onStageChange != nil && (headerDragTop...headerDragTop + headerDragHeight).contains(value.startLocation.y)
     }
 
     private func syncMorph() {

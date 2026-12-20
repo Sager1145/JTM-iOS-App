@@ -370,13 +370,13 @@ struct RouteStressHarnessPanel: View {
         VStack(spacing: 4) {
             RouteStressStatus { harness.status(itineraries) }.frame(width: 1, height: 1)
             HStack {
-                Button("Add") { Task { await harness.addBurst(store: itineraries, controller: controller) } }
+                Button("Add") { RailTrace.mark("Button"); Task { await harness.addBurst(store: itineraries, controller: controller) } }
                     .accessibilityIdentifier("routeStressAdd")
-                Button("Switch") { Task { await harness.switchBurst(store: itineraries, controller: controller, selectDate: selectDate) } }
+                Button("Switch") { RailTrace.mark("Button"); Task { await harness.switchBurst(store: itineraries, controller: controller, selectDate: selectDate) } }
                     .accessibilityIdentifier("routeStressSwitch")
-                Button("Roundtrip") { Task { await harness.exportRoundtrip(store: itineraries) } }
+                Button("Roundtrip") { RailTrace.mark("Button"); Task { await harness.exportRoundtrip(store: itineraries) } }
                     .accessibilityIdentifier("routeStressRoundtrip")
-                Button("Finish") { harness.finish() }.accessibilityIdentifier("routeStressFinish")
+                Button("Finish") { RailTrace.mark("Button"); harness.finish() }.accessibilityIdentifier("routeStressFinish")
             }
             .buttonStyle(.borderedProminent)
             .font(.caption)

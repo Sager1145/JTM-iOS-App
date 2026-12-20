@@ -1059,6 +1059,7 @@
           "to": "淡路町",
           "from_n02_station_code": "003717",
           "to_n02_station_code": "003661",
+          "from_station_id": "st:jp:4159",
           "to_station_id": "st:jp:4246",
           "line_names": [
             "4号線丸ノ内線"
@@ -1073,6 +1074,7 @@
           "from_n02_station_code": "003661",
           "to_n02_station_code": "003605",
           "from_station_id": "st:jp:4246",
+          "to_station_id": "st:jp:4244",
           "line_names": [
             "4号線丸ノ内線"
           ],
@@ -1085,6 +1087,8 @@
           "to": "本郷三丁目",
           "from_n02_station_code": "003605",
           "to_n02_station_code": "003559",
+          "from_station_id": "st:jp:4244",
+          "to_station_id": "st:jp:4242",
           "line_names": [
             "4号線丸ノ内線"
           ],
@@ -1097,6 +1101,8 @@
           "to": "後楽園",
           "from_n02_station_code": "003559",
           "to_n02_station_code": "003550",
+          "from_station_id": "st:jp:4242",
+          "to_station_id": "st:jp:4241",
           "line_names": [
             "4号線丸ノ内線"
           ],
@@ -1109,6 +1115,7 @@
           "to": "茗荷谷",
           "from_n02_station_code": "003550",
           "to_n02_station_code": "003484",
+          "from_station_id": "st:jp:4241",
           "to_station_id": "st:jp:4240",
           "line_names": [
             "4号線丸ノ内線"
@@ -1137,6 +1144,7 @@
           "from_n02_station_code": "003431",
           "to_n02_station_code": "003389",
           "from_station_id": "st:jp:4239",
+          "to_station_id": "st:jp:4235",
           "line_names": [
             "4号線丸ノ内線"
           ],
@@ -1149,6 +1157,7 @@
         {
           "name": "大手町",
           "n02_station_code": "003717",
+          "station_id": "st:jp:4159",
           "platform_number": null,
           "arrival": null,
           "departure": "11:15",
@@ -1168,6 +1177,7 @@
         {
           "name": "御茶ノ水",
           "n02_station_code": "003605",
+          "station_id": "st:jp:4244",
           "platform_number": null,
           "arrival": null,
           "departure": null,
@@ -1177,6 +1187,7 @@
         {
           "name": "本郷三丁目",
           "n02_station_code": "003559",
+          "station_id": "st:jp:4242",
           "platform_number": null,
           "arrival": null,
           "departure": null,
@@ -1186,6 +1197,7 @@
         {
           "name": "後楽園",
           "n02_station_code": "003550",
+          "station_id": "st:jp:4241",
           "platform_number": null,
           "arrival": null,
           "departure": null,
@@ -1215,6 +1227,7 @@
         {
           "name": "池袋",
           "n02_station_code": "003389",
+          "station_id": "st:jp:4235",
           "platform_number": null,
           "arrival": "11:31",
           "departure": null,
@@ -3657,6 +3670,7 @@
           "from_n02_station_code": "003671",
           "to_n02_station_code": "003598",
           "from_station_id": "st:jp:4305",
+          "to_station_id": "st:jp:4283",
           "line_names": [
             "8号線有楽町線"
           ],
@@ -3669,6 +3683,7 @@
           "to": "江戸川橋",
           "from_n02_station_code": "003598",
           "to_n02_station_code": "003534",
+          "from_station_id": "st:jp:4283",
           "to_station_id": "st:jp:4325",
           "line_names": [
             "8号線有楽町線"
@@ -3692,6 +3707,7 @@
         {
           "name": "飯田橋",
           "n02_station_code": "003598",
+          "station_id": "st:jp:4283",
           "platform_number": null,
           "arrival": null,
           "departure": null,
@@ -3777,6 +3793,7 @@
           "from_n02_station_code": "003432",
           "to_n02_station_code": "003400",
           "from_station_id": "st:jp:4323",
+          "to_station_id": "st:jp:4235",
           "line_names": [
             "8号線有楽町線"
           ],
@@ -3819,6 +3836,7 @@
         {
           "name": "池袋",
           "n02_station_code": "003400",
+          "station_id": "st:jp:4235",
           "platform_number": null,
           "arrival": "12:06",
           "departure": null,

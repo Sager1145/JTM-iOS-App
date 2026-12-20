@@ -22,7 +22,7 @@ struct RailChoiceRow<Label: View>: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        Button(action: { [perform = action] in RailTrace.mark("Button"); perform() }) {
             HStack(spacing: RailSpacing.s12) {
                 label
                     .foregroundStyle(.primary)

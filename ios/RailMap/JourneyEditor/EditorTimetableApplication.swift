@@ -154,7 +154,11 @@ extension TripDraftModel {
     func applyPattern(_ pattern: TrainServicePatterns.Pattern, reversed: Bool) {
         var train = TrainServicePatterns.apply(pattern, to: timetableBase, reversed: reversed, ridden: isRidden)
         train.trainType = EditorServiceGuidance.kind(pattern)
-        if acceptTimetable(train) {
+        let accepted = acceptTimetable(train)
+        #if DEBUG
+        RailTrace.record("timetable.pattern", "accepted=\(accepted) reversed=\(reversed)")
+        #endif
+        if accepted {
             limitedExpressName = pattern.name
             filledBy[.serviceName] = .timetable
         }

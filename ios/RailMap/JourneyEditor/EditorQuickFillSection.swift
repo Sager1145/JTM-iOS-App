@@ -61,7 +61,7 @@ struct EditorQuickFillSection: View, JourneyEditorLabelling {
     // secondary layout take over before either translation gets truncated.
     @ViewBuilder private var actions: some View {
         if model.ticketRegion != nil {
-            Button { model.showsTicketScan = true } label: {
+            Button { RailTrace.mark("Button"); model.showsTicketScan = true } label: {
                 Label(text("scanTicket", fallback: "Scan ticket"), systemImage: "viewfinder")
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
@@ -70,7 +70,7 @@ struct EditorQuickFillSection: View, JourneyEditorLabelling {
             .disabled(model.catalog == nil)
             .accessibilityIdentifier("newTripScanTicket")
         }
-        Button { model.showsFillDetails = true } label: {
+        Button { RailTrace.mark("Button"); model.showsFillDetails = true } label: {
             Label(text("findTrain", fallback: "Find train"), systemImage: "magnifyingglass")
                 .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)

@@ -17,6 +17,7 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
                 dateTimeField(isDeparture: true)
                 if !model.dateChosen {
                     Button(localization.text("ios.editor.useSelectedDate")) {
+                        RailTrace.mark("Button")
                         model.setDay(model.departure, isDeparture: true)
                     }
                     .jtmBorderlessAction()
@@ -43,6 +44,7 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
                 actualRow(isDeparture: false)
             } else {
                 Button {
+                    RailTrace.mark("Button")
                     model.showsActualTimes = true
                 } label: {
                     Label(text("addActualTimes", fallback: "Add actual times"), systemImage: "clock.arrow.2.circlepath")
@@ -131,6 +133,7 @@ struct EditorTimeSection: View, JourneyEditorLabelling {
         let typed = model.actualIsTyped(isDeparture: isDeparture)
         func chip(_ label: String, id: String, minutes: Int?) -> some View {
             Button {
+                RailTrace.mark("Button")
                 if let minutes {
                     model.applyActualChip(minutes: minutes, isDeparture: isDeparture)
                 } else {
@@ -179,8 +182,8 @@ struct EditorStatusSection: View, JourneyEditorLabelling {
 
     var body: some View {
         Section {
-            Toggle(text("ridden", fallback: "I have ridden this journey"), isOn: Binding(
-                get: { model.isRidden }, set: { model.riddenOverride = $0 }))
+            Toggle(text("ridden", fallback: "I have ridden this journey"), isOn: (Binding(
+                get: { model.isRidden }, set: { model.riddenOverride = $0 })).railTraced("Toggle"))
                 .accessibilityIdentifier("newTripRidden")
                 .id(EditorAnchor.status.rawValue)
             if RideLedger.confirmation(of: model.draft) == .partly {
@@ -189,8 +192,8 @@ struct EditorStatusSection: View, JourneyEditorLabelling {
                     params: ["n": .number(Double(RideLedger.riddenSegmentCount(model.draft.stops)))]))
                     .railText(.secondary)
             }
-            Toggle(localization.text("ios.showOnMap", fallback: "Show on map"), isOn: Binding(
-                get: { model.draft.visible != false }, set: { model.draft.visible = $0 }))
+            Toggle(localization.text("ios.showOnMap", fallback: "Show on map"), isOn: (Binding(
+                get: { model.draft.visible != false }, set: { model.draft.visible = $0 })).railTraced("Toggle"))
                 .accessibilityIdentifier("rideEditorVisible")
         } header: {
             EditorSectionHeading(text("rideSettings", fallback: "Trip settings"), "slider.horizontal.3")

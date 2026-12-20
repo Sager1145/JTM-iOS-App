@@ -61,6 +61,11 @@ struct TripNotePickOverlay: View {
 #endif
         }
         .ignoresSafeArea()
+        #if DEBUG
+        .onChange(of: visibleRideCount, initial: true) { _, count in
+            RailTrace.record("note.pick", "visibleRides=\(count)")
+        }
+        #endif
         .onChange(of: controller.readerCameraMoves) { _, _ in alertKey = nil }
         // A new pick never inherits the last one's location message.
         .onChange(of: controller.tripNotePickRevision) { _, _ in alertKey = nil }
@@ -114,12 +119,14 @@ struct TripNotePickOverlay: View {
     private func bar(_ feedback: TripNotePickFeedback?) -> some View {
         HStack(spacing: RailSpacing.s8) {
             Button(text("ios.cancel", fallback: "Cancel")) {
+                RailTrace.mark("Button")
                 controller.cancelTripNotePick()
             }
             .accessibilityIdentifier("tripNotePickCancel")
 
             if ride != nil {
                 Button {
+                    RailTrace.mark("Button")
                     locate()
                 } label: {
                     Label(text("ios.tripNotes.pick.myLocation", fallback: "My location"),
@@ -131,16 +138,17 @@ struct TripNotePickOverlay: View {
 
             Menu {
                 ForEach(Array(stops.enumerated()), id: \.offset) { index, stop in
-                    Button(stopName(stop)) { pickStation(index) }
+                    Button(stopName(stop)) { RailTrace.mark("Button"); pickStation(index) }
                 }
             } label: {
                 Label(text("ios.tripNotes.pick.station", fallback: "Station"), systemImage: "chevron.down")
                     .labelStyle(TrailingIconLabelStyle())
-            }
+            }.railTraceTap("Menu")
             .accessibilityIdentifier("tripNotePickStation")
 
             if ride != nil {
                 Button(text("ios.tripNotes.pick.confirm", fallback: "Confirm")) {
+                    RailTrace.mark("Button")
                     if let anchor = feedback?.anchor { controller.finishTripNotePick(anchor) }
                 }
                 .buttonStyle(.railPrimary)

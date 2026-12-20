@@ -129,6 +129,7 @@ struct JourneyGroupsPanel: View {
                     creationRow
                 } else {
                     Button {
+                        RailTrace.mark("Button")
                         expandedGroup = nil
                         page = .naming
                         naming = true
@@ -139,7 +140,7 @@ struct JourneyGroupsPanel: View {
                     .accessibilityIdentifier("groupCreate")
                 }
                 if !creating && scope.active {
-                    Button { itineraries.groupVisibility = .init() } label: {
+                    Button { RailTrace.mark("Button"); itineraries.groupVisibility = .init() } label: {
                         Label(text("showAll"), systemImage: "eye")
                     }
                     .accessibilityIdentifier("groupShowAll")
@@ -156,7 +157,7 @@ struct JourneyGroupsPanel: View {
             ForEach(creating ? [] : groups) { group in
                 VStack(spacing: 0) {
                     HStack(spacing: RailSpacing.s8) {
-                        Button { select(group.id) } label: {
+                        Button { RailTrace.mark("Button"); select(group.id) } label: {
                             HStack(spacing: RailSpacing.s12) {
                                 Image(systemName: scope.solo == group.id ? "folder.fill" : "folder")
                                     .foregroundStyle(RailPalette.accent)
@@ -194,7 +195,7 @@ struct JourneyGroupsPanel: View {
         let clean = JourneyGroup.normalizedName(name)
         let duplicate = groups.contains { $0.name.localizedCaseInsensitiveCompare(clean) == .orderedSame }
         HStack {
-            TextField(text("name"), text: $name)
+            TextField(text("name"), text: ($name).railTraced("TextField"))
                 .textFieldStyle(.plain)
                 .focused($naming)
                 .padding(.horizontal, RailSpacing.s12)
@@ -203,9 +204,9 @@ struct JourneyGroupsPanel: View {
                             in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
                 .frame(minHeight: RailSize.touch)
                 .onChange(of: name) { _, input in name = String(input.prefix(JourneyGroup.maxNameLength)) }
-                .onSubmit { if !duplicate && !clean.isEmpty { create() } }
+                .onSubmit { RailTrace.mark("onSubmit"); if !duplicate && !clean.isEmpty { create() } }
                 .accessibilityIdentifier("groupNewName")
-            Button(text("createShort")) { create() }
+            Button(text("createShort")) { RailTrace.mark("Button"); create() }
                 .buttonStyle(.railPrimary)
                 .disabled(clean.isEmpty || duplicate)
                 .accessibilityIdentifier("groupNewSave")
@@ -240,6 +241,7 @@ struct JourneyGroupsPanel: View {
     private func eye(_ group: JourneyGroup) -> some View {
         let visible = scope.shows(group.id)
         return Button {
+            RailTrace.mark("Button")
             itineraries.groupVisibility.toggle(group.id, all: groups)
         } label: {
             Image(systemName: visible ? "eye" : "eye.slash")
@@ -262,6 +264,7 @@ struct JourneyGroupsPanel: View {
 
     private func groupMore(_ group: JourneyGroup) -> some View {
         Button {
+            RailTrace.mark("Button")
             expandedGroup = expandedGroup == group.id ? nil : group.id
             confirming = false
         } label: {
@@ -276,6 +279,7 @@ struct JourneyGroupsPanel: View {
     private func options(_ group: JourneyGroup, stats: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
+                RailTrace.mark("Button")
                 itineraries.groupVisibility.isolate(group.id)
             } label: {
                 Label(text(scope.solo == group.id ? "restore" : "solo"),
@@ -285,7 +289,7 @@ struct JourneyGroupsPanel: View {
             }
             .accessibilityIdentifier("groupSolo-" + group.id)
             if stats {
-                Button { openStatistics(group) } label: {
+                Button { RailTrace.mark("Button"); openStatistics(group) } label: {
                     Label(text("stats"), systemImage: "chart.bar")
                         .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
                         .contentShape(Rectangle())
@@ -293,6 +297,7 @@ struct JourneyGroupsPanel: View {
                 .disabled(itineraries.groupCounts[group.id] == nil)
             }
             Button(role: .destructive) {
+                RailTrace.mark("Button")
                 if selectedID == nil { select(group.id) }
                 expandedGroup = nil
                 confirming = true
@@ -313,6 +318,7 @@ struct JourneyGroupsPanel: View {
         return VStack(spacing: 0) {
             HStack(spacing: RailSpacing.s8) {
                 Button {
+                    RailTrace.mark("Button")
                     if editingFilters { editingFilters = false }
                     else { select(nil) }
                 } label: {
@@ -340,9 +346,9 @@ struct JourneyGroupsPanel: View {
                 VStack(alignment: .leading, spacing: RailSpacing.s8) {
                     Text(text("confirm")).font(.subheadline)
                     HStack {
-                        Button(localization.text("ios.cancel", fallback: "Cancel")) { confirming = false }
+                        Button(localization.text("ios.cancel", fallback: "Cancel")) { RailTrace.mark("Button"); confirming = false }
                         Spacer()
-                        Button(text("delete"), role: .destructive) { change(group, deleting: true) }
+                        Button(text("delete"), role: .destructive) { RailTrace.mark("Button"); change(group, deleting: true) }
                             .accessibilityIdentifier("groupDeleteConfirm")
                     }.buttonStyle(.railTertiary).frame(minHeight: RailSize.touch)
                 }
@@ -351,6 +357,7 @@ struct JourneyGroupsPanel: View {
             } else if !editingFilters {
                 HStack {
                     Button {
+                        RailTrace.mark("Button")
                         select(group.id, addingTrips: !adding)
                     } label: {
                         Label(adding ? localization.text("ios.done", fallback: "Done") : text("add"),
@@ -358,7 +365,7 @@ struct JourneyGroupsPanel: View {
                     }
                     .accessibilityIdentifier("groupAddTrips")
                     Spacer()
-                    Button { openStatistics(group) } label: {
+                    Button { RailTrace.mark("Button"); openStatistics(group) } label: {
                         Label(text("stats"), systemImage: "chart.bar")
                     }
                     .disabled(itineraries.groupCounts[group.id] == nil)
@@ -414,6 +421,7 @@ struct JourneyGroupsPanel: View {
             HStack(spacing: 0) {
                 if adding {
                     Button {
+                        RailTrace.mark("Button")
                         change(group, train: trip)
                     } label: {
                         Image(systemName: member ? "checkmark.circle.fill" : "circle")
@@ -430,6 +438,7 @@ struct JourneyGroupsPanel: View {
                     .accessibilityAddTraits(member ? .isSelected : [])
                 }
                 Button {
+                    RailTrace.mark("Button")
                     focus = false
                     openTrip(trip)
                 } label: {
@@ -440,6 +449,7 @@ struct JourneyGroupsPanel: View {
                 .accessibilityIdentifier("groupTrip-" + trip.id)
                 if !adding {
                     Button {
+                        RailTrace.mark("Button")
                         expandedTrip = expandedTrip == trip.id ? nil : trip.id
                         moving = false
                     } label: { more }
@@ -457,6 +467,7 @@ struct JourneyGroupsPanel: View {
     private func tripActions(_ trip: Train, group: JourneyGroup) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
+                RailTrace.mark("Button")
                 _ = itineraries.toggleVisibility(trip.id)
             } label: {
                 Label(visibilityText(trip.visible != false), systemImage: trip.visible == false ? "eye" : "eye.slash")
@@ -464,14 +475,14 @@ struct JourneyGroupsPanel: View {
             }
             .accessibilityIdentifier("groupTripVisibility")
             if groups.count > 1 {
-                Button { moving.toggle() } label: {
+                Button { RailTrace.mark("Button"); moving.toggle() } label: {
                     Label(text("move"), systemImage: "folder")
                         .frame(minHeight: RailSize.touch)
                 }
                 .accessibilityIdentifier("groupTripMove")
                 if moving {
                     ForEach(groups.filter { $0.id != group.id }) { other in
-                        Button { change(group, train: trip, moveTo: other) } label: {
+                        Button { RailTrace.mark("Button"); change(group, train: trip, moveTo: other) } label: {
                             Label(other.name, systemImage: "arrow.turn.down.right")
                                 .frame(minHeight: RailSize.touch)
                         }
@@ -480,7 +491,7 @@ struct JourneyGroupsPanel: View {
                     .padding(.leading, RailSpacing.s12)
                 }
             }
-            Button { change(group, train: trip) } label: {
+            Button { RailTrace.mark("Button"); change(group, train: trip) } label: {
                 Label(text("remove"), systemImage: "minus.circle").frame(minHeight: RailSize.touch)
             }
             .accessibilityIdentifier("groupTripRemove")

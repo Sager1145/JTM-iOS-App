@@ -15,7 +15,7 @@ import os
 /// - Every request needs `X-RailControl-Token: <per-launch token>`; the token
 ///   lives in `ready.json` beside the port, the same trust boundary as the
 ///   container files the file transport uses.
-/// - Endpoints: `GET /health`, `GET /state`, `POST /command`, `GET /screenshot`.
+/// - Endpoints: `GET /health`, `GET /telemetry`, `GET /state`, `POST /command`, `GET /screenshot`.
 ///   `/command` runs through the host's existing queue and dispatcher (the
 ///   shared-store guard included); this type only moves bytes.
 ///
@@ -169,6 +169,16 @@ final class AppControlHTTPServer: @unchecked Sendable {
             switch (request.method, Self.route(request.path)) {
             case ("GET", "health"):
                 (status, contentType, body) = (200, "application/json", Self.json(["ok": true]))
+            case ("GET", "telemetry"):
+                // Read the ring directly, even while a long command owns the main actor.
+                let query = URLComponents(string: request.path)?.queryItems
+                let after = query?.first { $0.name == "after" }?.value.flatMap(Int.init) ?? 0
+                let snapshot = RailTrace.snapshot(after: after)
+                do {
+                    (status, contentType, body) = (200, "application/json", try JSONEncoder().encode(snapshot))
+                } catch {
+                    (status, contentType, body) = (500, "application/json", Self.json(["error": "trace encoding failed"]))
+                }
             case ("GET", "state"):
                 let trips = request.path.contains("trips=true")
                 let result = await commandHandler(AppControlRequest(
@@ -192,7 +202,7 @@ final class AppControlHTTPServer: @unchecked Sendable {
                 }
             default:
                 (status, contentType, body) = (404, "application/json", Self.json([
-                    "error": "no such route", "routes": ["GET /health", "GET /state", "POST /command", "GET /screenshot"],
+                    "error": "no such route", "routes": ["GET /health", "GET /telemetry", "GET /state", "POST /command", "GET /screenshot"],
                 ]))
             }
             self.send(Self.response(status: status, contentType: contentType, body: body), on: connection)

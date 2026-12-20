@@ -218,6 +218,7 @@ struct TripNotesCard: View {
             Text(localization.text("ios.tripNotes.title")).railText(.cardTitle)
             ForEach(notes) { note in row(note) }
             Button {
+                RailTrace.mark("Button")
                 flow.beginAdd(train: train)
             } label: {
                 Label(localization.text("ios.tripNotes.add"), systemImage: "plus")
@@ -238,6 +239,7 @@ struct TripNotesCard: View {
     private func row(_ note: TripNote) -> some View {
         let describer = describer
         return Button {
+            RailTrace.mark("Button")
             flow.screen = .read(noteID: note.id)
         } label: {
             HStack(alignment: .top, spacing: RailSpacing.s12) {
@@ -359,6 +361,7 @@ private struct TripNoteReadCard: View {
                                            value: describer.place(note.anchor))
                             HStack(spacing: RailSpacing.s12) {
                                 Button(localization.text("ios.tripNotes.edit"), systemImage: "pencil") {
+                                    RailTrace.mark("Button")
                                     flow.beginEdit(note, train: train)
                                 }
                                 .buttonStyle(.railSecondary)
@@ -366,11 +369,11 @@ private struct TripNoteReadCard: View {
                                 ShareLink(item: describer.shareText(note)) {
                                     Label(localization.text("ios.tripNotes.share"),
                                           systemImage: "square.and.arrow.up")
-                                }
+                                }.railTraceTap("ShareLink")
                                 .buttonStyle(.railSecondary)
                                 .accessibilityIdentifier("tripNoteShare")
                                 Button(localization.text("ios.tripNotes.delete"), systemImage: "trash",
-                                       role: .destructive) { confirmsDelete = true }
+                                       role: .destructive) { RailTrace.mark("Button"); confirmsDelete = true }
                                     .buttonStyle(.railSecondary)
                                     .accessibilityIdentifier("tripNoteDelete")
                             }
@@ -383,10 +386,11 @@ private struct TripNoteReadCard: View {
                         isPresented: $confirmsDelete, titleVisibility: .visible
                     ) {
                         Button(localization.text("ios.tripNotes.delete"), role: .destructive) {
+                            RailTrace.mark("Button")
                             delete(note)
                         }
                         .accessibilityIdentifier("tripNoteDeleteConfirm")
-                        Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) {}
+                        Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) { RailTrace.mark("Button") }
                     }
                 } else {
                     Color.clear.onAppear { flow.screen = nil }
@@ -399,7 +403,7 @@ private struct TripNoteReadCard: View {
                 identifier: "tripNotesClose"
             ) { flow.screen = nil }
             .alert(localization.text("ios.tripNotes.saveRefused"), isPresented: $flow.saveRefused) {
-                Button(localization.text("ios.done", fallback: "Done"), role: .cancel) {}
+                Button(localization.text("ios.done", fallback: "Done"), role: .cancel) { RailTrace.mark("Button") }
             }
         }
         .railSheet(.half)
@@ -445,7 +449,7 @@ private struct TripNoteFormSheet: View {
             Form {
                 categorySection
                 Section {
-                    TextEditor(text: draft.text)
+                    TextEditor(text: (draft.text).railTraced("TextEditor"))
                         .frame(minHeight: RailSize.textEditorMinHeight)
                         .overlay(alignment: .topLeading) {
                             if draft.wrappedValue.text.isEmpty {
@@ -481,12 +485,13 @@ private struct TripNoteFormSheet: View {
                 isPresented: $confirmsDiscard, titleVisibility: .visible
             ) {
                 Button(localization.text("ios.tripNotes.discard"), role: .destructive) {
+                    RailTrace.mark("Button")
                     flow.screen = nil
                 }
-                Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) {}
+                Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) { RailTrace.mark("Button") }
             }
             .alert(localization.text("ios.tripNotes.saveRefused"), isPresented: $flow.saveRefused) {
-                Button(localization.text("ios.done", fallback: "Done"), role: .cancel) {}
+                Button(localization.text("ios.done", fallback: "Done"), role: .cancel) { RailTrace.mark("Button") }
             }
         }
         .interactiveDismissDisabled(flow.isEdited || flow.isSaving)
@@ -499,7 +504,7 @@ private struct TripNoteFormSheet: View {
     private var categorySection: some View {
         Section {
             TextField(localization.text("ios.tripNotes.categoryPlaceholder"),
-                      text: draft.category)
+                      text: (draft.category).railTraced("TextField"))
                 .accessibilityLabel(localization.text("ios.tripNotes.category"))
                 .accessibilityIdentifier("tripNoteCategory")
             let chips = TripNoteEditing.filteredSuggestions(suggestions, typed: draft.wrappedValue.category)
@@ -507,7 +512,7 @@ private struct TripNoteFormSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: RailSpacing.s8) {
                         ForEach(chips, id: \.self) { chip in
-                            Button { flow.draft?.category = chip } label: { chipLabel(chip) }
+                            Button { RailTrace.mark("Button"); flow.draft?.category = chip } label: { chipLabel(chip) }
                                 .buttonStyle(RailPressStyle())
                                 .accessibilityIdentifier("tripNoteCategorySuggestion")
                         }
@@ -573,18 +578,18 @@ private struct TripNoteFormSheet: View {
                 }
             })
         return Section {
-            Toggle(localization.text("ios.tripNotes.noTime"), isOn: Binding(
-                get: { !hasTime.wrappedValue }, set: { hasTime.wrappedValue = !$0 }))
+            Toggle(localization.text("ios.tripNotes.noTime"), isOn: (Binding(
+                get: { !hasTime.wrappedValue }, set: { hasTime.wrappedValue = !$0 })).railTraced("Toggle"))
                 .accessibilityIdentifier("tripNoteNoTime")
             if draft.wrappedValue.time != nil {
                 Group {
                     if let range = TripNoteEditing.pickerRange(serviceDate: train.date, clock: clock) {
-                        DatePicker(localization.text("ios.tripNotes.time"), selection: picked,
+                        DatePicker(localization.text("ios.tripNotes.time"), selection: (picked).railTraced("DatePicker"),
                                    in: range, displayedComponents: [.date, .hourAndMinute])
                             .environment(\.calendar, clock.calendar)
                             .environment(\.timeZone, clock.timeZone)
                     } else {
-                        DatePicker(localization.text("ios.tripNotes.time"), selection: picked,
+                        DatePicker(localization.text("ios.tripNotes.time"), selection: (picked).railTraced("DatePicker"),
                                    displayedComponents: [.hourAndMinute])
                             .environment(\.calendar, clock.calendar)
                             .environment(\.timeZone, clock.timeZone)
@@ -592,7 +597,7 @@ private struct TripNoteFormSheet: View {
                 }
                 .accessibilityIdentifier("tripNoteTime")
                 if isUndated {
-                    JTMSegments(localization.text("ios.tripNotes.time"), selection: day, choices: [0, 1]) { choice in
+                    JTMSegments(localization.text("ios.tripNotes.time"), selection: (day).railTraced("JTMSegments"), choices: [0, 1]) { choice in
                         choice == 0 ? localization.text("ios.tripNotes.day1") : localization.text("ios.tripNotes.day2")
                     }
                     .accessibilityIdentifier("tripNoteDay")
@@ -615,17 +620,18 @@ private struct TripNoteFormSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("tripNotePlace")
                 if flow.pickPlace != nil {
-                    Button(localization.text("ios.tripNotes.changePlace")) { flow.changePlaceOnMap() }
+                    Button(localization.text("ios.tripNotes.changePlace")) { RailTrace.mark("Button"); flow.changePlaceOnMap() }
                         .accessibilityIdentifier("tripNoteChangePlace")
                 } else {
                     Menu(localization.text("ios.tripNotes.changePlace")) {
                         ForEach(train.stops.indices, id: \.self) { index in
                             Button(describer.stationName(index)) {
+                                RailTrace.mark("Button")
                                 flow.draft?.anchor = .station(
                                     TripNoteStation(stop: train.stops[index]), fallback: nil)
                             }
                         }
-                    }
+                    }.railTraceTap("Menu")
                     .accessibilityIdentifier("tripNoteChangePlace")
                 }
             }

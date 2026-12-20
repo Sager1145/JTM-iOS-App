@@ -50,12 +50,13 @@ struct LongJourneyDetailTestView: View {
                 RideDetailView(train: editedTrain ?? train)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { closed = true }
+                            Button("Close") { RailTrace.mark("Button"); closed = true }
                                 .accessibilityIdentifier("longJourneyClose")
                         }
                         if mode == "update" {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button("Change spelling") {
+                                    RailTrace.mark("Button")
                                     var updated = train
                                     updated.stops[0].name = "e\u{301}"
                                     editedTrain = updated

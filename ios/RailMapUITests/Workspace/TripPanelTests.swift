@@ -263,20 +263,118 @@ import RailPresentation
         XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 6))
     }
 
+    func testTripVerticalStopsAndScroll() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        let app = launch()
+        let row = app.buttons["journeyRow-" + id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        let menuTop = app.staticTexts["panelHeader"].firstMatch.frame.minY
+        row.tap()
+        let close = app.buttons["journeyBackToList"].firstMatch
+        let actions = ["journeyPrimaryAction", "journeyMenuEdit", "rideGroups", "journeyMoreActions"]
+            .map { app.buttons[$0].firstMatch }
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(actions[0].waitForExistence(timeout: 10))
+        let fullY = close.frame.midY
+        let screen = app.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func point(_ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: screen.width / 2, dy: y - screen.minY))
+        }
+        func dragHeader(to y: CGFloat) {
+            point(close.frame.midY).press(forDuration: 0.08, thenDragTo: point(y),
+                                          withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertTrue(close.isHittable)
+        }
+        // The route status block can disappear after solving. The header
+        // then moves down while the bottom of the actions stays put.
+        var restingBottom: CGFloat?
+        var unreachable = Set<String>()
+        func checkMinimum() {
+            for action in actions {
+                XCTAssertTrue(action.isEnabled)
+                if !action.isHittable && !action.wait(for: \.isHittable, toEqual: true, timeout: 2) {
+                    if unreachable.isEmpty { recordLayers("blockedTripControls", in: app) }
+                    unreachable.insert(action.identifier)
+                }
+                XCTAssertTrue(app.scrollViews.containing(.button, identifier: "journeyPrimaryAction")
+                    .firstMatch.frame.contains(action.frame), action.identifier)
+                XCTAssertTrue(screen.contains(action.frame), action.identifier)
+                XCTAssertEqual(action.frame.midY, actions[0].frame.midY, accuracy: 2)
+            }
+            let bottom = actions[0].frame.maxY
+            XCTAssertLessThan(screen.maxY - bottom, 80)
+            if let restingBottom { XCTAssertEqual(bottom, restingBottom, accuracy: 1) }
+            else { restingBottom = bottom }
+        }
+
+        // The launch fixture starts with the Main Menu fully expanded.
+        XCTAssertLessThan(abs(fullY - menuTop), close.frame.height)
+        dragHeader(to: screen.maxY - 40)
+        XCTAssertGreaterThan(close.frame.midY, fullY + 80)
+        checkMinimum()
+        shot("tripMinimum")
+        dragHeader(to: screen.maxY - 40)
+        XCTAssertGreaterThan(close.frame.midY, fullY + 80)
+        checkMinimum()
+        point((close.frame.midY + fullY) / 2).tap()
+        XCTAssertTrue(close.isHittable)
+        XCTAssertGreaterThan(close.frame.midY, fullY + 80)
+
+        dragHeader(to: fullY)
+        XCTAssertEqual(close.frame.midY, fullY, accuracy: 1)
+        shot("tripExpanded")
+        let stops = app.descendants(matching: .any)["rideDetailStops"].firstMatch
+        XCTAssertTrue(stops.waitForExistence(timeout: 10))
+        let initialY = stops.frame.minY
+        point(screen.maxY - 110).press(forDuration: 0.1, thenDragTo: point(screen.midY),
+                                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertLessThan(stops.frame.minY, initialY - 10)
+        XCTAssertEqual(close.frame.midY, fullY, accuracy: 1)
+        shot("tripScrolled")
+        dragHeader(to: screen.maxY - 40)
+        XCTAssertGreaterThan(close.frame.midY, fullY + 80)
+        checkMinimum()
+        // Tap the visible centers directly. Element.tap() can automatically
+        // scroll a clipped button into view and hide a regression.
+        tapVisibleCenter(actions[0], in: app)
+        checkMinimum()
+        tapVisibleCenter(actions[2], in: app)
+        XCTAssertTrue(app.buttons["createJourneyGroup"].firstMatch.waitForExistence(timeout: 6))
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        tapVisibleCenter(actions[3], in: app)
+        XCTAssertTrue(app.buttons["Add note"].firstMatch.waitForExistence(timeout: 6))
+        point(screen.midY).tap()
+        tapVisibleCenter(actions[1], in: app)
+        let cancel = app.buttons["newTripCancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        checkMinimum()
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(unreachable.isEmpty, "Accessibility hit testing missed \(unreachable.sorted())")
+    }
+
     func testReverseAndSwipe() {
         let app = launch(reverse: true)
         let row = app.buttons["journeyRow-" + id].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 22))
         row.tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 6))
-        XCTAssertTrue(row.isHittable)
+        // The source stays mounted under the reversing mask. Existence
+        // alone cannot establish that the visible list owns input again.
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 2))
         row.tap()
         XCTAssertTrue(app.buttons["journeyMenuEdit"].firstMatch.waitForExistence(timeout: 5))
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.035, dy: 0.42))
         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.42)))
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(row.isHittable)
+        let close = app.buttons["journeyBackToList"].firstMatch
+        XCTAssertTrue(close.isHittable)
         shot("swiped")
+        close.tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     func testTabSwitches() {

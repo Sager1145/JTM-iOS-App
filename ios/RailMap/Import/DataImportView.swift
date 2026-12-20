@@ -19,8 +19,10 @@ struct DataImportView: View {
     var body: some View {
         NavigationStack {
             Form {
-                sourceSection
-                if !flow.isRunning { modeSection }
+                if flow.phaseKind != .finished {
+                    sourceSection
+                    if !flow.isRunning { modeSection }
+                }
                 phaseSection
             }
             .accessibilityIdentifier("importForm")
@@ -28,11 +30,11 @@ struct DataImportView: View {
             .railInlineNavigation()
             .toolbar {
                 RailEditingToolbar(
-                    cancelTitle: Text(localization.text("ios.cancel", fallback: "Cancel")),
+                    cancelTitle: Text(localization.text(flow.phaseKind == .finished ? "ios.done" : "ios.cancel")),
                     cancelID: "importCancel",
                     cancelDisabled: !flow.canCancel,
                     onCancel: {
-                        flow.cancel()
+                        if flow.phaseKind != .finished { flow.cancel() }
                         dismiss()
                     })
             }
@@ -44,6 +46,9 @@ struct DataImportView: View {
             // as a live region on the section, which would re-read the whole
             // summary every time the progress number moved.
             .onChange(of: flow.phaseKind) { _, kind in
+                #if DEBUG
+                RailTrace.record("import.phase", String(describing: kind))
+                #endif
                 switch kind {
                 case .finished:
                     announce(localization.text("data.importDoneShort"), assertive: false)
@@ -100,7 +105,15 @@ struct DataImportView: View {
                 }
                 .disabled(flow.isRunning)
                 .accessibilityIdentifier("importPasteButton")
-                TextEditor(text: $flow.text)
+                Group {
+                    #if targetEnvironment(macCatalyst)
+                    ImportJSONEditor(text: ($flow.text).railTraced("TextEditor"))
+                    #else
+                    TextEditor(text: ($flow.text).railTraced("TextEditor"))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    #endif
+                }
                     .accessibilityIdentifier("importText")
                     .font(.system(.footnote, design: .monospaced))
                     .frame(minHeight: RailSize.textEditorMinHeight)
@@ -130,7 +143,7 @@ struct DataImportView: View {
     private var modeSection: some View {
         Section {
             Picker(
-                localization.text("country.label", fallback: "Region"), selection: $flow.region
+                localization.text("country.label", fallback: "Region"), selection: ($flow.region).railTraced("Picker")
             ) {
                 ForEach(Region.enabledOrdered) { entry in
                     Text(localization.text(entry.localizationKey, fallback: entry.fallbackName))
@@ -153,7 +166,7 @@ struct DataImportView: View {
                 JourneyGroupDestinationFields(destination: $flow.destination, groups: itineraries.orderedJourneyGroups)
             }
 
-            JTMSegments(localization.text("data.importMode"), selection: $flow.mode, choices: ImportPreflight.Mode.allCases) { mode in
+            JTMSegments(localization.text("data.importMode"), selection: ($flow.mode).railTraced("JTMSegments"), choices: ImportPreflight.Mode.allCases) { mode in
                 localization.text(mode.titleKey)
             }
             .onChange(of: flow.mode) {
@@ -213,7 +226,8 @@ struct DataImportView: View {
                     VStack(alignment: .leading, spacing: RailSpacing.s4) {
                         Text(
                             localization.text(
-                                "data.importDone", params: ["count": .number(Double(outcome.imported))])
+                                outcome.imported == 1 && localization.language == .en ? "data.importDoneOne" : "data.importDone",
+                                params: ["count": .number(Double(outcome.imported))])
                         )
                         if outcome.renamed > 0 {
                             Text(
@@ -356,6 +370,7 @@ struct DataImportView: View {
             switch flow.phase {
             case .editing:
                 Button {
+                    RailTrace.mark("Button")
                     flow.check(itineraries: itineraries)
                 } label: {
                     Text(localization.text("btn.validate", fallback: "Validate JSON"))
@@ -365,7 +380,7 @@ struct DataImportView: View {
                 .disabled(!itineraries.canReplace || flow.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("importValidate")
             case .checking, .importing:
-                Button(role: .cancel) { flow.cancel() } label: {
+                Button(role: .cancel) { RailTrace.mark("Button"); flow.cancel() } label: {
                     Text(localization.text("ios.cancel", fallback: "Cancel"))
                         .frame(maxWidth: .infinity)
                 }
@@ -374,12 +389,14 @@ struct DataImportView: View {
             case .checked(let report):
                 if report.isCommittable {
                     Button {
+                        RailTrace.mark("Button")
                         flow.commit(
                             itineraries: itineraries, library: library)
                     } label: {
                         Text(
                             localization.text(
-                                "data.startImport", params: ["count": .number(Double(report.added))])
+                                report.added == 1 && localization.language == .en ? "data.startImportOne" : "data.startImport",
+                                params: ["count": .number(Double(report.added))])
                         )
                         .frame(maxWidth: .infinity)
                     }
@@ -390,6 +407,7 @@ struct DataImportView: View {
                     // §3.3: an import that failed its preflight gets no
                     // prominent button. Fixing the input is the action.
                     Button {
+                        RailTrace.mark("Button")
                         flow.check(itineraries: itineraries)
                     } label: {
                         Text(localization.text("data.recheck")).frame(maxWidth: .infinity)
@@ -397,13 +415,14 @@ struct DataImportView: View {
                     .buttonStyle(.railSecondary(fillsWidth: true))
                 }
             case .finished:
-                Button { dismiss() } label: {
+                Button { RailTrace.mark("Button"); dismiss() } label: {
                     Text(localization.text("ios.done", fallback: "Done"))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.railPrimary(fillsWidth: true))
             case .failed:
                 Button {
+                    RailTrace.mark("Button")
                     flow.reset()
                 } label: {
                     Text(localization.text("data.recheck")).frame(maxWidth: .infinity)
@@ -459,7 +478,7 @@ struct DataProgressSummaryView: View {
                         .monospacedDigit()
                     Spacer()
                     if summary.canCancel, let onCancel {
-                        Button(localization.text("ios.cancel", fallback: "Cancel"), action: onCancel)
+                        Button(localization.text("ios.cancel", fallback: "Cancel"), action: { [perform = onCancel] in RailTrace.mark("Button"); perform() })
                             .font(.subheadline)
                     }
                 }
@@ -551,3 +570,45 @@ struct DataErrorCard: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// Catalyst snapshots the text input traits before the first editing notification.
+/// Configure the JSON field before it can become first responder.
+private struct ImportJSONEditor: UIViewRepresentable {
+    @Binding var text: String
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var binding: Binding<String>
+        init(_ binding: Binding<String>) { self.binding = binding }
+
+        func textViewDidChange(_ textView: UITextView) {
+            binding.wrappedValue = textView.text
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($text) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let editor = UITextView()
+        editor.accessibilityIdentifier = "importText"
+        editor.smartQuotesType = .no
+        editor.smartDashesType = .no
+        editor.smartInsertDeleteType = .no
+        editor.autocorrectionType = .no
+        editor.autocapitalizationType = .none
+        editor.spellCheckingType = .no
+        editor.backgroundColor = .clear
+        let font = UIFont.preferredFont(forTextStyle: .footnote)
+        editor.font = .monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
+        editor.adjustsFontForContentSizeCategory = true
+        editor.delegate = context.coordinator
+        return editor
+    }
+
+    func updateUIView(_ editor: UITextView, context: Context) {
+        context.coordinator.binding = $text
+        editor.isEditable = context.environment.isEnabled
+        if editor.text != text { editor.text = text }
+    }
+}
+#endif

@@ -76,6 +76,10 @@ enum TripNoteStrings {
         "ios.tripNotes.placeOnMap": [
             .en: "Pinned on map", .ja: "地図上にピン留め", .zhHant: "已在地圖上標記", .zhHans: "已在地图上标记",
         ],
+        "ios.tripNotes.originalStation": [
+            .en: "Original stop: {station}", .ja: "変更前の駅：{station}",
+            .zhHant: "原車站：{station}", .zhHans: "原车站：{station}",
+        ],
         "ios.tripNotes.placeUnplaced": [
             .en: "No place", .ja: "場所なし", .zhHant: "未指定地點", .zhHans: "未指定地点",
         ],

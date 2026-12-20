@@ -96,6 +96,7 @@ struct JourneyListRow: View {
             // The workspace highlights the route and presents a separate journey
             // menu. The source list retains its filters and scroll position.
             Button {
+                RailTrace.mark("Button")
                 select(tracksExpansion ? measurements : nil)
             } label: {
                 JourneySummaryRow(
@@ -165,7 +166,7 @@ struct JourneyListRow: View {
                 editing: editing)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive, action: confirmDelete) {
+            Button(role: .destructive, action: { [perform = confirmDelete] in RailTrace.mark("Button"); perform() }) {
                 Label(
                     localization.countryText("btn.delete", fallback: "Delete"),
                     systemImage: "trash")
@@ -198,12 +199,14 @@ struct JourneyListRow: View {
         listMembershipButton
         if isOverdue {
             Button {
+                RailTrace.mark("Button")
                 presentationHost.afterTeardown(edit)
             } label: {
                 Label(localization.text("ios.edit", fallback: "Edit"), systemImage: "pencil")
             }
         }
         Button {
+            RailTrace.mark("Button")
             presentationHost.afterTeardown {
                 if let presentGroupPicker {
                     presentGroupPicker(train.id)
@@ -216,12 +219,13 @@ struct JourneyListRow: View {
         }
         // No Play here (pass 2): playing one journey is the journey card's
         // Play, and playing the list is the Journeys header's.
-        Button(action: showDetail) {
+        Button(action: { [perform = showDetail] in RailTrace.mark("Button"); perform() }) {
             Label(
                 localization.text("ios.journeyInfo", fallback: "Journey information"),
                 systemImage: "info.circle")
         }
         Button {
+            RailTrace.mark("Button")
             _ = editing.itineraries.duplicate(train.id)
         } label: {
             Label(
@@ -230,6 +234,7 @@ struct JourneyListRow: View {
         }
         visibilityButton
         Button {
+            RailTrace.mark("Button")
             _ = editing.itineraries.move(train.id, by: -1)
         } label: {
             Label(
@@ -237,6 +242,7 @@ struct JourneyListRow: View {
                 systemImage: "arrow.up")
         }
         Button {
+            RailTrace.mark("Button")
             _ = editing.itineraries.move(train.id, by: 1)
         } label: {
             Label(
@@ -248,6 +254,7 @@ struct JourneyListRow: View {
             // The swipe's delete needs no wait — nothing is being dismissed.
             // A menu's does: this callback runs while UIKit is still tearing
             // the menu down, and the confirmation would be dropped.
+            RailTrace.mark("Button")
             presentationHost.afterTeardown(confirmDelete)
         } label: {
             Label(
@@ -259,6 +266,7 @@ struct JourneyListRow: View {
     /// Moving between the lists is the reader's decision, never the clock's.
     private var listMembershipButton: some View {
         Button {
+            RailTrace.mark("Button")
             setUpcoming(!isUpcoming)
         } label: {
             Label(
@@ -291,6 +299,7 @@ struct JourneyListRow: View {
     @ViewBuilder
     private var overdueActions: some View {
         Button {
+            RailTrace.mark("Button")
             setUpcoming(false)
         } label: {
             Label(
@@ -298,10 +307,10 @@ struct JourneyListRow: View {
                 systemImage: "clock.arrow.circlepath")
         }
         .tint(.orange)
-        Button(action: edit) {
+        Button(action: { [perform = edit] in RailTrace.mark("Button"); perform() }) {
             Label(localization.text("ios.edit", fallback: "Edit"), systemImage: "pencil")
         }
-        Button(role: .destructive, action: confirmDelete) {
+        Button(role: .destructive, action: { [perform = confirmDelete] in RailTrace.mark("Button"); perform() }) {
             Label(
                 localization.countryText("btn.delete", fallback: "Delete"),
                 systemImage: "trash")
@@ -313,6 +322,7 @@ struct JourneyListRow: View {
     private var riddenButton: some View {
         let ridden = RideLedger.hasBeenRidden(train)
         return Button {
+            RailTrace.mark("Button")
             setRidden(!ridden)
         } label: {
             Label(
@@ -325,6 +335,7 @@ struct JourneyListRow: View {
     /// Show/hide on the map, shared by the trailing swipe and the context menu.
     private var visibilityButton: some View {
         Button {
+            RailTrace.mark("Button")
             _ = editing.itineraries.toggleVisibility(train.id)
         } label: {
             Label(visibilityTitle, systemImage: visibilitySymbol)

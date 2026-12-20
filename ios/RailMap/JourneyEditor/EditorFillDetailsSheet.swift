@@ -16,12 +16,13 @@ struct EditorFillDetailsSheet: View, JourneyEditorLabelling {
         Form {
             if model.region == .jp {
                 Section {
-                    TextField(text("serviceName", fallback: "Service name"), text: model.serviceBinding)
+                    TextField(text("serviceName", fallback: "Service name"), text: (model.serviceBinding).railTraced("TextField"))
                         .accessibilityIdentifier("newTripLimitedExpressName")
                     DisclosureGroup(text("serviceSuggestions", fallback: "Service suggestions"),
-                                    isExpanded: $showsSuggestions) {
+                                    isExpanded: ($showsSuggestions).railTraced("DisclosureGroup")) {
                         ForEach(suggestions, id: \.self) { name in
                             Button(name) {
+                                RailTrace.mark("Button")
                                 model.serviceBinding.wrappedValue = name
                             }
                         }
@@ -34,7 +35,7 @@ struct EditorFillDetailsSheet: View, JourneyEditorLabelling {
                         guard !Task.isCancelled else { return }
                         suggestions = values
                     }
-                    Button { model.showsTimetablePicker = true } label: {
+                    Button { RailTrace.mark("Button"); model.showsTimetablePicker = true } label: {
                         Label(text("timetableBrowse", fallback: "Browse timetables"), systemImage: "magnifyingglass")
                     }
                     .accessibilityIdentifier("newTripTimetableBrowse")
@@ -58,7 +59,7 @@ struct EditorFillDetailsSheet: View, JourneyEditorLabelling {
                 }
             }
             Section {
-                Button { model.showsCompletion = true } label: {
+                Button { RailTrace.mark("Button"); model.showsCompletion = true } label: {
                     Label(text("completeWithText", fallback: "ChatGPT or pasted text"),
                           systemImage: "sparkles")
                         .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
@@ -74,6 +75,7 @@ struct EditorFillDetailsSheet: View, JourneyEditorLabelling {
                 Section {
                     Text(missingText(missing)).railText(.secondary)
                     Button(text("enterByHand", fallback: "Enter the rest by hand")) {
+                        RailTrace.mark("Button")
                         model.showsFillDetails = false
                     }
                     .accessibilityIdentifier("newTripFillDetailsByHand")

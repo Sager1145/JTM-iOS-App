@@ -84,7 +84,7 @@ struct SettingsView: View {
             } label: {
                 Label(localization.text("ios.mapStyle", fallback: "Map style"),
                       systemImage: "paintbrush")
-            }
+            }.railTraceTap("NavigationLink")
             .accessibilityIdentifier("settingsMapStyleLink")
         } footer: {
             Text(localization.text(
@@ -110,7 +110,7 @@ struct SettingsView: View {
             } label: {
                 Label(localization.text("ios.diagnostics", fallback: "Diagnostics"),
                       systemImage: "stethoscope")
-            }
+            }.railTraceTap("NavigationLink")
             .accessibilityIdentifier("settingsDiagnosticsLink")
         }
     }
@@ -138,7 +138,7 @@ struct SettingsView: View {
         return Section {
             Picker(
                 localization.countryText("lang.label", fallback: "Language"),
-                selection: $localization.language
+                selection: ($localization.language).railTraced("Picker")
             ) {
                 // Language names are written in the language they name — the
                 // one list on the screen that must NOT be translated.
@@ -148,7 +148,7 @@ struct SettingsView: View {
                 Text(verbatim: "English").tag(Localization.Language.en)
             }
             .pickerStyle(.navigationLink)
-            JTMSegments(localization.countryText("theme.label", fallback: "Theme"), selection: $appearance, choices: ["system", "light", "dark"]) { choice in
+            JTMSegments(localization.countryText("theme.label", fallback: "Theme"), selection: ($appearance).railTraced("JTMSegments"), choices: ["system", "light", "dark"]) { choice in
                 choice == "system" ? localization.countryText("theme.system", fallback: "System") : choice == "light" ? localization.countryText("theme.light", fallback: "Light") : localization.countryText("theme.dark", fallback: "Dark")
             }
         } header: {
@@ -170,9 +170,9 @@ struct SettingsView: View {
         Section {
             Toggle(
                 localization.journeyText("ios.journey.showTranslations"),
-                isOn: Binding(
+                isOn: (Binding(
                     get: { display.showJourneyTranslations },
-                    set: { display.showJourneyTranslations = $0; display.persist() }))
+                    set: { display.showJourneyTranslations = $0; display.persist() })).railTraced("Toggle"))
             .accessibilityIdentifier("showJourneyTranslations")
         } header: {
             Text(localization.journeyText("ios.journey.cardNames"))
@@ -198,9 +198,9 @@ struct SettingsView: View {
                     note: localization.text(
                         "ios.note.readingKana",
                         fallback: "Adds the kana reading under a Japanese station name."),
-                    isOn: Binding(
+                    isOn: (Binding(
                         get: { display.nameReadingKana },
-                        set: { display.nameReadingKana = $0; pinNameReadings() })
+                        set: { display.nameReadingKana = $0; pinNameReadings() })).railTraced("SettingToggleRow")
                 )
                 SettingToggleRow(
                     title: localization.countryText(
@@ -208,9 +208,9 @@ struct SettingsView: View {
                     note: localization.text(
                         "ios.note.readingRomaji",
                         fallback: "Adds the Hepburn romanisation under a station name."),
-                    isOn: Binding(
+                    isOn: (Binding(
                         get: { display.nameReadingRomaji },
-                        set: { display.nameReadingRomaji = $0; pinNameReadings() })
+                        set: { display.nameReadingRomaji = $0; pinNameReadings() })).railTraced("SettingToggleRow")
                 )
                 SettingToggleRow(
                     title: localization.countryText(
@@ -220,9 +220,9 @@ struct SettingsView: View {
                         fallback:
                             "Adds the Chinese name under a station, where the reference table has one."
                     ),
-                    isOn: Binding(
+                    isOn: (Binding(
                         get: { display.nameReadingZh },
-                        set: { display.nameReadingZh = $0; pinNameReadings() })
+                        set: { display.nameReadingZh = $0; pinNameReadings() })).railTraced("SettingToggleRow")
                 )
             }
             SettingToggleRow(
@@ -231,9 +231,9 @@ struct SettingsView: View {
                 note: localization.text(
                     "ios.note.stationCountryCode",
                     fallback: "Includes the country code (such as JP) in station captions under Stops & Pass-throughs."),
-                isOn: Binding(
+                isOn: (Binding(
                     get: { display.showStationCountryCode },
-                    set: { display.showStationCountryCode = $0; display.persist() })
+                    set: { display.showStationCountryCode = $0; display.persist() })).railTraced("SettingToggleRow")
             )
             .accessibilityIdentifier("showStationCountryCode")
         } header: {
@@ -287,7 +287,7 @@ struct SettingsView: View {
         Section {
             Picker(
                 localization.text("ios.launchScope", fallback: "Opening view"),
-                selection: $launchScope
+                selection: ($launchScope).railTraced("Picker")
             ) {
                 ForEach(LaunchMapScope.allCases) { scope in
                     Text(localization.text(scope.localizationKey, fallback: scope.fallbackName))
@@ -298,7 +298,7 @@ struct SettingsView: View {
             if LaunchMapScope(rawValue: launchScope) == .region {
                 Picker(
                     localization.countryText("country.label", fallback: "Region"),
-                    selection: $launchScopeRegion
+                    selection: ($launchScopeRegion).railTraced("Picker")
                 ) {
                     // The interface's own order — smallest network first, the
                     // same list the statistics scope offers.
@@ -339,7 +339,7 @@ struct SettingsView: View {
                 title: localization.countryText("disp.routeWidthScale", fallback: "Line width"),
                 note: localization.text(
                     "ios.note.routeWidth", fallback: "Scales your ride's route line."),
-                value: $display.routeWidthScale,
+                value: ($display.routeWidthScale).railTraced("DisplaySliderRow"),
                 range: 0.2...3,
                 step: 0.1,
                 format: { displayDecimal($0, places: 1) + "×" },
@@ -351,7 +351,7 @@ struct SettingsView: View {
                 note: localization.text(
                     "ios.note.riddenOpacity", fallback: "Opacity of the segments recorded as ridden."
                 ),
-                value: $display.riddenOpacity,
+                value: ($display.riddenOpacity).railTraced("DisplaySliderRow"),
                 range: 0...1,
                 step: 0.05,
                 format: { displayDecimal($0, places: 2) },
@@ -372,7 +372,7 @@ struct SettingsView: View {
                     "ios.note.terminalRadius",
                     fallback: "The full-size dots shown for the selected ride's origin and destination."
                 ),
-                value: $display.terminalRadius,
+                value: ($display.terminalRadius).railTraced("DisplaySliderRow"),
                 range: 3...20,
                 step: 1,
                 format: displayPoints,
@@ -383,7 +383,7 @@ struct SettingsView: View {
                 note: localization.text(
                     "ios.note.stopRadius",
                     fallback: "The small route-coloured centre inside an intermediate stop's dot."),
-                value: $display.stopRadius,
+                value: ($display.stopRadius).railTraced("DisplaySliderRow"),
                 range: 2...16,
                 step: 1,
                 // The stored number is the web app's legacy slider value; what
@@ -398,7 +398,7 @@ struct SettingsView: View {
                 note: localization.text(
                     "ios.note.passRadius",
                     fallback: "The outer circle for intermediate calls and pass-throughs."),
-                value: $display.passRadius,
+                value: ($display.passRadius).railTraced("DisplaySliderRow"),
                 range: 1...12,
                 step: 1,
                 format: displayPoints,
@@ -409,7 +409,7 @@ struct SettingsView: View {
                     "disp.markerStrokeScale", fallback: "Marker border width"),
                 note: localization.text(
                     "ios.note.markerStroke", fallback: "The border width of every ride marker."),
-                value: $display.markerStrokeScale,
+                value: ($display.markerStrokeScale).railTraced("DisplaySliderRow"),
                 range: 0.5...3,
                 step: 0.1,
                 format: { displayDecimal($0, places: 1) + "×" },
@@ -428,7 +428,7 @@ struct SettingsView: View {
                 note: localization.text(
                     "ios.note.focusBoost",
                     fallback: "How much thicker the selected ride is drawn."),
-                value: $display.focusBoost,
+                value: ($display.focusBoost).railTraced("DisplaySliderRow"),
                 range: 0...6,
                 step: 1,
                 format: { "+" + displayDecimal($0, places: 0) },
@@ -439,7 +439,7 @@ struct SettingsView: View {
                 note: localization.text(
                     "ios.note.dimOpacity",
                     fallback: "Rides that are not on the selected date fade to this opacity."),
-                value: $display.dimOpacity,
+                value: ($display.dimOpacity).railTraced("DisplaySliderRow"),
                 range: 0...1,
                 step: 0.02,
                 format: { displayDecimal($0, places: 2) },
@@ -453,10 +453,10 @@ struct SettingsView: View {
                     fallback:
                         "Off draws the half of an overnight ride that runs on the other calendar day as a dashed line."
                 ),
-                isOn: Binding(
+                isOn: (Binding(
                     get: { display.showFullCrossDay },
                     set: { display.showFullCrossDay = $0; display.persist() }
-                )
+                )).railTraced("SettingToggleRow")
             )
         }
     }
@@ -469,6 +469,7 @@ struct SettingsView: View {
                 localization.text("ios.resetDefaults", fallback: "Reset to defaults"),
                 role: .destructive
             ) {
+                RailTrace.mark("Button")
                 confirmReset = true
             }
             .accessibilityIdentifier("settingsResetButton")
@@ -491,6 +492,7 @@ struct SettingsView: View {
                 localization.text("ios.resetDefaults.confirm", fallback: "Reset"),
                 role: .destructive
             ) {
+                RailTrace.mark("Button")
                 display.reset()
                 // `reset` clears `nameReadingsCustomized`, which puts the three
                 // reading toggles back to tracking the interface language —

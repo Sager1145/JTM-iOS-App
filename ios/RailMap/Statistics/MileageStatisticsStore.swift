@@ -842,16 +842,14 @@ extension MileageStatisticsStore {
           pending: Bool, allPending: Bool)? {
         guard let stats = view?.overall else { return nil }
         let total = totalKm
-        // The headline distance and the coverage fraction are two different
-        // numbers and always were — see ``Statistics/MileageStats/networkKm``.
-        // 総乗車距離 is every kilometre the reader rode; the percentage below
-        // it is a fraction of the classified network, and the distance that
-        // reached none of it cannot raise the share of it said to be covered.
+        // Sum the proven distance of each journey, including repeated trips.
+        // Only the coverage percentage uses the union of track segments.
+        let travelledKm = passport?.totalKm ?? stats.services.km
         let coverageReading = coverageReading(ridden: stats.networkKm, denominator: total, localization: localization)
         let pending = trains.contains(where: \.requiresRouteConfirmation)
         let allPending = !trains.isEmpty && trains.allSatisfy(\.requiresRouteConfirmation)
         let distance = allPending ? localization.text("ios.routeGuide.unknownDistance")
-            : StatisticsFormat.km(stats.riddenAll)
+            : StatisticsFormat.km(travelledKm)
         let rides = trains.count.formatted()
         let stopCount = trains.reduce(0) { $0 + $1.stops.count }
         let stops = stopCount.formatted()
@@ -870,7 +868,7 @@ extension MileageStatisticsStore {
                 value: distance,
                 unit: allPending ? "" : "KM",
                 spoken: allPending ? distance : "\(distance) km",
-                magnitude: allPending ? nil : stats.riddenAll),
+                magnitude: allPending ? nil : travelledKm),
             StatisticsFormat.ticketRideTime(stats.rideMinutes, localization: localization),
         ]
         let fields: [TicketField] = [

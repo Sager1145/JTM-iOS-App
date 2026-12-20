@@ -51,7 +51,7 @@ struct SampleTripsView: View {
                         title: localization.text("data.loadFailedTitle"),
                         detail: operationError,
                         kept: localization.text("data.loadFailedKept"))
-                    Button(localization.text("data.dismiss")) { self.operationError = nil }
+                    Button(localization.text("data.dismiss")) { RailTrace.mark("Button"); self.operationError = nil }
                 }
             }
             ForEach(Region.enabledOrdered) { region in
@@ -60,6 +60,7 @@ struct SampleTripsView: View {
                     Section {
                         ForEach(samples) { sample in
                             Button {
+                                RailTrace.mark("Button")
                                 addCandidate = sample
                             } label: {
                                 Label(
@@ -94,6 +95,7 @@ struct SampleTripsView: View {
             presenting: addCandidate
         ) { sample in
             Button(localization.text("data.sampleAdd")) {
+                RailTrace.mark("Button")
                 load(sample, replacingEverything: false)
             }
             .accessibilityIdentifier("sampleAddConfirm")
@@ -109,6 +111,7 @@ struct SampleTripsView: View {
             presenting: replaceCandidate
         ) { sample in
             Button(localization.text("data.sampleReplaceAll"), role: .destructive) {
+                RailTrace.mark("Button")
                 load(sample, replacingEverything: true)
             }
             .accessibilityIdentifier("sampleReplaceConfirm")
@@ -123,6 +126,7 @@ struct SampleTripsView: View {
             titleVisibility: .visible
         ) {
             Button(localization.text("data.sampleRemove"), role: .destructive) {
+                RailTrace.mark("Button")
                 removeSampleTrips()
             }
             .accessibilityIdentifier("sampleRemoveConfirm")
@@ -144,6 +148,7 @@ struct SampleTripsView: View {
                         Button(localization.text(sample.titleKey, fallback: sample.title)) {
                             // A menu is itself a presentation on iOS: the
                             // dialog waits until it has finished closing.
+                            RailTrace.mark("Button")
                             presentationHost.afterTeardown { replaceCandidate = sample }
                         }
                         .accessibilityIdentifier("sampleReplacePick-\(sample.resource)")
@@ -153,7 +158,7 @@ struct SampleTripsView: View {
                 Label(
                     localization.text("data.sampleReplaceAll"),
                     systemImage: "arrow.counterclockwise")
-            }
+            }.railTraceTap("Menu")
             .accessibilityIdentifier("sampleReplaceAllMenu")
         } footer: {
             Text(localization.text("data.sampleReplaceAllNote"))
@@ -163,6 +168,7 @@ struct SampleTripsView: View {
     private var removeSection: some View {
         Section {
             Button(role: .destructive) {
+                RailTrace.mark("Button")
                 confirmRemove = true
             } label: {
                 Label(localization.text("data.sampleRemove"), systemImage: "trash")

@@ -148,22 +148,29 @@ struct StatisticsColumnChart: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: Int?
     let columns: [Column]
+    #if targetEnvironment(macCatalyst)
+    private let minimumColumnWidth: CGFloat = 24
+    #else
+    private let minimumColumnWidth = RailSize.touch
+    #endif
     private let height: CGFloat = 112
 
     var body: some View {
         if let best = columns.max(by: { $0.count < $1.count }), best.count > 0 {
-            let focused = columns.first { $0.id == selection } ?? best
+            let selected = columns.first { $0.id == selection }
+            let focused = selected ?? best
+            let headline = selected?.count ?? columns.reduce(0) { $0 + $1.count }
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(focused.count.formatted())
-                        .statisticsNumber(focused.count.formatted(), value: Double(focused.count))
+                    Text(headline.formatted())
+                        .statisticsNumber(headline.formatted(), value: Double(headline))
                         .font(.system(.largeTitle, design: .rounded, weight: .semibold))
                         .monospacedDigit()
-                    Text(localization.text(focused.count == 1 ? "ios.stats.singleJourney" : "ios.stats.metric.count").lowercased())
+                    Text(localization.text(headline == 1 ? "ios.stats.singleJourney" : "ios.stats.metric.count").lowercased())
                         .font(.subheadline).foregroundStyle(Color.statsCaption)
                     Spacer(minLength: 0)
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(focused.name).font(.headline)
+                        Text(selected == nil ? "\(best.name) · \(best.count.formatted())" : focused.name).font(.headline)
                         if focused.count == best.count {
                             Text(localization.text("ios.stats.peak"))
                                 .font(.caption.weight(.medium)).foregroundStyle(Color.statsCaption)
@@ -177,7 +184,7 @@ struct StatisticsColumnChart: View {
                 ScrollView(.horizontal) {
                     plot(best: best, focused: focused)
                         .containerRelativeFrame(.horizontal) { width, _ in
-                            max(width, CGFloat(columns.count) * RailSize.touch)
+                            max(width, CGFloat(columns.count) * minimumColumnWidth)
                         }
                         .padding(.bottom, RailSpacing.s4)
                 }
@@ -194,6 +201,7 @@ struct StatisticsColumnChart: View {
                 let active = column.id == focused.id
                 let ratio = CGFloat(column.count) / CGFloat(best.count)
                 Button {
+                    RailTrace.mark("Button")
                     selection = selection == column.id ? nil : column.id
                 } label: {
                     VStack(spacing: 6) {
@@ -225,7 +233,7 @@ struct StatisticsColumnChart: View {
                             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
                             .foregroundStyle(active ? Color.primary : .statsCaption)
                     }
-                    .frame(minWidth: RailSize.touch, maxWidth: .infinity)
+                    .frame(minWidth: minimumColumnWidth, maxWidth: .infinity)
                     .contentShape(.rect)
                 }
                 .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
@@ -297,6 +305,7 @@ struct StatisticsRankedList: View {
         }
         if rows.count > limit {
             Button {
+                RailTrace.mark("Button")
                 withAnimation(RailMotion.animation(RailMotion.enter, reduceMotion: reduceMotion)) {
                     expanded.toggle()
                 }

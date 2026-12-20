@@ -1,7 +1,9 @@
 # ios/ — the Swift fork
 
-Native iPhone and iPad app. Apple Maps for the basemap, the railway drawn over it, and
+Native iPhone, iPad and Mac Catalyst app. Apple Maps for the basemap, the railway drawn over it, and
 the pure logic ported from the web app one verified function at a time.
+
+For a live action and outcome stream, see [Debug telemetry](docs/DEBUG-TELEMETRY.md).
 
 See [requirements, fixes and verification](REQUIREMENTS_AND_FIXES.md) for the
 current Trip, sharing, navigation and performance decisions.
@@ -46,14 +48,32 @@ ios/
 See [source organization](docs/source-structure.md) for file responsibilities,
 naming, access boundaries and the review inventory.
 
-Built and run against **Xcode 27.0 beta (27A5237l), Swift 6.4, iOS 27 SDK**,
-deployment target iOS 17.
+## Build Mac Debug in Xcode
 
-For Mac development, select **My Mac (Mac Catalyst)**. The target enables
-Mac Catalyst and disables the separate **Designed for iPad/iPhone** destination
-so Xcode does not offer two different builds under the same Mac name. A Mac
-build belongs in `Debug-maccatalyst`; `Debug-iphoneos` is the iOS executable.
-After changing destinations, stop the previous run and select My Mac again.
+Open `ios/JTM.xcworkspace`, select the shared **RailMap Debug** scheme and
+**My Mac (Mac Catalyst)**, then press **⌘B** to build or **⌘R** to run.
+Use the full repository checkout so the app can read the sibling `app/`
+resources. The Debug product is `Debug-maccatalyst/RailMap.app` (0.2 build 9).
+Mac Debug uses local ad hoc signing. Device and distribution signing stay separate.
+A normal Run can open your usual library. Use an isolated profile for QA.
+
+From the repository root with Xcode 27.3 and its Metal toolchain installed, run
+
+```sh
+xcodebuild -workspace ios/JTM.xcworkspace -scheme 'RailMap Debug' \
+  -configuration Debug -destination 'platform=macOS,variant=Mac Catalyst' build
+```
+
+The four regional rail and trip pairs plus the map style ship in
+`ios/Resources/RailPacks/`. No separate transit demo checkout is needed.
+Refresh each region's two files together. For development, override
+`DEMO_PACKS_DIR` or `DEMO_STYLE_PACK` explicitly. The build patches only
+the bundle copies. The native Japanese name table is pinned in
+`ios/Resources/jp-station-names.json` alongside the region packs. Refresh it
+from the verified native station dataset when station identities change.
+Normal builds need no external station-name archives.
+
+See the [Mac regression checklist](docs/JTM-Mac-0.2-9-Test-Plan.md).
 
 ## Mac keyboard shortcuts
 

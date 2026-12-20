@@ -57,7 +57,7 @@ struct SearchSuggestionChips: View {
                 .contentMargins(.bottom, 0, for: .scrollContent)
                 .fixedSize(horizontal: false, vertical: true)
                 if let onClear, chips.contains(where: { $0.kind == .recent }) {
-                    Button(action: onClear) {
+                    Button(action: { [perform = onClear] in RailTrace.mark("Button"); perform() }) {
                         Text(localization.text("ios.search.clearRecent", fallback: "Clear"))
                             .railText(.secondary)
                             .foregroundStyle(.tint)
@@ -73,7 +73,7 @@ struct SearchSuggestionChips: View {
     }
 
     private func chipButton(_ chip: Chip) -> some View {
-        Button { action(chip) } label: {
+        Button { RailTrace.mark("Button"); action(chip) } label: {
             HStack(spacing: RailSpacing.s4) {
                 if chip.kind == .completion { Image(systemName: "arrow.turn.down.right") }
                 Text(chip.label).lineLimit(1)
@@ -90,6 +90,7 @@ struct SearchSuggestionChips: View {
         .contextMenu {
             if chip.kind == .recent, let onRemove {
                 Button(localization.text("ios.search.removeRecent", fallback: "Remove"), role: .destructive) {
+                    RailTrace.mark("Button")
                     onRemove(chip)
                 }
             }

@@ -50,12 +50,12 @@ struct TimetableTripDetailView: View {
                 }
                 if onUseDraft != nil, trip.timetableCompleteness != .conflict,
                    trip.passengerStops.count >= 2 {
-                    Button(detailText("useDraft")) { onUseDraft?(trip) }
+                    Button(detailText("useDraft")) { RailTrace.mark("Button"); onUseDraft?(trip) }
                         .accessibilityIdentifier("timetableUseDraft-\(trip.id)")
                     Text(detailText("draftHelp"))
                         .railText(.tertiary)
                 }
-                Button(localization.text("ios.ai.researchCheck", fallback: "Check with ChatGPT")) { showsAICheck = true }
+                Button(localization.text("ios.ai.researchCheck", fallback: "Check with ChatGPT")) { RailTrace.mark("Button"); showsAICheck = true }
                     .accessibilityIdentifier("timetableAICheck-\(trip.id)")
             }
             Section(detailText("stopsTimes")) {
@@ -142,7 +142,7 @@ struct TimetableTripDetailView: View {
                     VStack(alignment: .leading, spacing: RailSpacing.labelValueGap) {
                         if let url = URL(string: source.urlOrLocator),
                            ["https", "http"].contains(url.scheme ?? "") {
-                            Link(source.title, destination: url)
+                            Link(source.title, destination: url).railTraceTap("Link")
                         } else {
                             Text(source.title)
                         }

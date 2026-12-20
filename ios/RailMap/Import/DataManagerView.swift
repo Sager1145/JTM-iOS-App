@@ -169,12 +169,14 @@ struct DataManagerView: View {
                     detail: message,
                     kept: localization.text("data.loadFailedKept"))
                 Button(localization.text("data.retryLoad")) {
+                    RailTrace.mark("Button")
                     itineraries.load(from: library)
                 }
                 // A file that cannot be read fails the same way on every
                 // retry, and nothing else can empty a store that never loaded.
                 if library.hasSavedStore {
                     Button(localization.text("data.deleteUnreadable"), role: .destructive) {
+                        RailTrace.mark("Button")
                         destination = .deleteUnreadable
                     }
                     .accessibilityIdentifier("deleteUnreadableButton")
@@ -186,6 +188,7 @@ struct DataManagerView: View {
                 titleVisibility: .visible
             ) {
                 Button(localization.text("data.deleteUnreadable"), role: .destructive) {
+                    RailTrace.mark("Button")
                     destination = nil
                     Task {
                         do {
@@ -212,6 +215,7 @@ struct DataManagerView: View {
                     detail: saveError,
                     kept: localization.text("data.saveFailedKept"))
                 Button(localization.text("data.saveRetry")) {
+                    RailTrace.mark("Button")
                     _ = itineraries.saveWorkingSet()
                 }
                 .disabled(itineraries.store == nil || exportAction != nil)
@@ -225,6 +229,7 @@ struct DataManagerView: View {
                     detail: operationError.detail,
                     kept: localization.text(operationError.keptKey))
                 Button(localization.text("data.dismiss")) {
+                    RailTrace.mark("Button")
                     self.operationError = nil
                 }
             }
@@ -236,6 +241,7 @@ struct DataManagerView: View {
     private var exportSection: some View {
         Section {
             Button {
+                RailTrace.mark("Button")
                 exportAction = .file
             } label: {
                 Label(
@@ -245,6 +251,7 @@ struct DataManagerView: View {
             .disabled(itineraries.store == nil || exportAction != nil)
 
             Button {
+                RailTrace.mark("Button")
                 exportAction = .clipboard
             } label: {
                 Label(
@@ -257,7 +264,7 @@ struct DataManagerView: View {
 
             // §5.8: the raw JSON preview is L4, and ships folded.
             DisclosureGroup(
-                isExpanded: $rawPreviewExpanded,
+                isExpanded: ($rawPreviewExpanded).railTraced("DisclosureGroup"),
                 content: {
                     if rawPreview.isEmpty {
                         ProgressView()
@@ -300,11 +307,13 @@ struct DataManagerView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("reloadAllProgress")
                 Button(localization.text("ios.reloadAll.stop", fallback: "Stop repairing"), role: .cancel) {
+                    RailTrace.mark("Button")
                     riddenRoutes.cancelReloadAll()
                 }
                 .accessibilityIdentifier("reloadAllStop")
             } else {
                 Button(localization.text("ios.reloadAll", fallback: "Repair routes")) {
+                    RailTrace.mark("Button")
                     confirmReloadAll = true
                 }
                 .disabled(!riddenRoutes.canReloadAll)
@@ -321,6 +330,7 @@ struct DataManagerView: View {
             isPresented: $confirmReloadAll, titleVisibility: .visible
         ) {
             Button(localization.text("ios.reloadAll.confirm", fallback: "Repair")) {
+                RailTrace.mark("Button")
                 Task { await riddenRoutes.reloadAll(mode: .repair, trains: itineraries.loaded?.trains ?? []) }
             }
             .accessibilityIdentifier("reloadAllConfirm")
@@ -337,7 +347,7 @@ struct DataManagerView: View {
                 SampleTripsView(itineraries: itineraries, library: library)
             } label: {
                 Label(localization.text("data.sampleTrips"), systemImage: "doc.text")
-            }
+            }.railTraceTap("NavigationLink")
             .accessibilityIdentifier("dataSampleTripsLink")
         }
         .disabled(itineraries.isImporting)
@@ -392,6 +402,7 @@ struct DataManagerView: View {
                 }
                 .accessibilityElement(children: .combine)
                 Button {
+                    RailTrace.mark("Button")
                     destination = .restore
                 } label: {
                     Label(
@@ -402,6 +413,7 @@ struct DataManagerView: View {
                 // deleting it asks first, like every other destructive
                 // action on this screen.
                 Button(role: .destructive) {
+                    RailTrace.mark("Button")
                     destination = .discardBackup
                 } label: {
                     Label(localization.text("data.discardBackup"), systemImage: "trash")
@@ -417,6 +429,7 @@ struct DataManagerView: View {
                 titleVisibility: .visible
             ) {
                 Button(localization.text("data.restoreBackup")) {
+                    RailTrace.mark("Button")
                     destination = nil
                     // Confirmed work runs now; its error is an inline section,
                     // not a presentation, so nothing waits for the host.
@@ -450,6 +463,7 @@ struct DataManagerView: View {
                 titleVisibility: .visible
             ) {
                 Button(localization.text("data.discardBackup"), role: .destructive) {
+                    RailTrace.mark("Button")
                     destination = nil
                     library.discardBackup()
                 }
@@ -467,7 +481,7 @@ struct DataManagerView: View {
     private var dangerSection: some View {
         Section {
             DisclosureGroup(localization.text("grp.danger", fallback: "Danger zone")) {
-                Button(role: .destructive) { destination = .deleteAll } label: {
+                Button(role: .destructive) { RailTrace.mark("Button"); destination = .deleteAll } label: {
                     Label(localization.text("data.deleteAllTitle"), systemImage: "trash.slash")
                 }
                 .accessibilityIdentifier("deleteAllButton")
@@ -484,6 +498,7 @@ struct DataManagerView: View {
             titleVisibility: .visible
         ) {
             Button(localization.text("data.deleteAllTitle"), role: .destructive) {
+                RailTrace.mark("Button")
                 destination = nil
                 Task {
                     do {
@@ -555,10 +570,11 @@ struct DataManagerView: View {
             return localization.text("data.readingJourneys")
         }
         let count: [String: Localization.Param] = ["count": .number(Double(trainCount))]
+        let singular = trainCount == 1 && localization.language == .en
         guard library.hasSavedStore else {
-            return localization.text("data.notSavedOnDevice", params: count)
+            return localization.text(singular ? "data.oneNotSavedOnDevice" : "data.notSavedOnDevice", params: count)
         }
-        let saved = localization.text("data.savedOnDevice", params: count)
+        let saved = localization.text(singular ? "data.oneSavedOnDevice" : "data.savedOnDevice", params: count)
         guard let date = library.savedStoreDate else { return saved }
         return saved + " · "
             + date.formatted(

@@ -138,6 +138,7 @@ extension RailMapView.Surface {
         }
 
         func viewportSizeChanged(on mapView: MKMapView) {
+            controller?.updateTripLabelViewport()
             (mapView.superview as? MetalRailHostView)?.resume()
         }
 
@@ -407,10 +408,23 @@ extension RailMapView.Surface {
         }
 
         private func applyTripInputs(to host: MetalRailHostView?) {
-            host?.setTripInputs(
-                packInputs: tripPackInputs, selectedTrainID: selectedTrainID,
+            guard let host else { return }
+            // Keep the prepared scope and deletion inventory intact. Filter
+            // only the renderer's inputs so clearing the selection restores
+            // all routes without another asynchronous preparation pass.
+            let isolate = UIDevice.current.userInterfaceIdiom == .phone && selectedTrainID != nil
+            let inputs: [RiddenRouteStore.PackInput]
+            if isolate {
+                inputs = tripPackInputs.first { $0.trainID == selectedTrainID }.map { [$0] } ?? []
+            } else {
+                inputs = tripPackInputs
+            }
+            host.tripLabelLayers = layers
+            host.setTripInputs(
+                packInputs: inputs, selectedTrainID: selectedTrainID,
                 dashDates: dateScope.isActive && dateScope.crossDayDash ? [selectedDate] : [],
                 routesVisible: layers.routes, networkVisible: showsNetwork,
+                networkStations: layers.networkStations, networkStationNames: layers.networkStationNames,
                 loading: wasLoadingTrips || preparingInputs != nil, workingSetTrainIDs: lastInventory)
         }
 
@@ -526,6 +540,18 @@ extension RailMapView.Surface {
             else { return (.ignore, MapTapHits(tapCount: tapCount)) }
             let measured = measureTap(at: point, on: mapView, tapCount: tapCount)
             let answer = MapTapPolicy.answer(measured.hits)
+            #if DEBUG
+            let target: String = switch answer {
+            case .annotation: "annotation"
+            case .pickTrip: "trip"
+            case .tripChooser: "tripChooser"
+            case .clearWhenSettled: "clear"
+            case .ignore: "ignore"
+            case .stationCard, .station: "station"
+            case .lineCard, .lineChooser: "line"
+            }
+            RailTrace.record("map.tap", target)
+            #endif
             switch answer {
             case .annotation:
                 annotationUnderTap = measured.annotation
@@ -555,6 +581,7 @@ extension RailMapView.Surface {
         }
 
         func answerDoubleTap(at point: CGPoint, on mapView: MKMapView) {
+            RailTrace.mark("map.doubleTap")
             bankedClear = false
             if layers.routes, controller?.tripNotePickTrainID == nil {
                 let measured = measureTap(at: point, on: mapView, tapCount: 2)

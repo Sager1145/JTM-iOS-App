@@ -33,7 +33,7 @@ struct JourneySearchField: View {
                 .accessibilityHidden(true)
             let hint = prompt ?? Text(localization.countryText(
                 "ph.search", fallback: "Train, station, or identifier"))
-            TextField(text: $query, prompt: Text("")) { hint }
+            TextField(text: ($query).railTraced("TextField"), prompt: Text("")) { hint }
                 .textFieldStyle(.plain)
                 // Draw the resting label in the same SwiftUI layout as the
                 // icon. The native editor retains focus and caret handling.
@@ -50,6 +50,7 @@ struct JourneySearchField: View {
                 .focused($isFocused)
                 .submitLabel(.search)
                 .onSubmit {
+                    RailTrace.mark("onSubmit")
                     onSubmit()
                     isFocused = false
                 }
@@ -80,6 +81,7 @@ struct JourneySearchField: View {
 
     private var clearButton: some View {
         Button {
+            RailTrace.mark("Button")
             query = ""
             isFocused = true
         } label: {
@@ -123,11 +125,11 @@ extension View {
         }
         #else
         if let isPresented {
-            searchable(text: text, isPresented: isPresented, placement: placement, prompt: prompt)
-                .onSubmit(of: .search, onSubmit)
+            searchable(text: (text).railTraced("searchable"), isPresented: isPresented, placement: placement, prompt: prompt)
+                .onSubmit(of: .search, { [perform = onSubmit] in RailTrace.mark("onSubmit"); perform() })
         } else {
-            searchable(text: text, placement: placement, prompt: prompt)
-                .onSubmit(of: .search, onSubmit)
+            searchable(text: (text).railTraced("searchable"), placement: placement, prompt: prompt)
+                .onSubmit(of: .search, { [perform = onSubmit] in RailTrace.mark("onSubmit"); perform() })
         }
         #endif
     }

@@ -52,6 +52,7 @@ struct JourneyEditorDetails: View {
     @ViewBuilder private var moreDetails: some View {
         Section {
             Button {
+                RailTrace.mark("Button")
                 expanded.toggle()
             } label: {
                 HStack {
@@ -111,7 +112,7 @@ struct JourneyEditorDetails: View {
                                         .accessibilityIdentifier("rideEditorAutoFilledStop-\(index)")
                                 }
                             }
-                        }
+                        }.railTraceTap("NavigationLink")
                         .accessibilityIdentifier("rideEditorStop-\(index)")
                         PlatformEntryBadge(
                             platform: Binding(
@@ -127,7 +128,7 @@ struct JourneyEditorDetails: View {
                 .moveDisabled(index == 0 || index == draft.stops.count - 1)
                 .id(index == 0 ? EditorAnchor.stops.rawValue : "rideEditorStopRow-\(index)")
             }
-            .onMove { indices, target in stationModel?.moveCalls(indices, to: target) }
+            .onMove { indices, target in RailTrace.mark("onMove"); stationModel?.moveCalls(indices, to: target) }
         } header: {
             Text(localization.text("sec.stops", fallback: "Stops"))
         } footer: {
@@ -181,6 +182,7 @@ struct JourneyEditorDetails: View {
                 text: optionalText(\.numberEn))
                 .accessibilityIdentifier("rideEditorNumberEn")
             Button {
+                RailTrace.mark("Button")
                 guard let name = officialEnglishName.value else { return }
                 draft.numberEn = name
             } label: {
@@ -222,14 +224,14 @@ struct JourneyEditorDetails: View {
                     ServiceRangeEditorView(train: $draft, leg: leg)
                 } label: {
                     ServiceSectionSummary(leg: leg, train: draft)
-                }
+                }.railTraceTap("NavigationLink")
                 .accessibilityIdentifier("rideEditorServiceLeg-\(leg.id)")
             }
             NavigationLink {
                 ServiceRangeEditorView(train: $draft, leg: nil)
             } label: {
                 Label(localization.text("ios.editor.addSectionService"), systemImage: "plus.circle")
-            }
+            }.railTraceTap("NavigationLink")
             .disabled(draft.stops.count < 2)
             .accessibilityIdentifier("rideEditorAddServiceLeg")
         } header: {
@@ -241,7 +243,7 @@ struct JourneyEditorDetails: View {
 
     private var notesSection: some View {
         Section {
-            TextField(localization.text("ios.ai.notes"), text: optionalText(\.notes), axis: .vertical)
+            TextField(localization.text("ios.ai.notes"), text: (optionalText(\.notes)).railTraced("TextField"), axis: .vertical)
                 .lineLimit(2...5)
                 .accessibilityIdentifier("rideEditorNotes")
         } header: {
@@ -263,10 +265,11 @@ struct JourneyEditorDetails: View {
         Section {
             ColorPicker(
                 localization.text("ios.editor.routeColor"),
-                selection: colorBinding, supportsOpacity: false)
+                selection: (colorBinding).railTraced("ColorPicker"), supportsOpacity: false)
                 .accessibilityIdentifier("rideEditorColor")
             if draft.style?.color != nil {
                 Button(localization.text("ios.newTrip.resetColor", fallback: "Use the default color")) {
+                    RailTrace.mark("Button")
                     draft.style = nil
                 }
                 .accessibilityIdentifier("rideEditorColorReset")

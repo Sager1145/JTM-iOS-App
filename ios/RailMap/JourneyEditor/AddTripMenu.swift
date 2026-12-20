@@ -41,7 +41,7 @@ struct AddTripMenu: View {
 
     private var choices: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { choose(.new) } label: {
+            Button { RailTrace.mark("Button"); choose(.new) } label: {
                 HStack(spacing: 14) {
                     Image(systemName: "tram.fill")
                         .font(.title2)
@@ -82,7 +82,7 @@ struct AddTripMenu: View {
     }
 
     private func action(_ choice: Choice, _ key: String, _ symbol: String, _ identifier: String) -> some View {
-        Button { choose(choice) } label: {
+        Button { RailTrace.mark("Button"); choose(choice) } label: {
             HStack(spacing: 12) {
                 Image(systemName: symbol).foregroundStyle(.tint).frame(width: WorkspaceMenuMetrics.journeyLogoSide)
                     .accessibilityHidden(true)

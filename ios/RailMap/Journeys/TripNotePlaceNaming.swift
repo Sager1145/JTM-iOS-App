@@ -18,7 +18,21 @@ enum TripNotePlaceNaming {
                 "to": .string(stationName(stops[to], region: region, localization: localization)),
             ])
         case .coordinate: return localization.text("ios.tripNotes.placeOnMap")
-        case .unplaced: return localization.text("ios.tripNotes.placeUnplaced")
+        case .unplaced:
+            // A route edit can remove the referenced stops. Keep the original
+            // place in the note, without attaching it to an unrelated stop.
+            switch anchor {
+            case .station(let station, _) where !station.name.isEmpty:
+                return localization.text("ios.tripNotes.originalStation", params: [
+                    "station": .string(station.name),
+                ])
+            case .interval(let from, let to, _, _) where !from.name.isEmpty && !to.name.isEmpty:
+                return localization.text("ios.tripNotes.placeBetween", params: [
+                    "from": .string(from.name), "to": .string(to.name),
+                ])
+            default:
+                return localization.text("ios.tripNotes.placeUnplaced")
+            }
         }
     }
 

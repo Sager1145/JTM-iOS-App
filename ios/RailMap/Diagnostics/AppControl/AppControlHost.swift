@@ -274,6 +274,7 @@ final class AppControlHost: AppControlDriver {
             await previous?.value
             guard let self else { return }
             let result = await AppControlDispatcher.run(request, driver: self)
+            RailTrace.record("command.result", result.status.rawValue)
             self.write(result)
             self.queued.remove(request.id)
             self.lastResultSummary = "\(result.id):\(result.status.rawValue)"
@@ -307,6 +308,9 @@ final class AppControlHost: AppControlDriver {
 
     func perform(_ command: AppControlCommand, requestID: String) async throws -> AppControlJSON {
         guard let stores else { throw AppControlError.unavailable("app shell not mounted") }
+        let start = ContinuousClock.now
+        RailTrace.record("command.begin", command.name)
+        defer { RailTrace.record("command.end", "\(command.name) duration=\(start.duration(to: .now))") }
         switch command {
         case .useStorage(let id):
             return ["storageID": .string(id), "root": .string(Self.root.path)]

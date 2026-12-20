@@ -675,10 +675,29 @@ final class RailMapController {
 
     /// How much of the map's bottom edge the resident sheet is covering right
     /// now. Written by the workspace as the sheet moves.
-    @ObservationIgnored var bottomObstruction: CGFloat = 0
+    @ObservationIgnored var bottomObstruction: CGFloat = 0 {
+        didSet { if oldValue != bottomObstruction { updateTripLabelViewport() } }
+    }
     /// The presented journey menu owns the visible bottom edge while open.
     /// Its live measurement is independent of the resident sheet underneath.
-    @ObservationIgnored var journeyMenuBottomObstruction: CGFloat?
+    @ObservationIgnored var journeyMenuBottomObstruction: CGFloat? {
+        didSet { if oldValue != journeyMenuBottomObstruction { updateTripLabelViewport() } }
+    }
+
+    /// A sheet can move without a camera change or a SwiftUI map update.
+    /// Keep projection in map points and only constrain label placement.
+    func updateTripLabelViewport() {
+        guard let mapView, UIDevice.current.userInterfaceIdiom == .phone,
+              let host = mapView.superview as? MetalRailHostView,
+              mapView.bounds.width > 0, mapView.bounds.height > 0 else { return }
+        var insets = mapView.safeAreaInsets
+        insets.bottom = max(insets.bottom, journeyMenuBottomObstruction ?? bottomObstruction)
+        if tripNotePickTrainID != nil { insets = tripNotePickInsets }
+        let bounds = mapView.bounds
+        let viewport = bounds.height > insets.top + insets.bottom
+            ? bounds.inset(by: insets) : .zero
+        if host.tripLabelViewport != viewport { host.tripLabelViewport = viewport }
+    }
 
     /// How much of the map's leading edge the docked menu card is covering
     /// right now, in the wide composition. Written by the workspace once,

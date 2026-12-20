@@ -134,6 +134,7 @@ struct JTMSegments<Value: Hashable>: View {
             ForEach(choices, id: \.self) { choice in
                 let active = selection == choice
                 Button {
+                    RailTrace.mark("Button")
                     guard !active else { return }
                     JTMMotion.action("segment selected")
                     selection = choice

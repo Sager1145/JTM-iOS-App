@@ -48,7 +48,7 @@ struct WorkspaceTabs: View {
 
     @available(iOS 18.0, *)
     private var modernTabs: some View {
-        TabView(selection: $selection) {
+        TabView(selection: ($selection).railTraced("TabView")) {
             ForEach(WorkspaceTab.destinations) { tab in
                 Tab(title(tab), systemImage: tab.systemImage, value: tab) {
                     #if os(iOS) && !targetEnvironment(macCatalyst)
@@ -77,7 +77,7 @@ struct WorkspaceTabs: View {
     }
 
     private var legacyTabs: some View {
-        TabView(selection: $selection) {
+        TabView(selection: ($selection).railTraced("TabView")) {
             ForEach(WorkspaceTab.destinations) { tab in
                 page(tab)
                     .tabItem { Label(title(tab), systemImage: tab.systemImage) }
@@ -103,6 +103,7 @@ struct WorkspaceTabs: View {
 #if os(iOS) && !targetEnvironment(macCatalyst)
 extension EnvironmentValues {
     @Entry var fixedWorkspaceTabs = false
+    @Entry var tripCoversTabs = false
 }
 
 @available(iOS 26.0, *)
@@ -112,36 +113,50 @@ private struct FixedWorkspaceTabs: View {
     @Environment(\.railTabsCovered) private var covered
 
     var body: some View {
-        // Retain the exact list viewport while a card owns the panel.
-        // UIKit tab buttons must leave the hierarchy under an active card.
-        ZStack {
-            if !covered {
-                TabButtons(selection: $selection, titles: titles)
-                    .padding(4)
-                    .glassEffect(.regular, in: .capsule)
-                    .transition(.identity)
-            }
-        }
-        .frame(maxWidth: 540)
-        .frame(height: BottomChromeMetrics.fixedTabHeight)
-        .padding(.horizontal, RailSpacing.screenInset)
+        // The card mask covers the stationary bar. Never detach the glass
+        // or its UIKit children when only input ownership changes.
+        TabButtons(selection: $selection, titles: titles, covered: covered)
+            .padding(4)
+            .glassEffect(.regular, in: .capsule)
+            .allowsHitTesting(!covered)
+            .accessibilityHidden(covered)
+            .frame(maxWidth: 540)
+            .frame(height: BottomChromeMetrics.fixedTabHeight)
+            .padding(.horizontal, RailSpacing.screenInset)
     }
 
     private struct TabButtons: UIViewRepresentable {
         @Binding var selection: WorkspaceTab
         let titles: [String]
+        let covered: Bool
+        @Environment(\.tripCoversTabs) private var tripCoversTabs
 
         // Keep the tab-bar accessibility container and fixed button geometry.
         final class Bar: UITabBar {
             let stack = UIStackView()
+            var selectedTab: WorkspaceTab?
+            var labels: [String] = []
             override func layoutSubviews() {
                 super.layoutSubviews()
                 stack.frame = bounds
             }
         }
 
-        func makeUIView(context: Context) -> Bar {
+        // SwiftUI owns the visibility of the representable's root view.
+        // Keep the actual tab bar one level below it so hiding the covered
+        // bar also removes its UIKit accessibility frame.
+        final class BarHost: UIView {
             let bar = Bar()
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                bar.frame = bounds
+            }
+        }
+
+        func makeUIView(context: Context) -> BarHost {
+            let host = BarHost()
+            let bar = host.bar
+            host.addSubview(bar)
             let appearance = UITabBarAppearance()
             appearance.configureWithTransparentBackground()
             bar.standardAppearance = appearance
@@ -151,18 +166,41 @@ private struct FixedWorkspaceTabs: View {
             stack.distribution = .fillEqually
             for tab in WorkspaceTab.allCases {
                 let button = UIButton(type: .custom)
-                button.addAction(UIAction { _ in selection = tab }, for: .touchUpInside)
+                button.addAction(UIAction { _ in
+                    #if DEBUG
+                    RailTrace.record("UIAction", tab.rawValue)
+                    #endif
+                    selection = tab
+                }, for: .touchUpInside)
                 stack.addArrangedSubview(button)
             }
-            return bar
+            return host
         }
 
-        func sizeThatFits(_ proposal: ProposedViewSize, uiView: Bar, context: Context) -> CGSize? {
+        func sizeThatFits(_ proposal: ProposedViewSize, uiView: BarHost, context: Context) -> CGSize? {
             guard let width = proposal.width, let height = proposal.height else { return nil }
             return CGSize(width: width, height: height)
         }
 
-        func updateUIView(_ bar: Bar, context: Context) {
+        func updateUIView(_ host: BarHost, context: Context) {
+            let bar = host.bar
+            host.isUserInteractionEnabled = !covered
+            host.accessibilityElementsHidden = covered
+            // UITabBar exposes its own accessibility frame even with its
+            // children hidden. Keep it in layout and hide only when the
+            // Trip has finished covering it. Restore before the X spring.
+            bar.isHidden = tripCoversTabs
+            bar.isUserInteractionEnabled = !covered
+            bar.accessibilityElementsHidden = covered
+            bar.stack.accessibilityElementsHidden = covered
+            for button in bar.stack.arrangedSubviews {
+                button.isUserInteractionEnabled = !covered
+                button.isAccessibilityElement = !covered
+                button.accessibilityElementsHidden = covered
+            }
+            guard bar.selectedTab != selection || bar.labels != titles else { return }
+            bar.selectedTab = selection
+            bar.labels = titles
             let stack = bar.stack
             UIView.performWithoutAnimation {
                 for (index, tab) in WorkspaceTab.allCases.enumerated() {
@@ -208,7 +246,7 @@ struct DuoWorkspaceShell<MapContent: View, Panel: View, Controls: ToolbarContent
     @State private var menuSafeInsets = EdgeInsets()
 
     var body: some View {
-        TabView(selection: $selection) {
+        TabView(selection: ($selection).railTraced("TabView")) {
             ForEach(WorkspaceTab.destinations) { tab in
                 Tab(title(tab), systemImage: tab.systemImage, value: tab) { contentPage(tab) }
             }

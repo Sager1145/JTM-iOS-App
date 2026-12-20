@@ -199,6 +199,21 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
                 vertices, frame?.buildMilliseconds ?? 0)
     }
 
+    /// Snapshot the active label pass on demand, outside the display loop.
+    var debugStationLabels: (network: Bool, trips: Int, pending: Bool, frames: [(String, CGRect)]) {
+        let pending = showsNetwork ? labelPassInFlight || labelsDirty : tripLabelBusy || compiling
+        guard let camera = lastCamera else { return (showsNetwork, tripInputs.count, true, []) }
+        let names = showsNetwork ? labelResult : TripStationLabels.reproject(tripLabelResult, camera: camera, visibleRect: tripLabelViewport)
+        let frames: [(String, CGRect)] = names.stations.compactMap { station in
+            if showsNetwork && (!showsNetworkStationNames || (activeSlot?.renderCoordinator?.alpha(station.key) ?? 0) == 0) { return nil }
+            let center = camera.view(station.anchorMapPoint) + station.screenOffset
+            let rect = CGRect(x: center.x - station.size.x / 2, y: center.y - station.size.y / 2,
+                              width: station.size.x, height: station.size.y)
+            return bounds.intersects(rect) ? (station.text, rect) : nil
+        }
+        return (showsNetwork, tripInputs.count, pending, frames)
+    }
+
     /// Direct DEBUG introspection accessor replacing `Mirror(reflecting:)` in `AppControlIntrospection`.
     var debugHeldFrame: (frame: StyleFrame, coordinator: RenderCoordinator)? {
         guard let frame = styleFrame, let coordinator = activeSlot?.renderCoordinator else { return nil }
@@ -362,8 +377,78 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         return hits.sorted { $0.distance < $1.distance }
     }
 
+    private let phoneLabels = UIDevice.current.userInterfaceIdiom == .phone
     private var tripInputs: [RiddenRouteStore.PackInput] = []
+    var tripLabelViewport: CGRect? {
+        didSet {
+            if phoneLabels, oldValue != tripLabelViewport {
+                tripLabelCamera = nil
+                resume()
+            }
+        }
+    }
+    var tripLabelLayers = MapLayers() {
+        didSet {
+            if phoneLabels, oldValue != tripLabelLayers {
+                invalidateTripLabels()
+                resume()
+            }
+        }
+    }
+    private let tripLabelQueue = DispatchQueue(label: "RailMap.tripLabels", qos: .userInitiated)
+    private var tripLabelSource: TripStationLabels?
+    private var tripLabelCamera: CameraState?
+    private var tripLabelResult = LabelLayoutResult()
+    private var tripLabelEpoch: UInt64 = 0
+    private var tripLabelBusy = false
+
+    private func invalidateTripLabels() {
+        tripLabelEpoch &+= 1
+        tripLabelSource = nil
+        tripLabelCamera = nil
+        tripLabelResult = LabelLayoutResult()
+        overlayDirty = true
+    }
+
+    // One pass at a time. Never enqueue a backlog of intermediate pinch
+    // positions. Reproject the last answer until the latest camera lands.
+    private func scheduleTripLabels(_ camera: CameraState) {
+        guard phoneLabels, !showsNetwork, !tripInputs.isEmpty, !tripLabelBusy,
+              tripLabelCamera != camera, let slot = activeSlot, let entry = slot.tripEntry,
+              let batch = prepareTrips(slot: slot, entry: entry) else { return }
+        tripLabelBusy = true
+        tripLabelCamera = camera
+        let epoch = tripLabelEpoch
+        let source = tripLabelSource
+        let pack = entry.pack
+        let selected = tripSelectedTrainID
+        let language = labelLanguage
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let viewport = tripLabelViewport
+        let terminals = tripLabelLayers.terminals || selected != nil
+        let stops = tripLabelLayers.stops
+        let passes = tripLabelLayers.passThrough
+        tripLabelQueue.async { [weak self] in
+            let labels = source ?? TripStationLabels(inputs: batch.inputs, outcomes: batch.outcomes,
+                pack: pack, selectedTrainID: selected, language: language,
+                showTerminals: terminals, showStops: stops, showPassThrough: passes)
+            let result = labels.layout(camera: camera, dark: dark, visibleRect: viewport)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.tripLabelBusy = false
+                if self.tripLabelEpoch == epoch {
+                    self.tripLabelSource = labels
+                    self.tripLabelResult = result
+                    self.overlayDirty = true
+                }
+                self.resume()
+            }
+        }
+    }
+
     private var showsNetwork = false
+    private var showsNetworkStations = true
+    private var showsNetworkStationNames = true
     private var tripSelectedTrainID: String?
     private var tripDashDates = Set<String>()
     /// Last definitive working-set inventory the tombstone diff accepted
@@ -376,11 +461,11 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     private let deletedTrainIDsLock = OSAllocatedUnfairLock<Set<String>>(initialState: [])
     private var tripInputsSignature = 0
     private var tripSetRevision = 0 {
-        didSet { preparedTrips = nil }
+        didSet { preparedTrips = nil; if phoneLabels { invalidateTripLabels() } }
     }
     // A partial batch is also stable until publication changes tripSetRevision.
     // Avoid rescanning every trip on each display tick during compilation.
-    private struct PreparedTrips {
+    private nonisolated struct PreparedTrips: Sendable {
         let packName: String
         let inputs: [RiddenRouteStore.PackInput]
         let outcomes: [String: CompiledTripOutcome?]
@@ -706,6 +791,8 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             activeSlot = slot
             renderer?.resetZoomTransition()
             styleFrame = nil
+            stagedCamera = nil
+            slot.renderCoordinator?.invalidatePublishedFrame()
             lastCamera = nil
             overlayDirty = true
             // A trip mesh built for the old pack's ordinals must not draw
@@ -716,6 +803,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             inFlightTripKey = nil
             renderer?.tripMesh = nil
 
+            invalidateTripLabels()
             // Demo generation switch: drop the held labels and any pass
             // staged for the old pack (its completion is epoch-discarded).
             labelResult = LabelLayoutResult()
@@ -739,7 +827,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             store: slot.store,
             retinaLoader: { StylePack.shared.sheet(contentScale: 2) },
             oneXLoader: { StylePack.shared.sheet(contentScale: 1) },
-            profile: HostLabelProfile(stationDotsOnly: true),
+            profile: HostLabelProfile(stationDotsOnly: true, phoneStationLabels: phoneLabels),
             catalog: slot.name == "japan" ? JapaneseRailNames.shared.map {
                 LabelNames.Catalog(stations: $0.stations, localizedStations: $0.localizedStations, lines: $0.lines, lineNames: $0.lineNames)
             } : nil,
@@ -756,6 +844,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     /// effective interface style (initial apply happens at creation, then on
     /// trait changes).
     private func appearanceChanged() {
+        invalidateTripLabels()
         labelsDirty = true   // dark/light restyle changes label styles (demo bindModel)
         if let activeSlot, let coordinator = activeSlot.renderCoordinator {
             applyAppearance(to: coordinator)
@@ -797,18 +886,43 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
 
     func setTripInputs(
         packInputs: [RiddenRouteStore.PackInput], selectedTrainID: String?, dashDates: Set<String>, routesVisible: Bool,
-        networkVisible: Bool, loading: Bool, workingSetTrainIDs: Set<String>?
+        networkVisible: Bool, networkStations: Bool, networkStationNames: Bool,
+        loading: Bool, workingSetTrainIDs: Set<String>?
     ) {
-        if showsNetwork != networkVisible {
+        if showsNetwork != networkVisible || showsNetworkStations != networkStations
+            || showsNetworkStationNames != networkStationNames {
             renderer?.resetZoomTransition()
+            invalidateTripLabels()
             showsNetwork = networkVisible
+            showsNetworkStations = networkStations
+            showsNetworkStationNames = networkStationNames
+            if !networkVisible {
+                labelEpoch &+= 1
+                labelPassInFlight = false
+                labelsLanded = false
+                labelResult = LabelLayoutResult()
+            }
             labelsDirty = networkVisible
             overlayDirty = true
             resume()
         }
-        guard !loading else { return }
+        // Selection is a hard visibility boundary, even if the replacement
+        // inputs are still being prepared. Never composite the previous mesh.
+        if phoneLabels, tripSelectedTrainID != selectedTrainID {
+            renderer?.resetZoomTransition()
+            renderer?.tripMesh = nil
+            bumpTripEpoch()
+            lastTripMeshKey = nil
+            inFlightTripKey = nil
+            tripInputs = []
+            tripInputsSignature = 0
+            tripSelectedTrainID = selectedTrainID
+            tripSetRevision &+= 1
+            resume()
+        }
+        guard !loading || !routesVisible else { return }
         // Inventory is independent of layer visibility and date filters.
-        if let workingSetTrainIDs, previousWorkingSetTrainIDs != workingSetTrainIDs {
+        if !loading, let workingSetTrainIDs, previousWorkingSetTrainIDs != workingSetTrainIDs {
             deletedTrainIDsLock.withLock { $0.subtract(workingSetTrainIDs) }
             if let previous = previousWorkingSetTrainIDs {
                 let removed = previous.subtracting(workingSetTrainIDs).sorted()
@@ -1435,28 +1549,37 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         // the view moved; the held mesh stays bound until the new one lands.
         if !thermallyThrottled {
             scheduleTripMesh(camera: camera)
+            scheduleTripLabels(camera)
         }
 
         let encodeCamera = readCamera() ?? camera
         let cameraMovedDuringTick = encodeCamera != camera
         if (cameraChanged || cameraMovedDuringTick || frameChanged || animating || overlayDirty),
-           (!showsNetwork || styleFrame != nil),
+           // Present a transparent pass during a pack switch. Skipping the
+           // drawable here leaves the old country's pixels over the new map.
            let drawable = metalView.currentDrawable,
            let commandBuffer = renderer.commandQueue.makeCommandBuffer() {
-            if showsNetwork {
+            let drawNetwork = showsNetwork && styleFrame != nil
+            let drawTrips = phoneLabels && !showsNetwork && !tripLabelResult.stations.isEmpty
+            if drawTrips {
+                let placed = TripStationLabels.reproject(tripLabelResult, camera: encodeCamera, visibleRect: tripLabelViewport)
+                spriteComposer.update(.init(result: placed, camera: encodeCamera, alpha: { _ in 1 },
+                                            showStations: true, showLines: false),
+                                      scale: encodeCamera.contentScale)
+            } else if drawNetwork {
                 spriteComposer.update(
                     LabelSpriteComposer.Content(
                         result: labelResult, camera: encodeCamera,
                         alpha: { key in coordinator.alpha(key) },
-                        showStations: true, showLines: true),
+                        showStations: showsNetworkStationNames, showLines: true),
                     scale: encodeCamera.contentScale)
             }
             if renderer.encodeOverDrawable(
                     drawable.texture, commandBuffer: commandBuffer,
                     frame: showsNetwork ? styleFrame : nil, camera: encodeCamera,
                     markerAlpha: { [weak coordinator] key in coordinator?.alpha(key) ?? 1 },
-                    filter: DrawFilter(ribbons: showsNetwork, markers: showsNetwork),
-                    labels: showsNetwork ? spriteComposer.quads(contentScale: encodeCamera.contentScale) : [],
+                    filter: DrawFilter(ribbons: drawNetwork, markers: drawNetwork && showsNetworkStations),
+                    labels: (drawNetwork || drawTrips) ? spriteComposer.quads(contentScale: encodeCamera.contentScale) : [],
                     zoomTime: thermallyThrottled || UIAccessibility.isReduceMotionEnabled ? nil : now,
                     tripLOD: lastTripMeshKey?.lodBucket) {
                 commandBuffer.present(drawable)

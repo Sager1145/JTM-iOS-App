@@ -106,7 +106,7 @@ struct ShareCardBuilder {
         var header = train
         header.number = Self.known(train.number) ?? ""
         header.trainType = Self.known(train.trainType)
-        let title = Self.known(JourneyTitle.compact(header)) ?? "\(origin) → \(destination)"
+        let title = Self.known(JourneyTitle.compact(l.journeyDisplayTrain(header))) ?? "\(origin) → \(destination)"
         let stationText = rows.map { row in
             let names = row.station?.captions.map(\.name).joined(separator: " → ")
             return [row.leading, row.title, row.trailing, names].compactMap { $0 }
@@ -336,7 +336,7 @@ struct ShareCardBuilder {
         }
         if let passport {
             facts.append(.init(id: "stations", value: passport.stations.count.formatted(),
-                               label: l.text("ios.share.fact.stations", fallback: "Stations")))
+                               label: l.text("ios.share.fact.stations", fallback: "Distinct endpoints")))
             facts.append(.init(id: "operators", value: passport.operators.count.formatted(),
                                label: l.text("ios.share.fact.operators", fallback: "Operators")))
         }
@@ -364,6 +364,7 @@ struct ShareCardBuilder {
                 value: StatisticsFormat.km(tally.km) + " km",
                 fraction: operatorPeak > 0 ? tally.km / operatorPeak : 0)
         }
+        let travelledKm = passport?.totalKm ?? overall.services.km
         let rides = passport?.journeys ?? 0
         let heroCaption = l.text("ios.share.heroCaption", params: ["n": .number(Double(rides))],
                                  fallback: "ridden on \(rides) journeys")
@@ -373,12 +374,12 @@ struct ShareCardBuilder {
             title: scopeTitle,
             subtitle: nil,
             body: .statistics(
-                hero: StatisticsFormat.km(overall.riddenAll), heroUnit: "km", heroCaption: heroCaption,
+                hero: StatisticsFormat.km(travelledKm), heroUnit: "km", heroCaption: heroCaption,
                 months: monthBars, busiestMonth: busiest, operators: operatorBars),
             facts: facts,
             rows: [],
             rowsHeading: l.text("ios.share.rhythm", fallback: "Rides by month"),
-            spokenText: ([scopeTitle, "\(StatisticsFormat.km(overall.riddenAll)) km", heroCaption]
+            spokenText: ([scopeTitle, "\(StatisticsFormat.km(travelledKm)) km", heroCaption]
                 + facts.map { "\($0.label) \($0.value)" }).joined(separator: "\n"))
     }
 }

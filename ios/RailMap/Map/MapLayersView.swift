@@ -43,19 +43,20 @@ struct MapLayersView: View {
                     Toggle(
                         localization.text(
                             "ios.layers.networkStations", fallback: "Stations"),
-                        isOn: $controller.layers.networkStations)
+                        isOn: ($controller.layers.networkStations).railTraced("Toggle"))
                     .accessibilityIdentifier("layerNetworkStations")
                     .disabled(!controller.showsNetwork)
                     Toggle(
                         localization.text(
                             "ios.layers.networkStationNames", fallback: "Station names"),
-                        isOn: $controller.layers.networkStationNames)
+                        isOn: ($controller.layers.networkStationNames).railTraced("Toggle"))
                     .accessibilityIdentifier("layerNetworkStationNames")
                     .disabled(!controller.showsNetwork)
                     // Moved here from Settings: this sheet sits at half height
                     // over the map, so the reader sees the camera move. Behind
                     // the full-height Settings sheet the move was invisible.
                     Button {
+                        RailTrace.mark("Button")
                         controller.fitToNetwork()
                     } label: {
                         Label(
@@ -81,19 +82,19 @@ struct MapLayersView: View {
                 Section {
                     Toggle(
                         localization.countryText("map.stops", fallback: "Intermediate stops"),
-                        isOn: $controller.layers.stops)
+                        isOn: ($controller.layers.stops).railTraced("Toggle"))
                     .accessibilityIdentifier("layerStops")
                     .disabled(!controller.layers.routes)
                     Toggle(
                         localization.countryText(
                             "map.terminals", fallback: "Terminals (origin / destination)"),
-                        isOn: $controller.layers.terminals)
+                        isOn: ($controller.layers.terminals).railTraced("Toggle"))
                     .accessibilityIdentifier("layerTerminals")
                     .disabled(!controller.layers.routes)
                     Toggle(
                         localization.countryText(
                             "map.passThrough", fallback: "Pass-through stations"),
-                        isOn: $controller.layers.passThrough)
+                        isOn: ($controller.layers.passThrough).railTraced("Toggle"))
                     .accessibilityIdentifier("layerPassThrough")
                     .disabled(!controller.layers.routes)
                 } header: {
@@ -126,16 +127,16 @@ struct MapLayersView: View {
                     // under a switch on another screen.
                     Toggle(
                         localization.text("stat.hsr", fallback: "Shinkansen"),
-                        isOn: $controller.layers.categories.hsr)
+                        isOn: ($controller.layers.categories.hsr).railTraced("Toggle"))
                     Toggle(
                         localization.text("map.riddenJr", fallback: "JR conventional"),
-                        isOn: $controller.layers.categories.jr)
+                        isOn: ($controller.layers.categories.jr).railTraced("Toggle"))
                     Toggle(
                         localization.text("stat.metro", fallback: "Subway"),
-                        isOn: $controller.layers.categories.metro)
+                        isOn: ($controller.layers.categories.metro).railTraced("Toggle"))
                     Toggle(
                         localization.text("map.riddenPriv", fallback: "Private / other"),
-                        isOn: $controller.layers.categories.priv)
+                        isOn: ($controller.layers.categories.priv).railTraced("Toggle"))
                 } header: {
                     // Not `map.riddenGroup` any more: the section above now
                     // carries that heading, and two sections under one title
@@ -183,10 +184,10 @@ struct MapLayersView: View {
                 Section {
                     Picker(
                         localization.text("ios.networkEra", fallback: "Network era"),
-                        selection: Binding(
+                        selection: (Binding(
                             get: { display.networkEra },
                             set: { display.networkEra = $0; display.persist() }
-                        )
+                        )).railTraced("Picker")
                     ) {
                         Text(localization.text("ios.networkEra.current", fallback: "Current"))
                             .tag(DisplayNetworkEra.current)
@@ -202,11 +203,11 @@ struct MapLayersView: View {
                     Toggle(
                         localization.text(
                             "ios.layers.onlySelectedDate", fallback: "Only the selected date"),
-                        isOn: $mapFollowsSelectedDate)
+                        isOn: ($mapFollowsSelectedDate).railTraced("Toggle"))
                     .accessibilityIdentifier("layerOnlySelectedDate")
                     Toggle(
                         localization.text("ios.layers.autoFocus", fallback: "Auto-focus"),
-                        isOn: $autoFocusZoom)
+                        isOn: ($autoFocusZoom).railTraced("Toggle"))
                     .accessibilityIdentifier("layerAutoFocus")
                 } header: {
                     Text(localization.text(
@@ -225,6 +226,7 @@ struct MapLayersView: View {
         // §4.2: this sheet is ABOUT the map, so it must not cover all of it —
         // half by default, full when the reader pulls it up. Declared here
         // rather than at the presenter.
+        .railMapPanelSizing()
         .railSheet(.halfNonModal)
     }
 }

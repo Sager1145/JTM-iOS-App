@@ -248,12 +248,15 @@ struct TabHostTransparency: UIViewRepresentable {
     final class Probe: UIView {
         #if os(iOS) && !targetEnvironment(macCatalyst)
         private weak var tabBar: UITabBar?
+        private weak var tabHost: UIView?
         private var covered = false
 
-        // SwiftUI gates each covered page. Gate only the native bar here,
-        // leaving the shared host interactive for the dock's trip overlay.
+        // UIKit also exposes the covered collection and search field.
+        // Hide their accessibility container without disabling the shared
+        // gesture host or removing the source list during the X spring.
         func setCovered(_ value: Bool) {
             covered = value
+            tabHost?.accessibilityElementsHidden = value
             tabBar?.isUserInteractionEnabled = !value
             tabBar?.accessibilityElementsHidden = value
         }
@@ -268,6 +271,7 @@ struct TabHostTransparency: UIViewRepresentable {
             }
             guard let host else { return }
             #if os(iOS) && !targetEnvironment(macCatalyst)
+            tabHost = host
             tabBar = (host.next as? UITabBarController)?.tabBar
             setCovered(covered)
             #endif

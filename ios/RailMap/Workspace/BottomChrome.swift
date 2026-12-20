@@ -56,6 +56,9 @@ struct BottomChromeMetrics: Equatable {
     var minimumStage: SheetStage = .compact
     /// A native sidebar supplies navigation, so Duo can collapse to its header.
     var compactFloor: CGFloat = minimumCompact
+    /// A Trip replaces the tab bar and its compact stop. Its lower stop is
+    /// measured through the route actions, excluding the system bottom inset.
+    var tripMinimum: CGFloat? = nil
 
     /// The system tab bar, the fixed title bar and their breathing room, at
     /// the standard text sizes. The Sheet adds the device's bottom safe area
@@ -110,7 +113,7 @@ struct BottomChromeMetrics: Equatable {
     /// the header's morph is measured against it, and both of those want the
     /// same reference height whether or not the sheet can rest at it.
     var medium: CGFloat {
-        max(Self.minimumCompact + 1, screenHeight * Self.mediumFraction + 8)
+        tripMinimum ?? max(Self.minimumCompact + 1, screenHeight * Self.mediumFraction + 8)
     }
 
     var compactDetent: PresentationDetent { .height(compact) }
@@ -134,13 +137,15 @@ struct BottomChromeMetrics: Equatable {
         // a panel showing a title and nothing else. So the half goes and the
         // two useful ends stay — collapsed, where the map is the point, and
         // full, where the reading is.
-        isAccessibilitySize
+        if tripMinimum != nil { return [mediumDetent, .large] }
+        return isAccessibilitySize
             ? [compactDetent, .large]
             : [compactDetent, mediumDetent, .large]
     }
 
     /// The stops this window actually offers, smallest first.
     var stages: [SheetStage] {
+        if tripMinimum != nil { return [.medium, .expanded] }
         if minimumStage == .medium { return isAccessibilitySize ? [.expanded] : [.medium, .expanded] }
         return isAccessibilitySize ? [.compact, .expanded] : [.compact, .medium, .expanded]
     }
@@ -217,6 +222,8 @@ struct BottomChromeMetrics: Equatable {
     /// already established at the half stop, so dragging farther should move
     /// the sheet without making its hierarchy grow a second time.
     func headerExpansionProgress(for height: CGFloat) -> CGFloat {
+        // Keep the route actions fully laid out even during undershoot.
+        if tripMinimum != nil { return 1 }
         let distance = medium - compact
         guard distance > 0 else { return 1 }
         return min(max((height - compact) / distance, 0), 1)
@@ -455,20 +462,20 @@ private struct SheetStageActions: ViewModifier {
             if !move.stages.contains(.compact) {
                 if move.stages.contains(.medium) {
                     content
-                        .accessibilityAction(named: expand) { move(.expanded) }
-                        .accessibilityAction(named: half) { move(.medium) }
+                        .accessibilityAction(named: expand) { RailTrace.mark("accessibilityAction"); move(.expanded) }
+                        .accessibilityAction(named: half) { RailTrace.mark("accessibilityAction"); move(.medium) }
                 } else {
-                    content.accessibilityAction(named: expand) { move(.expanded) }
+                    content.accessibilityAction(named: expand) { RailTrace.mark("accessibilityAction"); move(.expanded) }
                 }
             } else if move.stages.contains(.medium) {
                 content
-                    .accessibilityAction(named: expand) { move(.expanded) }
-                    .accessibilityAction(named: half) { move(.medium) }
-                    .accessibilityAction(named: collapse) { move(.compact) }
+                    .accessibilityAction(named: expand) { RailTrace.mark("accessibilityAction"); move(.expanded) }
+                    .accessibilityAction(named: half) { RailTrace.mark("accessibilityAction"); move(.medium) }
+                    .accessibilityAction(named: collapse) { RailTrace.mark("accessibilityAction"); move(.compact) }
             } else {
                 content
-                    .accessibilityAction(named: expand) { move(.expanded) }
-                    .accessibilityAction(named: collapse) { move(.compact) }
+                    .accessibilityAction(named: expand) { RailTrace.mark("accessibilityAction"); move(.expanded) }
+                    .accessibilityAction(named: collapse) { RailTrace.mark("accessibilityAction"); move(.compact) }
             }
         } else {
             content
@@ -561,12 +568,14 @@ private struct ResidentBottomSheetModifier<SheetContent: View>: ViewModifier {
                 // sheet between its stops, the way a place card does. For
                 // anyone not driving it by touch, see `SheetStageActions`.
                 .presentationDragIndicator(.hidden)
-                .presentationContentInteraction(.scrolls)
+                // A Trip grows first, then UIKit hands the gesture to the
+                // timeline. On the way down it scrolls back to the top first.
+                .presentationContentInteraction(metrics.tripMinimum == nil ? .scrolls : .resizes)
                 // The map underneath stays live at the two stops where it is
                 // still visible. §4.2: the map is the app's spatial context,
                 // not a picture behind a modal.
                 .presentationBackgroundInteraction(
-                    .enabled(upThrough: metrics.isAccessibilitySize
+                    .enabled(upThrough: metrics.tripMinimum == nil && metrics.isAccessibilitySize
                         ? metrics.compactDetent : metrics.mediumDetent))
                 .interactiveDismissDisabled()
                 .environment(

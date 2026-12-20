@@ -124,6 +124,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             // The paused span is a section like any other: same rows, same map.
             sectionRows
             Button(text("repairSkip", fallback: "Leave this part as it is")) {
+                RailTrace.mark("Button")
                 model.skipRepair(text: repairText)
             }
             .accessibilityIdentifier("newTripRepairSkip")
@@ -133,6 +134,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 .accessibilityLabel(text("repairing", fallback: "Repairing route"))
         } else if repairGaps != nil {
             Button {
+                RailTrace.mark("Button")
                 model.startRepair(gaps: repairGaps, text: repairText)
             } label: {
                 Label(localization.text("ios.route.repairRoute", fallback: "Repair route"),
@@ -183,7 +185,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
         let sections = model.draft.routeSections ?? []
         ForEach(trackPairSections.keys.sorted().filter(sections.indices.contains), id: \.self) { index in
             let label = "\(localization.text("ios.editor.track")) (\(trackPairSections[index] ?? ""))"
-            Picker(label, selection: trackPreference(at: index)) {
+            Picker(label, selection: (trackPreference(at: index)).railTraced("Picker")) {
                 Text(localization.text("ios.editor.track.automatic")).tag(TrackPreference?.none)
                 Text(localization.text("ios.editor.track.up")).tag(TrackPreference?.some(.up))
                 Text(localization.text("ios.editor.track.down")).tag(TrackPreference?.some(.down))
@@ -206,6 +208,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
 
     private func previewInsertion(after index: Int, count: Int) -> some View {
         Button {
+            RailTrace.mark("Button")
             guard let snapshot = model.editableRide(original: original), snapshot.stops.count == count,
                   model.selectedCorridor.map({ model.corridorConflicts($0).isEmpty }) ?? true else {
                 model.stationFillMessage = "fillConflict"
@@ -298,27 +301,28 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             .accessibilityIdentifier("newTripDirection-\(index)")
         }
         if !model.directionLegs.isEmpty || model.boundFor != nil {
-            DisclosureGroup(isExpanded: $showsDirectionChoices) {
+            DisclosureGroup(isExpanded: ($showsDirectionChoices).railTraced("DisclosureGroup")) {
                 ForEach(boundForSuggestions, id: \.self) { name in
-                    Button(boundForText(name)) { applyDirection(name) }
+                    Button(boundForText(name)) { RailTrace.mark("Button"); applyDirection(name) }
                 }
                 if model.showsBoundForEntry {
-                    TextField(text("boundForTitle", fallback: "Direction"), text: $model.boundForDraft)
-                        .onSubmit(commitDirection)
+                    TextField(text("boundForTitle", fallback: "Direction"), text: ($model.boundForDraft).railTraced("TextField"))
+                        .onSubmit({ [perform = commitDirection] in RailTrace.mark("onSubmit"); perform() })
                     HStack {
-                        Button(localization.text("ios.cancel")) { model.showsBoundForEntry = false }
+                        Button(localization.text("ios.cancel")) { RailTrace.mark("Button"); model.showsBoundForEntry = false }
                         Spacer()
-                        Button(localization.text("ios.done"), action: commitDirection)
+                        Button(localization.text("ios.done"), action: { [perform = commitDirection] in RailTrace.mark("Button"); perform() })
                     }
                     .jtmBorderlessAction()
                 } else {
                     Button(text("boundForOther", fallback: "Other…")) {
+                        RailTrace.mark("Button")
                         model.boundForDraft = model.boundFor ?? ""
                         model.showsBoundForEntry = true
                     }
                 }
                 if model.boundFor != nil {
-                    Button(text("boundForClear", fallback: "Clear"), role: .destructive) { applyDirection(nil) }
+                    Button(text("boundForClear", fallback: "Clear"), role: .destructive) { RailTrace.mark("Button"); applyDirection(nil) }
                 }
             } label: {
                 LabeledContent(text("boundForTitle", fallback: "Direction")) {
@@ -368,6 +372,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                               fallback: "Treat the listed stations as through-running connections."))
                         .railText(.tertiary)
                     Button(text("continueAnyway", fallback: "Continue anyway")) {
+                        RailTrace.mark("Button")
                         model.allowUnverifiedConnections = true
                     }
                     .accessibilityIdentifier("newTripContinueAnyway")
@@ -456,6 +461,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             }
             if displaySettings?.networkEra == .current {
                 Button(text("showHistoricalLines", fallback: "Show historical lines on the map")) {
+                    RailTrace.mark("Button")
                     displaySettings?.networkEra = .historicalOverlay
                     displaySettings?.persist()
                 }
@@ -470,6 +476,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
         if shownSections.count > 1 {
             ForEach(Array(shownSections.enumerated()), id: \.offset) { index, section in
                 Button {
+                    RailTrace.mark("Button")
                     model.activeSection = index
                     model.activeSectionKey = model.choiceKey(section)
                     includeChanges = false
@@ -507,7 +514,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             let ordered = model.showsRecordRoute ? candidates :
                 candidates.filter { $0.id == chosen } + candidates.filter { $0.id != chosen }
             if canNarrow && !keepSelected {
-                Toggle(localization.text("ios.newTrip.otherPaths"), isOn: $includeChanges)
+                Toggle(localization.text("ios.newTrip.otherPaths"), isOn: ($includeChanges).railTraced("Toggle"))
                     .accessibilityIdentifier("newTripOtherPaths")
             }
             if model.showsRecordRoute, let section = shownSections.first {
@@ -537,6 +544,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             }
             if !model.showsRecordRoute, model.sectionChoices[model.choiceKey(active)] != nil {
                 Button(localization.text("ios.editor.automaticRoute")) {
+                    RailTrace.mark("Button")
                     model.resetChoice(inSection: shownActiveSection)
                 }
                 .accessibilityIdentifier("newTripAutomaticRoute")
@@ -544,6 +552,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             if !candidates.isEmpty, (model.isNewTrip || candidates.count > 1), let compareRoutes {
                 ForEach(Array(stride(from: 0, to: candidates.count, by: JourneyEditorView.maximumDrawnRoutes)), id: \.self) { offset in
                     Button {
+                        RailTrace.mark("Button")
                         let section = shownActiveSection
                         let signature = model.routeIdentity
                         let ids = ordered.map(\.id)
@@ -590,6 +599,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
                 if let station = catalog.station(StationKey(regionCode: model.region.code, sourceCode: code)),
                    !model.orderedWaypoints.contains(code) {
                     Button {
+                        RailTrace.mark("Button")
                         guard model.plannedIdentity == model.routeIdentity,
                               model.sections.indices.contains(index), model.sections[index].key == section.key,
                               canInsertBranch(code, at: index, paths: paths) else { return }
@@ -610,6 +620,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
             }
         }
         Button {
+            RailTrace.mark("Button")
             guard model.sections.indices.contains(index), model.sections[index].key == section.key else { return }
             model.insertion = .init(after: index, recorded: false)
         } label: {
@@ -651,6 +662,7 @@ struct EditorRouteSection: View, JourneyEditorLabelling {
         let selected = !model.showsRecordRoute && shown.indices.contains(shownActiveSection)
             && model.choice(for: shown[shownActiveSection]) == corridor.id
         return Button {
+            RailTrace.mark("Button")
             compareRoutes?(nil)
             if model.showsRecordRoute { model.chooseRepair(index, text: repairText) } else { model.choose(corridor.id, inSection: model.activeSection) }
         } label: {

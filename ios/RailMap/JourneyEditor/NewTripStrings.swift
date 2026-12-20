@@ -544,6 +544,7 @@ enum NewTripStrings {
             .en: "Add", .ja: "追加",
             .zhHant: "新增", .zhHans: "添加",
         ],
+        "ios.newTrip.missingOnePlatform": [.en: "1 platform"],
         "ios.newTrip.missingPlatforms": [
             .en: "{count} platforms", .ja: "番線 {count} 件",
             .zhHant: "{count} 個月台", .zhHans: "{count} 个站台",
@@ -771,6 +772,10 @@ enum NewTripStrings {
         "ios.newTrip.blocker.regionConflict": [
             .en: "These stations are in regions that are not connected", .ja: "これらの駅は接続されていない地域にあります",
             .zhHant: "這些車站位於互不相連的地區", .zhHans: "这些车站位于互不相连的地区",
+        ],
+        "ios.newTrip.blocker.invalidFare": [
+            .en: "Enter a fare using up to 9 digits", .ja: "運賃は半角数字9桁以内で入力してください",
+            .zhHant: "票價請輸入最多 9 位半形數字", .zhHans: "票价请输入最多 9 位半角数字",
         ],
         "ios.newTrip.blocker.groupName": [
             .en: "Name the trip group", .ja: "旅程グループに名前を付けてください",

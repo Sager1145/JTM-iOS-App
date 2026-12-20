@@ -247,6 +247,11 @@ struct StatisticsDashboardContent: View {
                     .padding(.vertical, RailSpacing.s32)
             }
         }
+        #if DEBUG
+        .onChange(of: report, initial: true) { _, mode in RailTrace.record("stats.report", mode.rawValue) }
+        .onChange(of: ranking) { _, mode in RailTrace.record("stats.ranking", mode.rawValue) }
+        .onChange(of: statistics.publishGeneration) { _, _ in RailTrace.mark("stats.published") }
+        #endif
         .onChange(of: scopeName == nil || statistics.hasAreaIndex ? years : nil, initial: true) { _, available in
             guard let available else { return }
             if statistics.selectedJourneyGroupID != nil, let year = statistics.selectedYear,
@@ -265,6 +270,7 @@ struct StatisticsDashboardContent: View {
             ForEach(Report.allCases, id: \.self) { item in
                 let active = report == item
                 Button {
+                    RailTrace.mark("Button")
                     report = item
                 } label: {
                     Text(localization.text("ios.stats.\(item.rawValue)"))
@@ -312,7 +318,7 @@ struct StatisticsDashboardContent: View {
 #if DEBUG
     private func statisticsDebug(loaded: ItineraryStore.Loaded) -> some View {
         let km = statistics.view.map {
-            String(format: "%.1f", ($0.overall.riddenAll * 10).rounded() / 10)
+            String(format: "%.1f", ((statistics.passport?.totalKm ?? $0.overall.services.km) * 10).rounded() / 10)
         } ?? "-1"
         return Text(" ")
             .foregroundStyle(.clear)
@@ -349,7 +355,7 @@ struct StatisticsDashboardContent: View {
                         canRetry = true
                     }
                 if canRetry {
-                    Button(localization.text("ios.journeyShare.retry")) { store.retryLoad() }
+                    Button(localization.text("ios.journeyShare.retry")) { RailTrace.mark("Button"); store.retryLoad() }
                         .accessibilityIdentifier("statisticsRetry")
                 }
             }
@@ -551,7 +557,7 @@ struct StatisticsDashboardContent: View {
             HStack {
                 heading("ios.stats.activity")
                 Spacer()
-                Picker(localization.text("ios.stats.scaleLabel"), selection: $rhythm) {
+                Picker(localization.text("ios.stats.scaleLabel"), selection: ($rhythm).railTraced("Picker")) {
                     ForEach(RhythmScale.allCases) { scale in
                         Text(localization.text(scale.localizationKey)).tag(scale)
                     }
@@ -661,7 +667,7 @@ struct StatisticsDashboardContent: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         if let train {
-            Button { openJourney(train) } label: { row }
+            Button { RailTrace.mark("Button"); openJourney(train) } label: { row }
                 .buttonStyle(RailRowPressStyle())
                 .accessibilityIdentifier("statisticsRecord-\(key)")
         } else {
@@ -731,7 +737,8 @@ struct StatisticsDashboardContent: View {
     /// The train, and the day it ran — the reference's "WS 255 · 20 Feb 2025".
     private func journeyCaption(_ journey: PassportStatistics.Journey) -> String {
         let day = journey.date.isEmpty ? nil : TripDateLabel.label(journey.date, .compact, language: localization.language)
-        return [journey.title, day].compactMap { $0 }.joined(separator: " · ")
+        let title = ridden(journey).map { JourneyTitle.compact(localization.journeyDisplayTrain($0)) } ?? journey.title
+        return [title, day].compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: - Rankings
@@ -743,7 +750,7 @@ struct StatisticsDashboardContent: View {
             let rows = category.rows(in: passport)
             let order = category == .operators ? $operatorMetric : $routeMetric
             StatisticsPanel {
-                JTMSegments(localization.text("ios.stats.rankings"), selection: Binding(get: { category }, set: { ranking = $0 }), choices: available) { item in
+                JTMSegments(localization.text("ios.stats.rankings"), selection: (Binding(get: { category }, set: { ranking = $0 })).railTraced("JTMSegments"), choices: available) { item in
                     localization.text("ios.stats.\(item.rawValue)")
                 }
                 .accessibilityIdentifier("statisticsRanking")
@@ -754,7 +761,7 @@ struct StatisticsDashboardContent: View {
                         .font(.subheadline).foregroundStyle(Color.statsCaption)
                     Spacer(minLength: 0)
                     if category != .stations {
-                        Picker(localization.text("ios.stats.rankBy"), selection: order) {
+                        Picker(localization.text("ios.stats.rankBy"), selection: (order).railTraced("Picker")) {
                             ForEach(RankMetric.allCases) { metric in
                                 Text(localization.text(metric.localizationKey)).tag(metric)
                             }
@@ -808,7 +815,7 @@ struct StatisticsDashboardContent: View {
             StatisticsPanel {
                 heading("stats.topSegmentsTitle")
                 Picker(localization.text("stats.topSegmentsTitle"),
-                       selection: Binding(get: { current.key }, set: { segmentKey = $0 })) {
+                       selection: (Binding(get: { current.key }, set: { segmentKey = $0 })).railTraced("Picker")) {
                     ForEach(sections) { item in
                         Text(localization.statsCategoryText(item.key)).tag(item.key)
                     }
@@ -1021,7 +1028,7 @@ struct StatisticsDashboardContent: View {
             if unconfirmed > 0 {
                 Text(unconfirmedMessage(unconfirmed))
                 if let showUnconfirmed {
-                    Button(action: showUnconfirmed) {
+                    Button(action: { [perform = showUnconfirmed] in RailTrace.mark("Button"); perform() }) {
                         Text(localization.text(
                             "ios.stats.showUnconfirmed", params: ["n": .number(Double(unconfirmed))]))
                     }

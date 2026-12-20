@@ -35,7 +35,7 @@ struct StatisticsScopePicker: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: RailSpacing.s16) {
-                    JTMSegments(localization.text("ios.stats.scope"), selection: classificationBinding, choices: [MileageStatisticsStore.Classification.date, MileageStatisticsStore.Classification.journeyGroup]) { choice in
+                    JTMSegments(localization.text("ios.stats.scope"), selection: (classificationBinding).railTraced("JTMSegments"), choices: [MileageStatisticsStore.Classification.date, MileageStatisticsStore.Classification.journeyGroup]) { choice in
                         choice == MileageStatisticsStore.Classification.date ? localization.statisticsScopeText("byDate") : localization.statisticsScopeText("byGroup")
                     }
                     .accessibilityIdentifier("statisticsClassification")
@@ -89,7 +89,7 @@ struct StatisticsScopePicker: View {
     }
 
     private func groupChoice(_ id: String?, name: String) -> some View {
-        Button { selectGroup(id) } label: {
+        Button { RailTrace.mark("Button"); selectGroup(id) } label: {
             HStack {
                 Text(name).foregroundStyle(.primary)
                 Spacer()
@@ -116,7 +116,7 @@ struct StatisticsScopePicker: View {
         return VStack(spacing: RailSpacing.s12) {
             VStack(spacing: RailSpacing.s8) {
                 HStack {
-                    Button { moveMonth(-1) } label: {
+                    Button { RailTrace.mark("Button"); moveMonth(-1) } label: {
                         SheetIconLabel(systemImage: "chevron.backward")
                     }
                     .buttonStyle(RailPressStyle())
@@ -125,7 +125,7 @@ struct StatisticsScopePicker: View {
                     Spacer(minLength: 0)
                     monthMenu
                     Spacer(minLength: 0)
-                    Button { moveMonth(1) } label: {
+                    Button { RailTrace.mark("Button"); moveMonth(1) } label: {
                         SheetIconLabel(systemImage: "chevron.forward")
                     }
                     .buttonStyle(RailPressStyle())
@@ -168,6 +168,7 @@ struct StatisticsScopePicker: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("statisticsCalendarSelection")
                 Button(localization.countryText("date.all", fallback: "All dates")) {
+                    RailTrace.mark("Button")
                     statistics.clearDates()
                 }
                 .buttonStyle(.railSecondary)
@@ -207,12 +208,12 @@ struct StatisticsScopePicker: View {
         let year = calendar.component(.year, from: displayedMonth)
         let month = calendar.component(.month, from: displayedMonth)
         return Menu {
-            Picker(localization.statisticsScopeText("year"), selection: Binding(
-                get: { year }, set: { setMonth(year: $0, month: month) })) {
+            Picker(localization.statisticsScopeText("year"), selection: (Binding(
+                get: { year }, set: { setMonth(year: $0, month: month) })).railTraced("Picker")) {
                 ForEach(calendarYears, id: \.self) { year in Text(String(year)).tag(year) }
             }
-            Picker(localization.statisticsScopeText("month"), selection: Binding(
-                get: { month }, set: { setMonth(year: year, month: $0) })) {
+            Picker(localization.statisticsScopeText("month"), selection: (Binding(
+                get: { month }, set: { setMonth(year: year, month: $0) })).railTraced("Picker")) {
                 ForEach(1...12, id: \.self) { month in
                     Text(calendar.monthSymbols[month - 1]).tag(month)
                 }
@@ -224,7 +225,7 @@ struct StatisticsScopePicker: View {
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: RailSize.touch)
-        }
+        }.railTraceTap("Menu")
         .railMenuButtonStyle()
         .accessibilityIdentifier("statisticsCalendarMonth")
     }
@@ -359,7 +360,7 @@ private struct CalendarDayCell: View, Equatable {
     }
 
     var body: some View {
-        Button(action: action) {
+        Button(action: { [perform = action] in RailTrace.mark("Button"); perform() }) {
             VStack(spacing: 2) {
                 Text(String(day.number))
                     .font(.body.monospacedDigit().weight(

@@ -59,6 +59,7 @@ struct TicketScanView: View {
         Section {
             if DocumentCameraPicker.isSupported {
                 Button {
+                    RailTrace.mark("Button")
                     message = nil
                     showsCamera = true
                 } label: {
@@ -71,7 +72,7 @@ struct TicketScanView: View {
                     .railText(.secondary)
             }
             let photosTitle = localization.text("ios.ticket.photos")
-            PhotosPicker(selection: $photo, matching: .images) {
+            PhotosPicker(selection: ($photo).railTraced("PhotosPicker"), matching: .images) {
                 Label(photosTitle, systemImage: "photo.on.rectangle")
             }
             .disabled(isReading)

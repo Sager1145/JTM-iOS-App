@@ -152,7 +152,7 @@ struct StopEditorView: View {
                     .accessibilityIdentifier("stopEditorAutoFilledNote")
                 }
                 EditorField(title: localization.text("ios.editor.stationName")) {
-                    TextField(localization.text("ios.editor.stationSearch"), text: stationName)
+                    TextField(localization.text("ios.editor.stationSearch"), text: (stationName).railTraced("TextField"))
                         .focused($stationNameFocused)
                         .autocorrectionDisabled()
                 }
@@ -230,7 +230,7 @@ struct StopEditorView: View {
                     Label(
                         localization.text("ios.editor.chooseStation"),
                         systemImage: "tram.circle")
-                }
+                }.railTraceTap("NavigationLink")
                 EditorTextField(
                     title: localization.text("ios.editor.platformNumber"),
                     text: platformText,
@@ -325,7 +325,7 @@ struct StopEditorView: View {
             Section {
                 Picker(
                     localization.countryText("popup.stopType", fallback: "Stop type"),
-                    selection: $stop.stopType
+                    selection: ($stop.stopType).railTraced("Picker")
                 ) {
                     ForEach(allowsEndpointRoles ? types : types.filter {
                         !["origin", "destination"].contains($0) || $0 == stop.stopType
@@ -336,10 +336,10 @@ struct StopEditorView: View {
                 .disabled(!allowsEndpointRoles && ["origin", "destination"].contains(stop.stopType))
                 Toggle(
                     localization.countryText("popup.rideSegment", fallback: "Ridden segment"),
-                    isOn: Binding(get: { stop.rideSegment }, set: { value in
+                    isOn: (Binding(get: { stop.rideSegment }, set: { value in
                         onRiddenChange()
                         stop.rideSegment = value
-                    }))
+                    })).railTraced("Toggle"))
                     .accessibilityIdentifier("rideEditorStopRidden")
             } footer: {
                 Text(localization.text("ios.editor.rideSegmentNote"))

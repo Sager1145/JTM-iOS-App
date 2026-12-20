@@ -868,7 +868,10 @@ public struct HostLabelProfile: Hashable, Sendable {
     public var collisionPadding: Double = 2
     /// Use ordinary station dots instead of operator art and omit line shields from label layout.
     public var stationDotsOnly: Bool
-    public init(collisionPadding: Double = 2, stationDotsOnly: Bool = false) {
+    /// Rank overview captions independently of the dot artwork zoom windows.
+    public var phoneStationLabels: Bool
+    public init(collisionPadding: Double = 2, stationDotsOnly: Bool = false, phoneStationLabels: Bool = false) {
+        self.phoneStationLabels = phoneStationLabels
         self.collisionPadding = collisionPadding
         self.stationDotsOnly = stationDotsOnly
     }
@@ -876,6 +879,7 @@ public struct HostLabelProfile: Hashable, Sendable {
 
 /// Text style of each label of one pass: built by the coordinator from `RailStyleSheet.textStyles`.
 public struct LabelTextStyles {
+    public var period: Period = .light
     /// nil ⇒ no element for the station's attribute set or state; the name is then treated like an icon-only layout.
     public var station: (StationMarker) -> ResolvedTextStyle?
     /// (name line, the class's per-link attributes) → nil ⇒ no element for that exact key or state ⇒ no line name.

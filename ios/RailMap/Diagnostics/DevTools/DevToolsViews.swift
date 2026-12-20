@@ -30,7 +30,7 @@ private struct DevToolsBall: View {
     let controller: DevToolsController
 
     var body: some View {
-        Button { controller.setExpanded(true) } label: {
+        Button { RailTrace.mark("Button"); controller.setExpanded(true) } label: {
             ZStack {
                 Circle().fill(.black.opacity(0.72))
                 Circle().strokeBorder(DevStorage.isReal ? Color.red : Color.green, lineWidth: 3)
@@ -53,13 +53,13 @@ private struct DevToolsPanel: View {
                 Image(systemName: "ladybug.fill")
                 Text("Developer").font(.headline)
                 Spacer()
-                Button { controller.setExpanded(false) } label: {
+                Button { RailTrace.mark("Button"); controller.setExpanded(false) } label: {
                     Image(systemName: "chevron.down.circle.fill").font(.title2)
                 }
                 .accessibilityIdentifier("devToolsCollapse")
             }
             StorageBanner()
-            Picker("Page", selection: $controller.page) {
+            Picker("Page", selection: ($controller.page).railTraced("Picker")) {
                 ForEach(DevToolsController.Page.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -182,7 +182,7 @@ private struct SignpostList: View {
                         .foregroundStyle(.secondary)
                     }
                 }
-                Button("Reset signposts") { SignpostRecorder.shared.reset() }.padding(.top, 4)
+                Button("Reset signposts") { RailTrace.mark("Button"); SignpostRecorder.shared.reset() }.padding(.top, 4)
             }
         }
     }
@@ -242,19 +242,20 @@ struct TriggersPage: View {
         }
         .alert("Switch to a fresh isolated store?", isPresented: $confirmFreshStore) {
             Button("Switch and quit") {
+                RailTrace.mark("Button")
                 DevStorage.setOverride(UUID().uuidString)
                 DevStorage.setPendingCommand(AppControlRequest(id: "dev-pending-\(UUID().uuidString.prefix(8))", command: "loadSamples"))
                 UserDefaults.standard.synchronize()  // flush before the hard exit
                 exit(0)
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) { RailTrace.mark("Button") }
         } message: {
             Text("The app is on the real ride store. It will quit; reopen it to load the samples into a new UUID store. Tools ▸ Real store switches back.")
         }
     }
 
     private func trigger(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: { [perform = action] in RailTrace.mark("Button"); perform() }) {
             Label(title, systemImage: symbol)
                 .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                 .padding(.horizontal, 8)
@@ -322,6 +323,7 @@ struct StatePage: View {
             Divider().overlay(.white.opacity(0.3))
             VStack(alignment: .leading, spacing: 3) {
                 Button("Measure cache sizes") {
+                    RailTrace.mark("Button")
                     Task {
                         caches = await Task.detached(priority: .utility) {
                             DevJSONRows.flatten(AppControlHost.caches(), prefix: "")
@@ -389,10 +391,12 @@ struct ToolsPage: View {
                     }
                     HStack {
                         Button("New isolated store") {
+                            RailTrace.mark("Button")
                             DevStorage.setOverride(UUID().uuidString)
                             relaunch = "Next launch uses a new, empty isolated store."
                         }
                         Button("Real store") {
+                            RailTrace.mark("Button")
                             DevStorage.setOverride(nil)
                             relaunch = "Next launch uses the REAL ride store."
                         }
@@ -405,8 +409,8 @@ struct ToolsPage: View {
                 }
                 section("Caches and memory") {
                     HStack {
-                        Button("Clear route caches") { run("clearRouteCaches") }
-                        Button("Memory warning") { run("memoryWarning") }
+                        Button("Clear route caches") { RailTrace.mark("Button"); run("clearRouteCaches") }
+                        Button("Memory warning") { RailTrace.mark("Button"); run("memoryWarning") }
                     }
                 }
                 section("Map layers") {
@@ -416,8 +420,8 @@ struct ToolsPage: View {
                 }
                 section("Diagnostics") {
                     HStack {
-                        Button("Export bundle") { run("exportDiagnostics") }
-                        Button("Hide ball") { controller.setExpanded(false); controller.setVisible(false) }
+                        Button("Export bundle") { RailTrace.mark("Button"); run("exportDiagnostics") }
+                        Button("Hide ball") { RailTrace.mark("Button"); controller.setExpanded(false); controller.setVisible(false) }
                     }
                     Text("Exports go to Application Support/RailMapAppControl/exports; pull with app-control.py devtools export.")
                         .foregroundStyle(.secondary)
@@ -428,10 +432,11 @@ struct ToolsPage: View {
         }
         .alert("Restart to switch stores", isPresented: Binding(get: { relaunch != nil }, set: { if !$0 { relaunch = nil } })) {
             Button("Quit now") {
+                RailTrace.mark("Button")
                 UserDefaults.standard.synchronize()  // flush before the hard exit
                 exit(0)
             }
-            Button("Later", role: .cancel) {}
+            Button("Later", role: .cancel) { RailTrace.mark("Button") }
         } message: {
             Text((relaunch ?? "") + " The stores are built once at launch, so the app has to be reopened.")
         }
@@ -467,7 +472,7 @@ private struct LayerToggles: View {
         ]
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
             ForEach(values, id: \.0) { name, on in
-                Toggle(name, isOn: Binding(get: { on }, set: { run("setLayer", ["name": .string(name), "on": .bool($0)]) }))
+                Toggle(name, isOn: (Binding(get: { on }, set: { run("setLayer", ["name": .string(name), "on": .bool($0)]) })).railTraced("Toggle"))
                     .toggleStyle(.button)
             }
         }
@@ -484,8 +489,8 @@ private struct LogsPage: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack {
-                TextField("Filter", text: $filter).textFieldStyle(.roundedBorder)
-                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+                TextField("Filter", text: ($filter).railTraced("TextField")).textFieldStyle(.roundedBorder)
+                Button { RailTrace.mark("Button"); Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(loading)
             }
             ScrollView {

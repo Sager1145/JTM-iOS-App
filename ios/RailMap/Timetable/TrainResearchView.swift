@@ -99,14 +99,14 @@ struct TrainResearchView: View {
                     Text("\(trip.displayName) \(trip.publicNumber ?? trip.trainNumber) · \(trip.serviceDate)")
                 } else {
                     TextField(text("researchQuery", fallback: "Train name, number or route"),
-                              text: $query, axis: .vertical)
+                              text: ($query).railTraced("TextField"), axis: .vertical)
                         .accessibilityIdentifier("trainResearchQuery")
                     EditorDateField(title: text("date"), date: $rideDate,
                                     region: Region(rawValue: region) ?? .jp,
                                     accessibilityID: "trainResearchDate")
                 }
                 TextField(text("remarks", fallback: "Additional remarks (optional)"),
-                          text: $remarks, axis: .vertical)
+                          text: ($remarks).railTraced("TextField"), axis: .vertical)
                     .lineLimit(3...8)
                     .accessibilityIdentifier("trainResearchRemarks")
                 if !hasQuery {
@@ -119,9 +119,9 @@ struct TrainResearchView: View {
             .disabled(isWorking)
             subscriptionSection
             Section {
-                ShareLink(item: prompt) { Label(text("share"), systemImage: "square.and.arrow.up") }
+                ShareLink(item: prompt) { Label(text("share"), systemImage: "square.and.arrow.up") }.railTraceTap("ShareLink")
                     .disabled(!hasQuery)
-                Button(text("open")) { openURL(URL(string: "https://chatgpt.com/")!) }
+                Button(text("open")) { RailTrace.mark("Button"); openURL(URL(string: "https://chatgpt.com/")!) }
                 DisclosureGroup(text("prompt")) {
                     Text(prompt).font(.caption.monospaced()).textSelection(.enabled)
                 }
@@ -157,15 +157,16 @@ struct TrainResearchView: View {
                 LabeledContent(text("account"), value: auth.accountLabel ?? "ChatGPT")
                 if let plan = auth.planLabel { LabeledContent(text("plan"), value: plan) }
                 if !models.isEmpty {
-                    Picker(text("model"), selection: $selectedModel) {
+                    Picker(text("model"), selection: ($selectedModel).railTraced("Picker")) {
                         ForEach(models) { model in Text(model.displayName).tag(model.id) }
                     }.disabled(isWorking)
                 } else if !isWorking {
                     Text(text("noModels")).railText(.secondary)
                 }
-                Button(text("refreshModels")) { run { try await loadModels() } }
+                Button(text("refreshModels")) { RailTrace.mark("Button"); run { try await loadModels() } }
                     .disabled(isWorking)
                 Button {
+                    RailTrace.mark("Button")
                     let requestPrompt = prompt
                     run {
                         let result = try await currentService().complete(
@@ -182,11 +183,13 @@ struct TrainResearchView: View {
                 .disabled(isWorking || !hasQuery || !models.contains { $0.id == selectedModel })
                 .accessibilityIdentifier("trainResearchRun")
                 Button(text("signOut"), role: .destructive) {
+                    RailTrace.mark("Button")
                     do { try auth.signOut(); models = []; selectedModel = "" }
                     catch { failure = error.localizedDescription }
                 }.disabled(isWorking)
             } else {
                 Button(text("signIn")) {
+                    RailTrace.mark("Button")
                     run {
                         ownsLogin = true
                         defer { ownsLogin = false }
@@ -200,14 +203,14 @@ struct TrainResearchView: View {
             if let code = auth.userCode, auth.isSigningIn {
                 Text(code).font(.title2.monospaced()).textSelection(.enabled)
                 Text(text("deviceInstructions")).railText(.secondary)
-                Button(text("authorize")) { openURL(auth.loginURL) }
+                Button(text("authorize")) { RailTrace.mark("Button"); openURL(auth.loginURL) }
             }
             if isWorking {
                 HStack {
                     ProgressView()
                     Text(text(auth.isSigningIn ? "waitingLogin" : "working"))
                 }
-                Button(text("cancelRequest")) { cancel() }
+                Button(text("cancelRequest")) { RailTrace.mark("Button"); cancel() }
             }
         }
     }

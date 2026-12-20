@@ -160,6 +160,13 @@ def complete(path, source):
     # before the Sanyo early return, including packs already processed here.
     require("jp-東日本旅客鉄道-常磐線@001571:001582" in index,
             "missing Joban interval J-Village to Hirono; rebuild japan.trippack from trip-japan")
+    # These ranges come from the native graph and must survive the copy.
+    for key in ("jp-ハピラインふくい-ハピラインふくい線@002979:M000002",
+                "jp-ハピラインふくい-ハピラインふくい線@002918:M000002",
+                "jp-北海道旅客鉄道-石北線@000049:000088",
+                "jp-東武鉄道-伊勢崎線-2@003479:003526"):
+        require(key in index, f"missing {key}, rebuild the Japan pack pair")
+    require("M000002" in stations, "missing Shikibu station")
     line = entries(tables[3])[LINE]
     east, west = LINE + "@006509:" + CODE, LINE + "@006573:" + CODE
     if CODE in stations:

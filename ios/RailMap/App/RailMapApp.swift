@@ -5,19 +5,39 @@ import Observation
 import SwiftUI
 import UIKit
 
+#if targetEnvironment(macCatalyst) && !ROUTE_WORKBENCH
+private final class RailMenuDelegate: UIResponder, UIApplicationDelegate {
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .main else { return }
+        // This is a library window. Import is handled by the Add trip workflow.
+        builder.remove(menu: .openRecent)
+        builder.remove(menu: .open)
+        builder.remove(menu: .document)
+    }
+}
+#endif
+
 /// Native app entry point. AppShell owns platform stores and the shared map workspace.
 /// RailKit supplies portable domain, presentation and application rules.
 #if !RAIL_DIAGNOSTICS
 @main
 struct RailMapApp: App {
+    #if targetEnvironment(macCatalyst) && !ROUTE_WORKBENCH
+    @UIApplicationDelegateAdaptor(RailMenuDelegate.self) private var menuDelegate
+    #endif
     @AppStorage("appearance") private var appearance = "system"
     @State private var localization = AppLocalization()
+    #if DEBUG
+    @Environment(\.scenePhase) private var phase
+    #endif
 
     init() {
         // Decide the device tier before any cache reads a budget from it, so
         // the tier is measured at launch rather than at first use.
         _ = ResourceProfile.detected
 #if DEBUG
+        RailTrace.record("launch", DevStorage.isReal ? "shared" : "isolated")
         // An isolated launch keeps its route caches under its own storage
         // root, before any store reads or wipes them.
         if let id = DevStorage.launchID {
@@ -38,6 +58,11 @@ struct RailMapApp: App {
                 .background { AppTypographyWindowCap().allowsHitTesting(false) }
 #else
             testableContent
+                #if DEBUG
+                .onChange(of: phase, initial: true) { _, value in
+                    RailTrace.record("lifecycle", String(describing: value))
+                }
+                #endif
                 .overlay(alignment: .topLeading) {
 #if DEBUG
                     if UITestLaunchConfiguration.current[.typography] == "1" {
@@ -53,7 +78,7 @@ struct RailMapApp: App {
 #if ROUTE_WORKBENCH
         .commands { RouteWorkbenchCommands() }
 #else
-        .commands { RailMapCommands() }
+        .commands { RailMapCommands(localization: localization) }
 #endif
     }
 
@@ -120,6 +145,8 @@ struct RailMapApp: App {
 @Observable
 final class RailCommandBridge {
     var newJourneyTitle = "New journey"
+    var settingsTitle = "Settings…"
+    @ObservationIgnored var performSettings: (@MainActor () -> Void)?
     var searchTitle = "Search"
     var zoomInTitle = "Zoom in"
     var zoomOutTitle = "Zoom out"
@@ -195,37 +222,45 @@ extension FocusedValues {
 /// the journey list never runs from Passport, and it never appears in the Mac
 /// menu bar or the iPad ⌘ overlay.
 private struct RailMapCommands: Commands {
+    let localization: AppLocalization
     @FocusedValue(\.railCommandBridge) private var bridge
 
     var body: some Commands {
+        #if targetEnvironment(macCatalyst)
+        CommandGroup(replacing: .appSettings) {
+            Button(bridge?.settingsTitle ?? localization.text("ios.settings") + "…") {
+                RailTrace.mark("Button")
+                bridge?.performSettings?()
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            .disabled(bridge?.canPresentPanels != true)
+        }
+        #endif
         CommandGroup(replacing: .newItem) {
-            Button(bridge?.newJourneyTitle ?? "New journey") {
+            Button(bridge?.newJourneyTitle ?? localization.text("ios.newJourney", fallback: "New journey")) {
+                RailTrace.mark("Button")
                 bridge?.newJourney()
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(bridge?.canPerform != true || bridge?.canCreateOrSearch != true)
         }
         CommandGroup(after: .toolbar) {
-            Button(bridge?.searchTitle ?? "Search") {
+            Button(bridge?.searchTitle ?? localization.text("ios.tab.search")) {
+                RailTrace.mark("Button")
                 bridge?.search()
             }
             .keyboardShortcut("f", modifiers: .command)
             .disabled(bridge?.canPerform != true || bridge?.canCreateOrSearch != true)
 
-            // "+" is Shift-"=" on most layouts, so both are bound. One menu
-            // title, two key equivalents — the same pair the hidden buttons used.
-            Button(bridge?.zoomInTitle ?? "Zoom in") {
+            Button(bridge?.zoomInTitle ?? localization.text("ios.zoomIn", fallback: "Zoom in")) {
+                RailTrace.mark("Button")
                 bridge?.zoomIn()
             }
             .keyboardShortcut("+", modifiers: .command)
             .disabled(bridge?.canPerform != true)
-            Button(bridge?.zoomInTitle ?? "Zoom in") {
-                bridge?.zoomIn()
-            }
-            .keyboardShortcut("=", modifiers: .command)
-            .disabled(bridge?.canPerform != true)
 
-            Button(bridge?.zoomOutTitle ?? "Zoom out") {
+            Button(bridge?.zoomOutTitle ?? localization.text("ios.zoomOut", fallback: "Zoom out")) {
+                RailTrace.mark("Button")
                 bridge?.zoomOut()
             }
             .keyboardShortcut("-", modifiers: .command)
@@ -233,13 +268,15 @@ private struct RailMapCommands: Commands {
 
             Divider()
 
-            Button(bridge?.togglePanelTitle ?? "Expand panel") {
+            Button(bridge?.togglePanelTitle ?? localization.text("ios.panel.reopen", fallback: "Expand panel")) {
+                RailTrace.mark("Button")
                 bridge?.togglePanel()
             }
             .keyboardShortcut("s", modifiers: [.command, .option])
             .disabled(bridge?.canPerform != true)
 
-            Button(bridge?.toggleNetworkTitle ?? "Toggle railway network") {
+            Button(bridge?.toggleNetworkTitle ?? localization.text("ios.network.toggle", fallback: "Toggle railway network")) {
+                RailTrace.mark("Button")
                 bridge?.toggleNetwork()
             }
             .keyboardShortcut("l", modifiers: [.command, .shift])
@@ -247,12 +284,14 @@ private struct RailMapCommands: Commands {
 
             Divider()
 
-            Button(bridge?.previousDateTitle ?? "Previous date") {
+            Button(bridge?.previousDateTitle ?? localization.text("ios.date.previous", fallback: "Previous date")) {
+                RailTrace.mark("Button")
                 bridge?.previousDate()
             }
             .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
             .disabled(bridge?.canPerform != true || bridge?.canStepDate != true)
-            Button(bridge?.nextDateTitle ?? "Next date") {
+            Button(bridge?.nextDateTitle ?? localization.text("ios.date.next", fallback: "Next date")) {
+                RailTrace.mark("Button")
                 bridge?.nextDate()
             }
             .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
@@ -267,54 +306,55 @@ private struct RailMapCommands: Commands {
     }
 
     private var mapCommands: some Commands {
-        CommandMenu(bridge?.mapMenuTitle ?? "Map") {
-            Button(bridge?.routesTitle ?? "Train routes") { bridge?.performToggleRoutes?() }
+        CommandMenu(bridge?.mapMenuTitle ?? localization.text("ios.keyboard.map", fallback: "Map")) {
+            Button(bridge?.routesTitle ?? localization.countryText("map.routes", fallback: "Train routes")) { RailTrace.mark("Button"); bridge?.performToggleRoutes?() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!canReviewMap)
-            Button(bridge?.stationsTitle ?? "Stations") { bridge?.performToggleStations?() }
+            Button(bridge?.stationsTitle ?? localization.text("ios.layers.networkStations", fallback: "Stations")) { RailTrace.mark("Button"); bridge?.performToggleStations?() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(!canReviewMap)
-            Button(bridge?.stationNamesTitle ?? "Station names") { bridge?.performToggleStationNames?() }
+            Button(bridge?.stationNamesTitle ?? localization.text("ios.layers.networkStationNames", fallback: "Station names")) { RailTrace.mark("Button"); bridge?.performToggleStationNames?() }
                 .keyboardShortcut("p", modifiers: [.command, .option, .shift])
                 .disabled(!canReviewMap)
-            Button(bridge?.layersTitle ?? "Map layers") { bridge?.performShowLayers?() }
+            Button(bridge?.layersTitle ?? localization.text("map.layers", fallback: "Map layers")) { RailTrace.mark("Button"); bridge?.performShowLayers?() }
                 .keyboardShortcut("l", modifiers: [.command, .option])
                 .disabled(bridge?.canPresentPanels != true)
             Divider()
-            Button(bridge?.northUpTitle ?? "North up") { bridge?.performResetNorth?() }
+            Button(bridge?.northUpTitle ?? localization.text("ios.keyboard.northUp", fallback: "North up")) { RailTrace.mark("Button"); bridge?.performResetNorth?() }
                 .keyboardShortcut("0", modifiers: .command)
                 .disabled(!canReviewMap)
-            Button(bridge?.fitSelectionTitle ?? "Fit selected route") { bridge?.performFitSelection?() }
+            Button(bridge?.fitSelectionTitle ?? localization.text("ios.keyboard.fitSelection", fallback: "Fit selected route")) { RailTrace.mark("Button"); bridge?.performFitSelection?() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!canReviewMap)
-            Button(bridge?.fitNetworkTitle ?? "Fit railway network") { bridge?.performFitNetwork?() }
+            Button(bridge?.fitNetworkTitle ?? localization.text("ios.keyboard.fitNetwork", fallback: "Fit railway network")) { RailTrace.mark("Button"); bridge?.performFitNetwork?() }
                 .keyboardShortcut("f", modifiers: [.command, .option, .shift])
                 .disabled(!canReviewMap)
             Divider()
-            Button(bridge?.panLeftTitle ?? "Pan left") { bridge?.performPan?(-0.25, 0) }
+            Button(bridge?.panLeftTitle ?? localization.text("ios.keyboard.panLeft", fallback: "Pan left")) { RailTrace.mark("Button"); bridge?.performPan?(-0.25, 0) }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
                 .disabled(!canReviewMap)
-            Button(bridge?.panRightTitle ?? "Pan right") { bridge?.performPan?(0.25, 0) }
+            Button(bridge?.panRightTitle ?? localization.text("ios.keyboard.panRight", fallback: "Pan right")) { RailTrace.mark("Button"); bridge?.performPan?(0.25, 0) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
                 .disabled(!canReviewMap)
-            Button(bridge?.panUpTitle ?? "Pan up") { bridge?.performPan?(0, -0.25) }
+            Button(bridge?.panUpTitle ?? localization.text("ios.keyboard.panUp", fallback: "Pan up")) { RailTrace.mark("Button"); bridge?.performPan?(0, -0.25) }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .control])
                 .disabled(!canReviewMap)
-            Button(bridge?.panDownTitle ?? "Pan down") { bridge?.performPan?(0, 0.25) }
+            Button(bridge?.panDownTitle ?? localization.text("ios.keyboard.panDown", fallback: "Pan down")) { RailTrace.mark("Button"); bridge?.performPan?(0, 0.25) }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .control])
                 .disabled(!canReviewMap)
         }
     }
 
     private var dateCommands: some Commands {
-        CommandMenu(bridge?.dateMenuTitle ?? "Date") {
-            Button(bridge?.addDateTitle ?? "Add date") { bridge?.performAddDate?() }
+        CommandMenu(bridge?.dateMenuTitle ?? localization.text("ios.keyboard.date", fallback: "Date")) {
+            Button(bridge?.addDateTitle ?? localization.countryText("btn.addDate", fallback: "Add date")) { RailTrace.mark("Button"); bridge?.performAddDate?() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(bridge?.canPresentPanels != true)
-            Button(bridge?.allDatesTitle ?? "All dates") { bridge?.performAllDates?() }
+            Button(bridge?.allDatesTitle ?? localization.countryText("date.all", fallback: "All dates")) { RailTrace.mark("Button"); bridge?.performAllDates?() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(!canReviewMap)
-            Button(bridge?.followDateTitle ?? "Map shows the selected date only") {
+            Button(bridge?.followDateTitle ?? localization.journeyText("toggle.currentDate", fallback: "Map shows the selected date only")) {
+                RailTrace.mark("Button")
                 bridge?.performToggleDateFollow?()
             }
             .keyboardShortcut("d", modifiers: [.command, .option, .shift])
