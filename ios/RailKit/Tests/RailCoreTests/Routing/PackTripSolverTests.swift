@@ -79,7 +79,7 @@ struct PackTripSolverTests {
         return (point.x, point.y)
     }
 
-    @Test("Haruka uses one Osaka platform in both directions while local trains stay on the surface")
+    @Test("Haruka and Kuroshio use one Osaka platform in both directions while local trains stay on the surface")
     func osakaPlatforms() throws {
         let t = StubTables()
         t.ords = ["006911": 1, "007068": 2, "007091": 3]
@@ -95,8 +95,13 @@ struct PackTripSolverTests {
         let solver = PackTripSolver(tables: t, region: "jp")
         let calls = [stop("新大阪", code: "006911"), stop("大阪", code: "007068"), stop("福島", code: "007091")]
         for stops in [calls, Array(calls.reversed())] {
-            let trip = try requireTrip(solver.compile(train: train(stops: stops, number: "はるか38号")))
-            #expect(trip.refs.map(\.sec) == (stops.first == calls.first ? [11, 13] : [13, 11]))
+            for service in ["はるか38号", "くろしお12号"] {
+                let trip = try requireTrip(solver.compile(train: train(stops: stops, number: service)))
+                #expect(trip.gaps.isEmpty)
+                try #require(trip.refs.map(\.sec) == (stops.first == calls.first ? [11, 13] : [13, 11]))
+                #expect(trip.refs[0].endStation == 2)
+                #expect(trip.refs[1].startStation == 2)
+            }
         }
         let local = try requireTrip(solver.compile(train: train(stops: Array(calls.prefix(2)), number: "新快速")))
         #expect(local.refs.map(\.sec) == [10])

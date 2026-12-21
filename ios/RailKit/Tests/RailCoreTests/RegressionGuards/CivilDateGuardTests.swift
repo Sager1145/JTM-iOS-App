@@ -139,23 +139,6 @@ struct RegressionGuardCivilDate {
 
     // MARK: Callers keep their own syntax rules
 
-    @Test func topologyDayNumberPins() {
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "1800-01-01") == 1)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "1800-01-02") == 2)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "1799-12-31") == nil)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "2024-02-29") == 81_874)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "2023-02-29") == nil)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "1900-02-29") == nil)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "2000-02-29") != nil)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "2024-04-31") == nil)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "2024-13-01") == nil)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "2024-00-10") == nil)
-        #expect(RailTopologyFormat.dayNumber(ofISODate: "2024-01-00") == nil)
-        for bad in ["", "2024-1-01", "2024/01/01", "24-01-01", "2024-01-011", "2024-01", "abcd-01-01", "2024-01-01 "] {
-            #expect(RailTopologyFormat.dayNumber(ofISODate: bad) == nil, "\(bad)")
-        }
-    }
-
     @Test func editorDateParsePins() {
         func valid(_ y: Int, _ m: Int, _ d: Int) -> ServiceDateParse {
             .valid(year: y, month: m, day: d, canonical: String(format: "%04d-%02d-%02d", y, m, d))
@@ -205,7 +188,7 @@ struct RegressionGuardCivilDate {
     // MARK: Source guard — no second civil-date implementation
 
     @Test func callersUseTheSharedHelperAndCarryNoSecondParser() {
-        let files = ["Identity/TrainServiceBranding.swift", "Topology/RailTopologyFormat.swift",
+        let files = ["Identity/TrainServiceBranding.swift",
                      "Editor/EditorTime.swift", "Timetable/TrainServicePatterns.swift",
                      "Utilities/Dates.swift"]
         for file in files {

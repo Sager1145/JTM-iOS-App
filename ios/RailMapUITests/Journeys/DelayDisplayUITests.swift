@@ -52,7 +52,10 @@ final class DelayDisplayUITests: XCTestCase {
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         // The seeded trip is in the past, so it lists under History, not Upcoming.
-        app.uiTestLaunch[.tab] = "all"
+        app.uiTestLaunch[.tab] = "history"
+        // The region filter persists independently of the isolated train store.
+        // A preceding Taiwan statistics test must not hide this Japanese journey.
+        app.uiTestLaunch[.statsRegion] = "all"
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
                                "-interface-language", "en"]
             + (style.map { ["-AppleInterfaceStyle", $0] } ?? [])

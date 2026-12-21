@@ -58,6 +58,8 @@ final class MapRenderDiagnostics {
             + ";pinchSequence:\(gestureFrameProbe.sequence);pinchGapMs:\(gestureFrameProbe.latestGapMilliseconds)"
             + ";pinchOverBudget:\(gestureFrameProbe.overBudget);pinchSamples:\(gestureFrameProbe.samples)"
             + ";covered:\(builtRect.contains(mapView.visibleMapRect) ? 1 : 0)"
+            + ";railSubmissionGapMs:\(host?.maximumSubmissionGapMs ?? 0)"
+            + ";railSubmissions:\(host?.gestureSubmissions ?? 0)"
             + ";railTickMs:\(host?.maximumGestureTickMs ?? 0);drawableWaitMs:\(host?.maximumDrawableWaitMs ?? 0)"
             + ";annotationViews:\(mapView.annotations.count)"
     }

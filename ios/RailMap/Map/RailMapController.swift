@@ -22,6 +22,11 @@ final class RailMapController {
 
     @ObservationIgnored private var cameraPolicy = MapCameraPolicy()
     var cameraIntentRevision: UInt64 { cameraPolicy.intentRevision }
+    #if DEBUG
+    // User pans and cancelled requests also advance cameraIntentRevision.
+    // Count only enabled focus requests when checking for duplicate fits.
+    @ObservationIgnored private(set) var focusRequestCount = 0
+    #endif
     private(set) var autoFocusRequest: MapCameraPolicy.FocusRequest?
 
     func requestAutoFocus(
@@ -33,6 +38,9 @@ final class RailMapController {
         // stopping it would freeze the camera mid-flight for nothing.
         if olderFitRunning, autoFocusRequest != nil { stopFocusFit() }
         if autoFocusRequest != nil {
+            #if DEBUG
+            focusRequestCount += 1
+            #endif
             pendingFollow = false
         }
     }

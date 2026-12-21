@@ -1,4 +1,4 @@
-#if os(iOS) && !targetEnvironment(macCatalyst)
+#if os(iOS)
 import RailPresentation
 import UIKit
 import XCTest
@@ -9,7 +9,7 @@ import XCTest
         continueAfterFailure = false
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-interface-language", "en"]
+        app.launchArguments = ["-probeTripSource", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-interface-language", "en"]
         app.uiTestLaunch[.tab] = "history"
         app.uiTestLaunch[.stage] = "compact"
         app.uiTestLaunch[.sample] = "train-store"
@@ -43,6 +43,7 @@ import XCTest
         let row = rows.firstMatch
         let id = String(row.identifier.dropFirst(prefix.count))
         XCTAssertFalse(id.isEmpty)
+        let initialRow = row.frame
         capture("chooser")
         row.tap()
 
@@ -50,12 +51,19 @@ import XCTest
         let close = app.buttons["journeyBackToList"].firstMatch
         XCTAssertTrue(selected.waitForExistence(timeout: 15))
         XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        XCTAssertFalse(chooser.exists)
+        // The list remains mounted. Its X must not take taps through the card.
+        XCTAssertFalse(chooser.isHittable)
         XCTAssertFalse(history.exists && history.isHittable)
+        XCTAssertTrue((close.value as? String)?.hasPrefix("source=card") == true)
         capture("trip-open")
         print("map-slide close tap", Date().timeIntervalSince1970, close.frame)
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(chooser.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertEqual(row.frame.midY, initialRow.midY, accuracy: 1)
+        capture("chooser-restored")
+        chooser.tap()
         XCTAssertTrue(history.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertTrue(header.waitForExistence(timeout: 10))
         print("map-slide restored", Date().timeIntervalSince1970, history.frame, header.frame)
@@ -65,6 +73,51 @@ import XCTest
         XCTAssertFalse(selected.exists)
         XCTAssertEqual(history.frame.midY, initialBar.midY, accuracy: 1)
         XCTAssertEqual(header.frame.minY, initialHeader.minY, accuracy: 1)
+    }
+
+    func testOverlapReturnsToScrolledCandidates() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.uiTestLaunch[.storageId] = UUID().uuidString
+        app.uiTestLaunch[.sample] = "train-store"
+        app.uiTestLaunch[.chooser] = "20"
+        app.uiTestLaunch[.stage] = "expanded"
+        app.uiTestLaunch[.tab] = "history"
+        app.launchArguments = ["-probeTripSource"]
+        UITestLaunchSupport.launch(app)
+        let chooser = app.buttons["rideChooserClose"].firstMatch
+        XCTAssertTrue(chooser.waitForExistence(timeout: 35))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rideChooserRow-'"))
+        let close = app.buttons["journeyBackToList"].firstMatch
+        #if !targetEnvironment(macCatalyst)
+        let first = rows.firstMatch.identifier
+        rows.element(boundBy: 3).swipeUp()
+        XCTAssertFalse(app.buttons[first].firstMatch.isHittable)
+        #endif
+        let candidates = rows.allElementsBoundByIndex.filter { $0.isHittable }
+        XCTAssertGreaterThanOrEqual(candidates.count, 3)
+        let ids = candidates.dropFirst().prefix(2).map(\.identifier)
+        for id in ids {
+            let row = app.buttons[id].firstMatch
+            let y = row.frame.midY
+            #if targetEnvironment(macCatalyst)
+            row.click()
+            #else
+            row.tap()
+            #endif
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue((close.value as? String)?.hasPrefix("source=card") == true)
+            XCTAssertFalse(chooser.isHittable)
+            #if targetEnvironment(macCatalyst)
+            close.click()
+            #else
+            close.tap()
+            #endif
+            XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(chooser.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(row.isHittable)
+            XCTAssertEqual(row.frame.midY, y, accuracy: 1)
+        }
     }
 
     private func capture(_ name: String) {

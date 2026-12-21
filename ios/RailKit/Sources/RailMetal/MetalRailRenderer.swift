@@ -83,7 +83,16 @@ public final class MetalRailRenderer {
     private let bufferPool: MetalBufferPool
 
     /// The trip layer's zoom-independent GPU buffers; drawn above All-Lines ribbons/dots, below labels.
-    public var tripMesh: TripMesh?
+    public var tripMesh: TripMesh? {
+        didSet { tripLayer.pending = nil }
+    }
+
+    public func installTripMesh(_ prepared: PreparedTripMesh) {
+        tripMesh = prepared.mesh
+        if prepared.device === device, !prepared.mesh.isEmpty {
+            tripLayer.pending = prepared
+        }
+    }
 
     static func shaderSource(_ name: String) throws -> String {
         guard let url = Bundle.module.url(forResource: name, withExtension: "metal", subdirectory: "Shaders")

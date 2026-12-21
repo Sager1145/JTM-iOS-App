@@ -1,3 +1,4 @@
+import RailApplication
 import RailCore
 import RailPresentation
 import SwiftUI
@@ -12,6 +13,113 @@ extension TripDraftModel {
         private let id = UUID()
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
         func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
+    /// Indices include both endpoints, for planned waypoints and saved visits.
+    enum StationEdit: Hashable {
+        case insert(Int)
+        case replace(Int)
+
+        func applying<T>(_ value: T, to values: [T]) -> [T]? {
+            var result = values
+            switch self {
+            case .insert(let i):
+                guard (0...values.count).contains(i) else { return nil }
+                result.insert(value, at: i)
+            case .replace(let i):
+                guard values.indices.contains(i) else { return nil }
+                result[i] = value
+            }
+            return result
+        }
+    }
+
+    func allows(_ edit: StationEdit, station: CatalogStation) -> Bool {
+        let codes = showsRecordRoute ? draft.stops.map { $0.n02StationCode } : orderedWaypoints.map(Optional.some)
+        guard let changed = edit.applying(Optional(station.key.sourceCode), to: codes) else { return false }
+        // Imported stops can lack codes. They are not the same station.
+        if changed.contains(nil) {
+            return !zip(changed, changed.dropFirst()).contains { $0 != nil && $0 == $1 }
+        }
+        return orderAllowed(changed.compactMap { $0 })
+    }
+
+    func selectStation(_ station: CatalogStation, id: String?, for edit: StationEdit) {
+        guard allows(edit, station: station) else { return }
+        if showsRecordRoute {
+            switch edit {
+            case .replace(let i):
+                var stop = draft.stops[i]
+                RegistryStationSelection.fill(&stop, regionCode: region.code, sourceCode: station.key.sourceCode,
+                                              catalogName: station.name, stationID: id)
+                stop.routeEditing?.generatedBy = nil
+                updateVisit(stop, at: i)
+            case .insert(let i):
+                let stop = endpointStop(station, stationID: id, stopType: "passenger_stop",
+                                        ridden: draft.stops[max(0, i - 1)].rideSegment)
+                changeVisits(at: i, inserting: stop)
+            }
+        } else {
+            guard origin != nil, destination != nil else { return }
+            switch edit {
+            case .replace(let i):
+                guard vias.indices.contains(i - 1) else { return }
+                vias[i - 1] = ViaStop(station: station, stationID: id, passengerCall: vias[i - 1].passengerCall)
+            case .insert(let i):
+                guard (0...vias.count).contains(i - 1) else { return }
+                vias.insert(ViaStop(station: station, stationID: id, passengerCall: true), at: i - 1)
+            }
+        }
+        stationEdit = nil
+    }
+
+    func updateVisit(_ stop: Stop, at index: Int) {
+        guard showsRecordRoute, draft.stops.indices.contains(index) else { return }
+        var stops = draft.stops
+        stops[index] = stop
+        replaceVisits(stops)
+        stationOrderEvidence = nil
+        if index == 0 || index == stops.count - 1 {
+            if index == 0 { originLine = nil; markStationTouched(.origin) }
+            if index == stops.count - 1 { destinationLine = nil; markStationTouched(.destination) }
+            if let catalog { seedStations(from: catalog) }
+        }
+    }
+
+    func removeStation(at index: Int) {
+        if showsRecordRoute {
+            changeVisits(at: index, inserting: nil)
+        } else if vias.indices.contains(index - 1) {
+            clearTimetable()
+            vias.remove(at: index - 1)
+        }
+    }
+
+    private func changeVisits(at index: Int, inserting stop: Stop?) {
+        let count = draft.stops.count
+        guard count >= 2, (0...count).contains(index),
+              stop != nil || (count > 2 && index < count) else { return }
+        let first = index == 0
+        let last = index == (stop == nil ? count - 1 : count)
+        var record = draft
+        // Commit pending clocks to their original visits before moving an endpoint.
+        if first || last {
+            applyHeader(to: &record)
+            applyActualTimes(to: &record)
+        }
+        if let stop { record.stops.insert(stop, at: index) }
+        else { record.stops.remove(at: index) }
+        if first || last { draft = record }
+        replaceVisits(record.stops)
+        stationOrderEvidence = nil
+        guard first || last else { return }
+        if first { originLine = nil; markStationTouched(.origin) }
+        if last { destinationLine = nil; markStationTouched(.destination) }
+        let clock: Field = first ? .departure : .arrival
+        touched.remove(clock)
+        filledBy[clock] = nil
+        installStops(draft)
+        stationOrderEvidence = nil
     }
 
     var orderedWaypoints: [String] {
@@ -127,6 +235,39 @@ extension TripDraftModel {
     }
 }
 
+struct StationEditMenu: View {
+    @Environment(AppLocalization.self) private var localization
+    let model: TripDraftModel
+    let index: Int
+
+    var body: some View {
+        Menu {
+            Button(localization.text("ios.editor.chooseStation"), systemImage: "arrow.triangle.2.circlepath") {
+                model.stationEdit = .replace(index)
+            }
+            Button(localization.text("ios.newTrip.beforeStation"), systemImage: "arrow.up") {
+                model.stationEdit = .insert(index)
+            }
+            Button(localization.text("ios.newTrip.afterStation"), systemImage: "arrow.down") {
+                model.stationEdit = .insert(index + 1)
+            }
+            if model.showsRecordRoute {
+                Button(localization.text("ios.newTrip.removeStation"), systemImage: "trash", role: .destructive) {
+                    model.removeStation(at: index)
+                }
+                .disabled(model.draft.stops.count <= 2)
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .frame(width: RailSize.touch, height: RailSize.touch)
+                .contentShape(.rect)
+        }
+        .jtmBorderlessAction()
+        .accessibilityLabel(localization.text("ios.newTrip.stationActions"))
+        .accessibilityIdentifier("stationActions-\(index)")
+    }
+}
+
 struct InsertStationButton: View {
     @Environment(AppLocalization.self) private var localization
     let model: TripDraftModel
@@ -148,5 +289,82 @@ struct InsertStationButton: View {
         .jtmBorderlessAction()
         .accessibilityIdentifier(recorded ? "newTripInsertCall-\(after)"
                                   : (after == model.vias.count ? "newTripAddVia" : "newTripInsertVia-\(after)"))
+    }
+}
+
+enum EditorMapSelection {
+    case station(StationCard)
+    case pin(UUID, String)
+
+    var name: String {
+        switch self {
+        case .station(let card): card.displayName
+        case .pin(_, let name): name
+        }
+    }
+}
+
+/// Resolve taps against the current draft, never by localized station name.
+struct EditorMapActions: ViewModifier {
+    @Environment(AppLocalization.self) private var localization
+    @Binding var selection: EditorMapSelection?
+    let model: TripDraftModel
+    let blocked: Bool
+    let returnToRoute: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            selection?.name ?? "",
+            isPresented: Binding(get: { selection != nil && !blocked }, set: { if !$0 { selection = nil } }),
+            titleVisibility: .visible, presenting: selection
+        ) { target in
+            switch target {
+            case .station(let card):
+                if card.region == model.region, let code = card.stationCode,
+                   let station = model.catalog?.station(StationKey(regionCode: model.region.code, sourceCode: code)) {
+                    role(station, .origin, "from", "newTripMapFrom")
+                    role(station, .via, "mapVia", "newTripMapAddVia")
+                    role(station, .destination, "to", "newTripMapTo")
+                }
+            case .pin(let id, _):
+                Button(localization.text("ios.newTrip.mapRemove"), role: .destructive) {
+                    returnToRoute()
+                    model.removeDraftPin(id)
+                }
+                .accessibilityIdentifier("newTripMapRemove")
+            }
+            Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) {}
+        }
+    }
+
+    private func role(_ station: CatalogStation, _ field: TripDraftModel.StationField,
+                      _ key: String, _ identifier: String) -> some View {
+        Button(localization.text("ios.newTrip." + key)) {
+            returnToRoute()
+            model.pick(station, line: nil, stationID: nil, for: field, generation: model.draftGeneration)
+        }
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+extension TripDraftModel {
+    func removeDraftPin(_ id: UUID) {
+        guard isNewTrip else { return }
+        if id == originPinID || id == destinationPinID {
+            clearTimetable()
+            if id == originPinID {
+                markStationTouched(.origin)
+                origin = nil
+                originLine = nil
+                originStationID = nil
+            } else {
+                markStationTouched(.destination)
+                destination = nil
+                destinationLine = nil
+                destinationStationID = nil
+            }
+        } else if let index = vias.firstIndex(where: { $0.id == id }) {
+            removeStation(at: index + 1)
+        }
     }
 }

@@ -18,14 +18,29 @@ enum PortFixtures {
     static func repositoryRoot(from file: StaticString = #filePath) throws -> URL {
         var directory = URL(filePath: "\(file)").deletingLastPathComponent()
         for _ in 0..<8 {
-            if FileManager.default.fileExists(
-                atPath: directory.appending(path: "port-fixtures").path)
-            {
+            // Standalone app checkouts ship the rail data independently of
+            // the optional JavaScript parity fixtures. data(_:) still requires them.
+            let files = FileManager.default
+            if files.fileExists(atPath: directory.appending(path: "port-fixtures").path)
+                || (files.fileExists(atPath: directory.appending(path: "ios/RailKit/Package.swift").path)
+                    && files.fileExists(atPath: directory.appending(path: "app/data/rail-history.json").path)) {
                 return directory
             }
             directory = directory.deletingLastPathComponent()
         }
         throw CocoaError(.fileNoSuchFile)
+    }
+
+    static func supportedJunctions(at url: URL) throws -> PhysicalRailJunctionRegistry {
+        // The source dataset also contains unsupported regions. Select the
+        // shipped regions before decoding, as the loader rejects mixed input.
+        var document = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let junctions = try #require(document["junctions"] as? [[String: Any]])
+        document["junctions"] = junctions.filter {
+            Localization.supportedCountries.contains($0["region"] as? String ?? "")
+        }
+        return try PhysicalRailJunctionRegistry(
+            data: JSONSerialization.data(withJSONObject: document))
     }
 
     static func data(_ name: String) throws -> Data {

@@ -53,6 +53,18 @@ struct TripScopeTests {
         #expect(capped == ids.filter { capped.contains($0) })
     }
 
+    @Test func changingCapPriorityRestoresDisplacedTripsAndKeepsDrawingOrder() {
+        let ids = (0..<(MapTripCap.limit + 2)).map { "t\($0)" }
+        let ranking = MapTripCap.Ranking(ids, id: { $0 }, dates: [:])
+        let regular = Array(ids.prefix(MapTripCap.limit))
+        let common = Array(regular.dropLast())
+        #expect(ranking.capped(selectedID: ids.last) == common + [ids.last!])
+        #expect(ranking.capped(selectedID: ids.first) == regular)
+        #expect(ranking.capped(selectedID: ids[MapTripCap.limit]) == common + [ids[MapTripCap.limit]])
+        #expect(ranking.capped(selectedID: nil) == regular)
+        #expect(ranking.capped(selectedID: "outside") == regular)
+    }
+
     @Test func capLeavesSmallSetsUntouched() {
         let ids = (0..<MapTripCap.limit).map { "t\($0)" }
         #expect(MapTripCap.capped(ids, id: { $0 }, selectedID: nil, dates: [:]) == ids)

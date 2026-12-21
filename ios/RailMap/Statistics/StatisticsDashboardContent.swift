@@ -37,7 +37,7 @@ struct StatisticsDashboardContent: View {
     /// destination of its own, so tapping a journey here opens the record
     /// rather than silently changing what the map behind the panel draws.
     var selectGroup: (String?) -> Void
-    var openJourney: (Train) -> Void
+    var openJourney: (Train, TripRowMeasurements?) -> Void
     /// A12: reveals the unconfirmed trips (History, ridden filter). `nil`
     /// leaves the note without the action.
     var showUnconfirmed: (() -> Void)?
@@ -676,8 +676,7 @@ struct StatisticsDashboardContent: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         if let train {
-            Button { RailTrace.mark("Button"); openJourney(train) } label: { row }
-                .buttonStyle(RailRowPressStyle())
+            TripSourceButton { source in openJourney(train, source) } label: { row }
                 .accessibilityIdentifier("statisticsRecord-\(key)")
         } else {
             row

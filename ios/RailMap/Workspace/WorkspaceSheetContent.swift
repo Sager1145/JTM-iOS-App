@@ -63,6 +63,8 @@ enum WorkspaceSheet: Identifiable {
     /// Where this sheet is presented, by `WorkspaceSurfacePolicy`.
     func host(mode: WorkspaceLayoutMode, isHinged: Bool) -> WorkspaceSurfaceHost {
         #if os(iOS) && !targetEnvironment(macCatalyst)
+        // Keep the chooser and its child trip in one coordinate space.
+        if case .chooseRide = self, !isHinged { return .panel }
         if case .detail(_, fromMap: false) = self, mode == .compactOverlay, !isHinged { return .panel }
         #endif
         guard let kind = surfaceKind else { return .systemSheet }

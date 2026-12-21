@@ -127,6 +127,77 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     // Leave one drawable available for presentation. Never wait for an
     // older GPU submission on the main thread during a pinch.
     private let submissionSlots = DispatchSemaphore(value: 2)
+    // GPU completion can precede the compositor returning a drawable. Even
+    // with a free submission slot, nextDrawable() may block for a full second.
+    // Fetch one empty surface ahead. Never queue a camera or a rendered frame.
+    private let drawableQueue = DispatchQueue(label: "RailMap.drawable", qos: .userInteractive)
+    private nonisolated struct DrawableSlot: @unchecked Sendable {
+        var fetching = false
+        var generation = 0
+        var ready: CAMetalDrawable?
+        #if DEBUG
+        var waitMs = 0
+        #endif
+    }
+    private let drawableSlot = OSAllocatedUnfairLock(initialState: DrawableSlot())
+
+    // Only nextDrawable runs off-main. The display link takes exclusive
+    // ownership from the slot without waiting for a main-queue callback.
+    private nonisolated struct DrawableSource: @unchecked Sendable {
+        let layer: CAMetalLayer
+    }
+
+    private func discardDrawable() {
+        drawableSlot.withLock {
+            $0.generation &+= 1
+            $0.ready = nil
+        }
+    }
+
+    private func takeDrawable() -> CAMetalDrawable? {
+        let result = drawableSlot.withLock { slot in
+            defer { slot.ready = nil }
+            return slot
+        }
+        #if DEBUG
+        if activeGestureCount > 0, result.ready != nil {
+            maximumDrawableWaitMs = max(maximumDrawableWaitMs, result.waitMs)
+        }
+        #endif
+        return result.ready
+    }
+
+    private func prefetchDrawable() {
+        guard !isBackgrounded, window != nil,
+              let layer = metalView.layer as? CAMetalLayer else { return }
+        let slot = drawableSlot
+        guard let generation = slot.withLock({ state -> Int? in
+            guard !state.fetching, state.ready == nil else { return nil }
+            state.fetching = true
+            return state.generation
+        }) else { return }
+        let source = DrawableSource(layer: layer)
+        drawableQueue.async {
+            let acquisition = RailSignpost.map.begin("map.drawable")
+            #if DEBUG
+            let start = CACurrentMediaTime()
+            #endif
+            // Never own the slot lock across a potentially blocking GPU call.
+            autoreleasepool {
+                let acquired = DrawableSlot(ready: source.layer.nextDrawable())
+                slot.withLock {
+                    $0.fetching = false
+                    guard $0.generation == generation else { return }
+                    $0.ready = acquired.ready
+                    #if DEBUG
+                    $0.waitMs = Int((CACurrentMediaTime() - start) * 1000)
+                    #endif
+                }
+            }
+            RailSignpost.map.end("map.drawable", acquisition)
+        }
+    }
+
     /// Pan/pinch recognizers currently between `.began` and a terminal
     /// state. While > 0 the display link must not pause: this host draws
     /// into a sibling MTKView, so a paused link freezes the overlay over
@@ -367,6 +438,75 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         return MKMapRect(x: x, y: y, width: totalW, height: totalH)
     }
 
+    struct StationHit: Sendable {
+        let region: Region
+        let recordID: String
+        let zoom: Int
+        let tiles: TilePack
+        let trips: TripPack
+        var id: String { region.code + ":" + recordID }
+
+        func card() async -> StationCard? {
+            guard let package = try? await DisplayNetworkCache.shared.package(country: region.code),
+                  !Task.isCancelled else { return nil }
+            return await Task.detached(priority: .userInitiated) { () -> StationCard? in
+                // Compact packages key station groups by local code. The regional
+                // trip pack is the link between that code and the drawn record.
+                var matched: (id: String, code: String, coordinate: Coordinate, name: String)?
+                for line in package.lines {
+                    for station in line.stations {
+                        guard let slot = trips.stationSlot(forN02Code: station.id),
+                              let entry = trips.stationRecords(Int(slot)).first(where: {
+                                  tiles.stationRecordID(zoom: zoom, ordinal: Int($0.stationOrd)) == recordID
+                              }) else { continue }
+                        if let matched {
+                            guard matched.code == station.id else { return nil }
+                        } else {
+                            // The complex may have separate platforms. Use this
+                            // specific record's raw position for Maps and Share.
+                            let point = TripPack.mp(qx: entry.qx, qy: entry.qy)
+                            let location = MKMapPoint(x: point.x, y: point.y).coordinate
+                            matched = (line.id + ":" + station.id, station.id,
+                                       Coordinate(lon: location.longitude, lat: location.latitude), station.name)
+                        }
+                    }
+                }
+                guard let matched else { return nil }
+                let network = StationDisplay.Network(
+                    package: package, loopLineIDs: Set(package.lines.filter(\.isLoop).map(\.id)),
+                    packageLogoLineIDs: Set(package.lines.filter(\.hasLogo).map(\.id)))
+                let popup = StationDisplay.buildPopupModel(network: network, stationID: matched.id)
+                return StationCard(id: matched.id, coordinate: matched.coordinate,
+                                   displayName: matched.name, rawName: matched.name, region: region,
+                                   readings: nil, nameRoma: popup.nameRoma, lines: popup.lines,
+                                   stationCode: matched.code)
+            }.value
+        }
+    }
+
+    func hitTestStation(at point: CGPoint) -> StationHit? {
+        guard showsNetwork, showsNetworkStations, let slot = activeSlot, let trips = slot.tripPack,
+              let region = Region(rawValue: RailPackStore.canonicalCountry(slot.name)),
+              let camera = lastCamera, let frame = styleFrame, !frame.holdingDots, let zoom = frame.tileZoom,
+              let coordinator = slot.renderCoordinator, let graph = coordinator.level(for: frame)?.graph
+        else { return nil }
+        var best: TransitCore.StationRecord?
+        var reach = MapTapPolicy.stationReach
+        for marker in frame.markers where graph.stations.indices.contains(marker.station) {
+            guard coordinator.alpha(marker.labelKey) >= Float(1) / 256 else { continue }
+            let direction = Vec2(Double(marker.centerDirection.x), Double(marker.centerDirection.y))
+            let centre = camera.view(marker.anchor + direction *
+                (Double(marker.centerPx) / camera.contentScale * camera.mapPointsPerPoint))
+            let distance = hypot(centre.x - point.x, centre.y - point.y)
+            guard distance <= reach, bounds.contains(CGPoint(x: centre.x, y: centre.y)) else { continue }
+            let record = graph.stations[marker.station]
+            guard marker.key == "st:" + record.id else { continue }
+            reach = distance
+            best = record
+        }
+        return best.map { StationHit(region: region, recordID: $0.id, zoom: zoom, tiles: slot.store.pack, trips: trips) }
+    }
+
     /// Pack-native trip hit test at a view point (in `mapView` coordinates):
     /// fast AABB prefilter on `CompiledTrip.bounds`, then exact point-to-segment
     /// distance on `TripPack` polylines, sorted nearest-first.
@@ -548,8 +688,14 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     /// can never resurrect a trip after its tombstone has been written.
     private let deletedTrainIDsLock = OSAllocatedUnfairLock<Set<String>>(initialState: [])
     private var tripInputsSignature = 0
+    private var automaticTripRefinement = false
     private var tripSetRevision = 0 {
-        didSet { preparedTrips = nil; if mobileTripLabels { invalidateTripLabels() } }
+        didSet {
+            automaticTripRefinement = false
+            resumeTripPublication()
+            preparedTrips = nil
+            if mobileTripLabels { invalidateTripLabels() }
+        }
     }
     // A partial batch is also stable until publication changes tripSetRevision.
     // Avoid rescanning every trip on each display tick during compilation.
@@ -595,6 +741,16 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     /// compile bumps this.
     private var tripCompileEpoch: UInt64 = 0
     private let tripCompileEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    // Only one automatic batch can be outstanding. Keep compiling true
+    // while its results wait so callers cannot observe a false settled state.
+    private var pendingPublication: CheckedContinuation<Void, Never>?
+
+    private func resumeTripPublication() {
+        let waiting = pendingPublication
+        pendingPublication = nil
+        waiting?.resume()
+    }
+
     private var compiling = false
     private(set) var solveCount = 0
     private(set) var preloadCount = 0
@@ -621,6 +777,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func bumpTripCompileEpoch() {
+        resumeTripPublication()
         tripCompileEpoch &+= 1
         tripCompileEpochLock.withLock { $0 &+= 1 }
     }
@@ -733,6 +890,9 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isBackgrounded = true
+                self.activeGestureCount = 0
+                self.resumeTripPublication()
+                self.discardDrawable()
                 self.idleWake = nil
                 self.link?.isPaused = true
                 self.lastTick = nil
@@ -789,6 +949,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         }
         let pixels = Self.railPixels(bounds.size, scale: drawingScale)
         if Self.syncDrawableSize(of: metalView, pixels: pixels) {
+            discardDrawable()
             overlayDirty = true
             changed = true
         }
@@ -801,10 +962,12 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         // this host. Waiting for deinit would keep detached maps alive.
         guard window != nil else {
             link?.invalidate()
+            discardDrawable()
             link = nil
             lastTick = nil
             idleWake = nil
             activeGestureCount = 0
+            resumeTripPublication()
             return
         }
         guard link == nil else { return }
@@ -1018,6 +1181,12 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             || showsNetworkStationNames != networkStationNames {
             renderer?.resetZoomTransition()
             invalidateTripLabels()
+            #if DEBUG
+            if showsNetwork != networkVisible {
+                networkEnabledAt = networkVisible ? CACurrentMediaTime() : nil
+                firstNetworkMs = nil
+            }
+            #endif
             showsNetwork = networkVisible
             showsNetworkStations = networkStations
             showsNetworkStationNames = networkStationNames
@@ -1273,6 +1442,14 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             return results
         }.value
         guard tripCompileEpoch == epoch else { return }
+        // On cold loads each batch invalidates labels and replaces the mesh.
+        // Keep reprojecting the usable subset during a pinch. Do not delay
+        // first paint, selected trips, explicit repairs or inventory changes.
+        if !force, activeGestureCount > 0, tripSelectedTrainID == nil,
+           window != nil, !isBackgrounded, renderer?.tripMesh?.vertices.isEmpty == false {
+            await withCheckedContinuation { pendingPublication = $0 }
+            guard tripCompileEpoch == epoch else { return }
+        }
         solveCount += outcomes.count
         for (id, result) in outcomes {
             compiledCache[id] = result
@@ -1283,7 +1460,11 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         tripSourceCacheSignature = nil
         tripSourceCachePackName = nil
         tripSetRevision &+= 1
-        lastTripMeshKey = nil
+        // A drag may begin between this solver completion and the asynchronous
+        // GPU upload. Keep the actual installed subset's key and coverage so
+        // both scheduling and publication can defer that automatic refinement.
+        automaticTripRefinement = !force && tripSelectedTrainID == nil
+        if !automaticTripRefinement { lastTripMeshKey = nil }
         overlayDirty = true
         resume()
         onProgress?(total, total)
@@ -1335,13 +1516,40 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         return batch
     }
 
+    /// A pinch to half scale doubles the visible span. With a focal point
+    /// near one edge, the opposite edge can expose a full extra viewport.
+    /// Cull to this envelope at every LOD so we can reproject the published
+    /// mesh during the gesture, then refine its LOD after the pinch settles.
+    static func tripBuildRect(visible: Rect2, camera: CameraState) -> Rect2 {
+        let padX = max(visible.width, 64 * camera.mapPointsPerPoint)
+        let padY = max(visible.height, 64 * camera.mapPointsPerPoint)
+        return Rect2(minX: visible.minX - padX, minY: visible.minY - padY,
+                     maxX: visible.maxX + padX, maxY: visible.maxY + padY)
+    }
+
+    private func tripMeshCovers(_ camera: CameraState) -> Bool {
+        guard let padded = lastTripPaddedRect else { return false }
+        let vis = camera.visibleMapRect.insetBy(-28.0 * camera.mapPointsPerPoint)
+        return padded.minX <= vis.minX && padded.maxX >= vis.maxX
+            && padded.minY <= vis.minY && padded.maxY >= vis.maxY
+    }
+
+    private func canReuseTripMesh(for key: TripMeshKey) -> Bool {
+        guard let held = lastTripMeshKey else { return false }
+        guard held.packName == key.packName, held.dark == key.dark,
+              held.contentScale == key.contentScale else { return false }
+        if held.tripRevision == key.tripRevision { return true }
+        return automaticTripRefinement && activeGestureCount > 0
+            && tripSelectedTrainID == nil && renderer?.tripMesh?.vertices.isEmpty == false
+    }
+
     /// Per-tick trip schedule (after `coordinator.frame`): rebuilds the
     /// trip mesh only when the compiled set or the view changed (key above
     /// plus padded-rect coverage, demo `TripLayerModel` simplified). The
     /// build runs detached over already-compiled outcomes; camera moves
     /// never cancel or restart `PackTripSolver` compilation.
     private func scheduleTripMesh(camera: CameraState) {
-        guard let slot = activeSlot, let entry = slot.tripEntry, renderer != nil else { return }
+        guard let slot = activeSlot, let entry = slot.tripEntry, let device = renderer?.device else { return }
         let tripPack = entry.pack
         guard !tripInputs.isEmpty else {
             lastTripMeshKey = nil
@@ -1358,11 +1566,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             contentScale: camera.contentScale,
             dark: dark, tripRevision: tripSetRevision)
         let vis = camera.visibleMapRect.insetBy(-28.0 * camera.mapPointsPerPoint)
-        let paddedCoversVis: Bool = {
-            guard let padded = lastTripPaddedRect else { return false }
-            return padded.minX <= vis.minX && padded.maxX >= vis.maxX
-                && padded.minY <= vis.minY && padded.maxY >= vis.maxY
-        }()
+        let paddedCoversVis = tripMeshCovers(camera)
         if key == lastTripMeshKey, paddedCoversVis {
             // A zoom reversal can restore coverage while a different LOD is still building.
             if inFlightTripKey != nil {
@@ -1374,9 +1578,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         // MapKit can pause callbacks for several frames during a pinch.
         // Keep projecting the covered mesh until the fingers lift, even if
         // a callback gap exceeded the normal 120 ms settling interval.
-        if paddedCoversVis, let held = lastTripMeshKey,
-           held.packName == key.packName, held.tripRevision == key.tripRevision,
-           held.dark == key.dark, held.contentScale == key.contentScale,
+        if paddedCoversVis, canReuseTripMesh(for: key),
            activeGestureCount > 0 || CACurrentMediaTime() - lastZoomChange < 0.12 { return }
         guard key != inFlightTripKey else { return }
         if inFlightTripKey != nil {
@@ -1395,11 +1597,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
                 && tripSourceCacheSignature == sourceSetSignature) ? tripSourceCache : nil
         let cacheCompleteSource = !hasStale
 
-        let padFrac = camera.styleZoom < 7.5 ? 0.28 : 0.65
-        let padX = max(vis.width * padFrac, 64.0 * camera.mapPointsPerPoint)
-        let padY = max(vis.height * padFrac, 64.0 * camera.mapPointsPerPoint)
-        let buildRect = Rect2(minX: vis.minX - padX, minY: vis.minY - padY,
-                              maxX: vis.maxX + padX, maxY: vis.maxY + padY)
+        let buildRect = Self.tripBuildRect(visible: vis, camera: camera)
 
         bumpTripEpoch()
         let epoch = tripEpochLock.withLock { $0 }
@@ -1421,17 +1619,41 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             let elapsed = Date().timeIntervalSince(started)
             let finalEmitted = built.emitted
             let finalMesh = built.mesh
+            let prepared = PreparedTripMesh(mesh: finalMesh, device: device)
             let finalSource = built.source
             let finalSourceReused = built.reusedSource
             let finalSourceBuildMs = built.sourceBuildMs
             let finalMeshBuildMs = built.meshBuildMs
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.tripEpoch == epoch, self.tripSetRevision == key.tripRevision else { return }
+                // A new pinch can start after the previous one scheduled its
+                // refinement. Only defer work if the live view is still covered.
+                if self.activeGestureCount > 0, self.canReuseTripMesh(for: key),
+                   let camera = self.lastCamera, self.tripMeshCovers(camera) {
+                    self.inFlightTripKey = nil
+                    return
+                }
                 if self.lastTripMeshKey?.tripRevision != key.tripRevision || self.lastTripMeshKey?.dark != key.dark {
                     self.renderer?.resetZoomTransition()
                 }
-                self.renderer?.tripMesh = finalMesh
+                self.renderer?.installTripMesh(prepared)
                 #if DEBUG
+                self.publishedSelection = finalMesh.hasSelection ? selectedTrainID : nil
+                if let target = self.readinessID {
+                    // Source order omits failed compilations. Read the landed source,
+                    // independent of which segments intersect this frame.
+                    self.installedParts = 0
+                    var index = 0
+                    for input in inputs {
+                        guard case .trip? = cachedOutcomes[input.trainID] ?? nil else { continue }
+                        if input.trainID == target, index < finalSource.trips.count {
+                            let trip = finalSource.trips[index]
+                            self.installedParts = finalSource.refs(of: trip).count + finalSource.gaps(of: trip).count
+                            break
+                        }
+                        index += 1
+                    }
+                }
                 if self.renderer != nil { self.recordPublication() }
                 #endif
                 self.lastTripMeshKey = key
@@ -1541,6 +1763,9 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
         idleWake = nil
         guard packsLoaded, !isBackgrounded, link?.isPaused == true else { return }
         link?.isPaused = false
+        // A wheel zoom or a programmatic camera move has no pinch sensor.
+        // Acquire during the wake-up interval instead of losing its first tick.
+        prefetchDrawable()
     }
 
     @objc private func resumeFromSensor(_ recognizer: UIGestureRecognizer) {
@@ -1554,11 +1779,19 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
                 #if DEBUG
                 if activeGestureCount == 0 {
                     maximumGestureTickMs = 0
+                    gestureSubmissions = 0
+                    lastSubmissionTime = CACurrentMediaTime()
+                    maximumSubmissionGapMs = 0
+                    pendingCameraSince = nil
+                    maximumCameraWaitMs = 0
                     maximumDrawableWaitMs = 0
                 }
                 #endif
                 activeGestureCount += 1
-            case .ended, .cancelled, .failed: activeGestureCount = max(0, activeGestureCount - 1)
+                prefetchDrawable()
+            case .ended, .cancelled, .failed:
+                activeGestureCount = max(0, activeGestureCount - 1)
+                if activeGestureCount == 0 { resumeTripPublication() }
             default: break
             }
         }
@@ -1586,6 +1819,7 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     private func pause() {
         guard link?.isPaused == false else { return }
         link?.isPaused = true
+        discardDrawable()
         lastTick = nil
         if activeSlot?.renderCoordinator?.debug.idlePrefetch == true,
            let cam = lastCamera, prefetchWake != cam {
@@ -1662,11 +1896,89 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
     // Retain the layout used by a submitted frame, not a future label pass.
     // Only UI-test accessibility reads scan these rectangles.
     private let measureLabels = UITestLaunchConfiguration.current[.gestureTarget] == "1"
+    private let measureYodoDecks = ProcessInfo.processInfo.arguments.contains("-measureYodoDecks")
+    private let measureBackbones = ProcessInfo.processInfo.arguments.contains("-measureBackbones")
+    private var submittedLines = (total: 0, backbones: 0)
+
+    private func networkLineCounts(_ frame: StyleFrame) -> (total: Int, backbones: Int) {
+        guard let lines = activeSlot?.renderCoordinator?.lines else { return (0, 0) }
+        // One draw batch can hold many railways. Count distinct line identities
+        // with visible fill in this frame, excluding invisible style rows.
+        var drawn = Set<LineIndex>()
+        for item in frame.drawItems where item.pass == .fill {
+            guard let tile = frame.tiles[item.tile] else { continue }
+            for segment in tile.mesh.batches[item.batch].segments {
+                guard !drawn.contains(segment.line), let row = tile.mesh.rowOf[segment] else { continue }
+                let pixel = tile.fill.pixels[row]
+                if pixel.halfWidth > 0, pixel.color.a > 0 { drawn.insert(segment.line) }
+            }
+        }
+        let backbones = drawn.filter { index in
+            let line = lines[index]
+            return line.name.contains("新幹線") || line.nameEn.contains("Shinkansen")
+                || line.names["ja"]?.contains("新幹線") == true
+        }
+        return (drawn.count, backbones.count)
+    }
+
+    private var networkEnabledAt: CFTimeInterval?
+    private var firstNetworkMs: Int?
+    private let readinessID = UITestLaunchConfiguration.current[.readyRide]
+    private var installedParts = 0
+    private var publishedSelection: String?
+    var stressMeshStatus: String {
+        guard lastTripMeshKey?.tripRevision == tripSetRevision, let mesh = renderer?.tripMesh else {
+            return ";meshSelection:;meshCoreIndices:0;meshCasingIndices:0;meshVertices:0"
+        }
+        // TripLayer draws this same range twice, first as casing then as core.
+        let indices = mesh.hasSelection ? mesh.selectedIndexRange.count : 0
+        return ";meshSelection:\(publishedSelection ?? "");meshCoreIndices:\(indices)"
+            + ";meshCasingIndices:\(indices);meshVertices:\(mesh.vertices.count)"
+    }
+
+    private var readinessStatus: String {
+        guard let id = readinessID else { return "" }
+        let ready = tripMapRect(for: id) != nil
+        var parts = 0
+        if ready, case .trip(let trip)? = compiledCache[id]?.outcome {
+            parts = trip.refs.count + trip.gaps.count
+        }
+        let installed = renderer?.tripMesh != nil && lastTripMeshKey?.tripRevision == tripSetRevision
+        return ";targetRideReady:\(ready ? 1 : 0);targetRouteParts:\(parts);installedTargetRouteParts:\(installed ? installedParts : 0)"
+    }
+    private var networkSubmissions = 0
+    private var submittedNetwork = (batches: 0, tiles: 0)
     private var submittedLabels: (CameraState, [StationLabelPlacement], Bool)?
     private var labelStatus: String {
         guard measureLabels else { return "" }
         guard let (camera, stations, network) = submittedLabels else { return ";railProjection:noFrame" }
         guard network == showsNetwork, camera == lastCamera else { return ";railProjection:pending" }
+        var submission = ";tripInputs:\(tripInputs.count);networkSubmissions:\(networkSubmissions);railBatches:\(submittedNetwork.batches);railTiles:\(submittedNetwork.tiles)"
+        submission += ";submittedScale:\(camera.mapPointsPerPoint);submittedSelectionZoom:\(camera.selectionZoom)"
+        submission += ";submittedStyleZoom:\(camera.styleZoom);submittedContentScale:\(camera.contentScale)"
+        if let firstNetworkMs { submission += ";firstNetworkMs:\(firstNetworkMs)" }
+        if measureBackbones {
+            submission += ";lines:\(submittedLines.total);backbones:\(submittedLines.backbones)"
+        }
+        if measureYodoDecks, !network, tripsSettled, inFlightTripKey == nil,
+           lastTripMeshKey?.tripRevision == tripSetRevision, let mesh = renderer?.tripMesh {
+            // The first published batch can contain only one of the two trains.
+            // Sample each deck in the current mesh, before screen-space widening.
+            var decks = 0
+            var error = 0.0
+            for vertex in mesh.vertices where abs(Int(vertex.deckOffset)) == 32767 {
+                let bit = vertex.deckOffset > 0 ? 1 : 2
+                if decks & bit != 0 { continue }
+                let mp = mesh.originMp + Vec2(Double(vertex.x), Double(vertex.y))
+                let expected = mapView.convert(MKMapPoint(x: mp.x, y: mp.y).coordinate, toPointTo: metalView)
+                let actual = camera.view(mp)
+                let delta = hypot(actual.x - expected.x, actual.y - expected.y)
+                error = delta.isFinite ? max(error, delta) : .infinity
+                decks |= bit
+                if decks == 3 { break }
+            }
+            return submission + ";yodoDecks:\(decks);railErrorPt:\(error)"
+        }
         #if targetEnvironment(macCatalyst)
         // Catalyst has no mobile trip labels. Check actual line vertices instead.
         if !network, let mesh = renderer?.tripMesh, !mesh.vertices.isEmpty {
@@ -1679,13 +1991,13 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
                 let error = hypot(actual.x - expected.x, actual.y - expected.y)
                 worst = error.isFinite ? max(worst, error) : .infinity
             }
-            return ";railErrorPt:\(worst);railVertices:\(mesh.vertices.count)"
+            return submission + ";railErrorPt:\(worst);railVertices:\(mesh.vertices.count)"
         }
         #endif
         var frames: [CGRect] = []
         var collisions = 0
         var alignmentError = 0.0
-        var endpoints = Set<TransitCore.StationIndex>()
+        var endpoints = [TransitCore.StationIndex: String]()
         for station in stations where !station.text.isEmpty {
             if network && (!showsNetworkStationNames || (activeSlot?.renderCoordinator?.alpha(station.key) ?? 0) < Float(1) / 256) { continue }
             let center = camera.view(station.anchorMapPoint) + station.screenOffset
@@ -1702,16 +2014,24 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
                 alignmentError = error.isFinite ? max(alignmentError, error) : .infinity
             }
             frames.append(frame)
-            if !network && station.minZoomRank < 0 { endpoints.insert(station.station) }
+            if !network && station.minZoomRank < 0 { endpoints[station.station] = station.text }
         }
-        return ";railErrorPt:\(alignmentError);stationLabels:\(frames.count);labelCollisions:\(collisions);tripEndpoints:\(endpoints.count);tripInputs:\(tripInputs.count)"
+        return submission
+            + ";railErrorPt:\(alignmentError);stationLabels:\(frames.count);labelCollisions:\(collisions);tripEndpoints:\(endpoints.count)"
+            + ";endpointNames:" + endpoints.values.sorted().joined(separator: "|").replacingOccurrences(of: ";", with: " ")
     }
 
     var geometryStatus: String {
         let network = showsNetwork ? (styleFrame?.drawItems.isEmpty == false ? "rendered" : "pending") : "hidden"
-        return ";rebuilds:\(geometryPublications);gestureBuilds:\(gesturePublications);network:\(network)" + labelStatus
+        let wait = pendingCameraSince.map { (CACurrentMediaTime() - $0) * 1000 } ?? 0
+        return ";tripsSettled:\(tripsSettled ? 1 : 0);railCameraWaitMs:\(max(wait, maximumCameraWaitMs));rebuilds:\(geometryPublications);gestureBuilds:\(gesturePublications);network:\(network)" + readinessStatus + labelStatus
     }
 
+    private var pendingCameraSince: CFTimeInterval?
+    private var maximumCameraWaitMs = 0.0
+    private var lastSubmissionTime: CFTimeInterval = 0
+    private(set) var maximumSubmissionGapMs = 0.0
+    private(set) var gestureSubmissions = 0
     private(set) var maximumGestureTickMs = 0
     private(set) var maximumDrawableWaitMs = 0
     #endif
@@ -1741,7 +2061,15 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             lastZoomChange = now
         }
         lastCamera = camera
-        if cameraChanged { lastCameraChangeTime = now }
+        if cameraChanged {
+            lastCameraChangeTime = now
+            #if DEBUG
+            // MapKit may hold its camera still for many ticks within a pinch.
+            // Start at the first changed projection and keep its timestamp
+            // through back pressure, even if newer cameras supersede it.
+            if measuredStart != nil, pendingCameraSince == nil { pendingCameraSince = now }
+            #endif
+        }
 
         // Under thermal pressure, skip intermediate staging while moving.
         // Always drain the final camera before the display link pauses at 300 ms.
@@ -1859,6 +2187,9 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             && (renderer.tripMesh?.vertices.isEmpty ?? true)
             && (renderer.tripMesh?.markers.isEmpty ?? true)
         if emptyOverlay && presentedEmptyOverlay && !renderer.isZoomTransitionActive {
+            #if DEBUG
+            pendingCameraSince = nil
+            #endif
             overlayDirty = false
         } else if cameraChanged || frameChanged || animating || overlayDirty {
             // Keep the final camera dirty across back pressure, resize or
@@ -1867,18 +2198,12 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
             guard submissionSlots.wait(timeout: .now()) == .success else { return }
             var submitted = false
             defer { if !submitted { submissionSlots.signal() } }
-            let acquisition = RailSignpost.map.begin("map.drawable")
-            #if DEBUG
-            let beforeDrawable = CACurrentMediaTime()
-            #endif
-            let nextDrawable = (metalView.layer as? CAMetalLayer)?.nextDrawable()
-            #if DEBUG
-            if measuredStart != nil {
-                maximumDrawableWaitMs = max(maximumDrawableWaitMs, Int((CACurrentMediaTime() - beforeDrawable) * 1000))
+            guard let drawable = takeDrawable() else {
+                // overlayDirty prevents pause. Retry with the latest projection
+                // on the next display tick, including after a nil acquisition.
+                prefetchDrawable()
+                return
             }
-            #endif
-            RailSignpost.map.end("map.drawable", acquisition)
-            guard let drawable = nextDrawable else { return }
             // A drawable from before a resize would scale trip positions
             // against a different viewport than the underlying map. Keep
             // overlayDirty set so even an otherwise idle map retries.
@@ -1919,8 +2244,39 @@ final class MetalRailHostView: UIView, UIGestureRecognizerDelegate {
                 commandBuffer.present(drawable)
                 submitted = true
                 commandBuffer.commit()
+                if cameraChanged || activeGestureCount > 0 || animating || renderer.isZoomTransitionActive {
+                    prefetchDrawable()
+                }
                 #if DEBUG
-                if measureLabels { submittedLabels = (encodeCamera, placed.stations, drawNetwork) }
+                if measuredStart != nil {
+                    let submissionTime = CACurrentMediaTime()
+                    maximumSubmissionGapMs = max(maximumSubmissionGapMs, (submissionTime - lastSubmissionTime) * 1000)
+                    lastSubmissionTime = submissionTime
+                    gestureSubmissions += 1
+                }
+                // Back pressure can carry the final changed camera past lift.
+                if let pendingCameraSince {
+                    maximumCameraWaitMs = max(maximumCameraWaitMs, (CACurrentMediaTime() - pendingCameraSince) * 1000)
+                    self.pendingCameraSince = nil
+                }
+                if measureLabels {
+                    submittedLabels = (encodeCamera, placed.stations, drawNetwork)
+                    if drawNetwork {
+                        networkSubmissions += 1
+                        if let networkEnabledAt, firstNetworkMs == nil, styleFrame?.drawItems.isEmpty == false {
+                            firstNetworkMs = Int((CACurrentMediaTime() - networkEnabledAt) * 1000)
+                        }
+                    }
+                    if measureBackbones {
+                        if drawNetwork, let styleFrame {
+                            submittedLines = networkLineCounts(styleFrame)
+                        } else {
+                            submittedLines = (0, 0)
+                        }
+                    }
+                    submittedNetwork = drawNetwork
+                        ? (styleFrame?.drawItems.count ?? 0, styleFrame?.tiles.count ?? 0) : (0, 0)
+                }
                 #endif
                 // Include the final unblended frame even after the camera stops.
                 overlayDirty = renderer.isZoomTransitionActive

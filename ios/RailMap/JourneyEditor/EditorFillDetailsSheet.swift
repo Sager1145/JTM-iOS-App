@@ -13,7 +13,7 @@ struct EditorFillDetailsSheet: View, JourneyEditorLabelling {
     @State private var showsSuggestions = false
 
     var body: some View {
-        Form {
+        RailMenuForm {
             if model.region == .jp {
                 Section {
                     TextField(text("serviceName", fallback: "Service name"), text: (model.serviceBinding).railTraced("TextField"))

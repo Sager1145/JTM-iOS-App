@@ -140,7 +140,7 @@ struct StopEditorView: View {
     }
 
     var body: some View {
-        Form {
+        RailMenuForm {
             Section(localization.text("ios.editor.station")) {
                 if stop.routeEditing?.generatedBy != nil {
                     VStack(alignment: .leading, spacing: RailSpacing.s8) {

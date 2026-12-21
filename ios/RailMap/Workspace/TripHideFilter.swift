@@ -29,15 +29,46 @@ enum MapTripCap {
         _ items: [Item], id: (Item) -> String, selectedID: String?, dates: [String: String]
     ) -> [Item] {
         guard items.count > limit else { return items }
-        let ranked = items.enumerated().sorted { a, b in
-            let aSelected = id(a.element) == selectedID, bSelected = id(b.element) == selectedID
-            if aSelected != bSelected { return aSelected }
-            let aDate = dates[id(a.element)] ?? "", bDate = dates[id(b.element)] ?? ""
-            if aDate != bDate { return aDate > bDate }
-            return a.offset < b.offset
+        return Ranking(items, id: id, dates: dates).capped(selectedID: selectedID)
+    }
+
+    /// Eligibility and recency stay fixed while the reader changes the
+    /// highlighted trip. Sort offsets once, keeping Train copies out of the
+    /// comparator. A promoted ride never affects the next selection.
+    struct Ranking<Item> {
+        private let items: [Item]
+        private let ids: [String]
+        private let ranked: [Int]
+        private let offsets: [String: [Int]]
+        private let baseline: [Item]
+        private let included: Set<Int>
+
+        init(_ items: [Item], id: (Item) -> String, dates: [String: String]) {
+            self.items = items
+            let ids = items.map(id)
+            self.ids = ids
+            let keys = ids.map { dates[$0] ?? "" }
+            let ranked = items.indices.sorted {
+                keys[$0] == keys[$1] ? $0 < $1 : keys[$0] > keys[$1]
+            }
+            self.ranked = ranked
+            offsets = Dictionary(grouping: ranked) { ids[$0] }
+            included = Set(ranked.prefix(limit))
+            baseline = ranked.prefix(limit).sorted().map { items[$0] }
         }
-        // Keep the original drawing order among the survivors.
-        return ranked.prefix(limit).sorted { $0.offset < $1.offset }.map(\.element)
+
+        func contains(_ id: String) -> Bool { offsets[id] != nil }
+
+        func capped(selectedID: String?) -> [Item] {
+            guard let selectedID, let promoted = offsets[selectedID],
+                  !promoted.allSatisfy(included.contains) else { return baseline }
+            var keep = Array(promoted.prefix(limit))
+            for index in ranked {
+                if keep.count == limit { break }
+                if ids[index] != selectedID { keep.append(index) }
+            }
+            return keep.sorted().map { items[$0] }
+        }
     }
 }
 

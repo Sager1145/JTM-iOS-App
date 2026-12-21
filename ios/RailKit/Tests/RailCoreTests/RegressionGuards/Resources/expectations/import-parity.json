@@ -11,7 +11,7 @@
 
     },
     "inputs" : {
-      "app/data/train-store.json" : "7b49846a43523fed13db600958ed730c749c12e02977dc29e0d57d28aff06f14",
+      "app/data/train-store.json" : "5a4441804addb2bae5e7978473d2524bb0ebcf397ef5ce7b765ed4f4e21ee602",
       "port-fixtures/import.json" : "f92b064c2563dd688e16bd81756202f9202510ff60d4891a884040154e32ebb1"
     },
     "regenerate" : "JTM_REGENERATE_EXPECTATIONS=1 swift test --package-path ios/RailKit --filter ImportParityTests"

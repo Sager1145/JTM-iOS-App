@@ -27,7 +27,8 @@ final class JourneyTranslationUITests: XCTestCase {
         app.buttons["utilityCloseButton"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("Haruka 38"))
-        XCTAssertTrue(row.label.contains("(特急 はるか38号"), row.label)
+        // The card exposes the service and original title as separate fields.
+        XCTAssertTrue(row.label.contains("特急") && row.label.contains("はるか38号"), row.label)
 
         app.terminate()
         UITestLaunchSupport.launch(app)
@@ -69,7 +70,7 @@ final class JourneyTranslationUITests: XCTestCase {
             XCTFail("The Settings Form must be visible before revealing its translation switch.")
             return toggle
         }
-        XCTAssertTrue(revealTranslationSwitch(toggle, in: form, app: app, maximumDrags: 4),
+        XCTAssertTrue(revealFormElement(toggle, in: form, app: app, maximumDrags: 4),
                       "The translation switch must be reachable in the actual Settings Form.")
         // The identified SwiftUI Toggle spans its label and native thumb.
         // Its center is an empty gap on the recorded phone layout.
@@ -93,8 +94,8 @@ final class JourneyTranslationUITests: XCTestCase {
         XCTAssertEqual(app.switches["showJourneyTranslations"].value as? String, expected)
     }
 
-    private func revealTranslationSwitch(_ target: XCUIElement, in form: XCUIElement, app: XCUIApplication,
-                        maximumDrags: Int = 8) -> Bool {
+    private func revealFormElement(_ target: XCUIElement, in form: XCUIElement, app: XCUIApplication,
+                        maximumDrags: Int = 8, searchUp: Bool = false) -> Bool {
         guard form.waitForExistence(timeout: 8) else { return false }
         for attempt in 0...maximumDrags {
             var visible = form.frame.intersection(app.frame).insetBy(dx: 0, dy: 10)
@@ -106,7 +107,10 @@ final class JourneyTranslationUITests: XCTestCase {
             if target.exists, target.isHittable, visible.contains(target.frame) { return true }
             guard attempt < maximumDrags else { return false }
             // Reveal lazy Form content with bounded scrolling, not input retries.
-            let upward = target.exists ? target.frame.maxY > visible.maxY : true
+            let upward = target.exists ? target.frame.maxY > visible.maxY : !searchUp
+            #if targetEnvironment(macCatalyst)
+            form.scroll(byDeltaX: 0, deltaY: upward ? -240 : 240)
+            #else
             let halfDistance = visible.height * 0.22
             let origin = app.coordinate(withNormalizedOffset: .zero)
             let start = origin.withOffset(CGVector(
@@ -116,6 +120,7 @@ final class JourneyTranslationUITests: XCTestCase {
                 dx: visible.midX - app.frame.minX,
                 dy: visible.midY - app.frame.minY + (upward ? -halfDistance : halfDistance)))
             start.press(forDuration: 0.05, thenDragTo: end)
+            #endif
         }
         return false
     }
@@ -123,19 +128,27 @@ final class JourneyTranslationUITests: XCTestCase {
     func testOfficialNameCanBeAppliedAndEditedWithoutChangingOriginal() {
         let app = launchOfficialNameScenario()
         openOfficialNameEditor(in: app)
+        // The stored July journey predates the Azusa English name's
+        // verified September window. Both edits are still unsaved at lookup.
+        NewTripTimetableTestSupport.setDeparture(month: "September", day: 27, year: 2026, in: app)
         let original = app.textFields["newTripNumber"]
-        XCTAssertTrue(original.waitForExistence(timeout: 45))
+        guard revealFormElement(original, in: app.collectionViews["newTripForm"], app: app) else {
+            return XCTFail("The train number must be reachable in the editor.")
+        }
         replaceOfficialNameEditorField(original, with: "あずさ1号", in: app)
-        // The free-text date field is gone (now a picker); the sample journey's own date is used.
+        expandDetails(in: app)
         let official = app.buttons["rideEditorUseOfficialEnglishName"]
-        XCTAssertTrue(revealOfficialNameEditorElement(official, in: app.collectionViews["newTripForm"], app: app))
+        XCTAssertTrue(revealFormElement(official, in: app.collectionViews["newTripForm"], app: app))
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: official)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 15), .completed)
         official.tap()
-        let english = app.otherElements["rideEditorNumberEn"].textFields.firstMatch
+        let input = app.descendants(matching: .any)["rideEditorNumberEn"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        let english = input.elementType == .textField ? input : input.textFields.firstMatch
+        XCTAssertTrue(english.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(english.value as? String, "Azusa 1")
         replaceOfficialNameEditorField(english, with: "My Azusa journey", in: app)
-        XCTAssertTrue(revealOfficialNameEditorElement(original, in: app.collectionViews["newTripForm"], app: app))
+        XCTAssertTrue(revealFormElement(original, in: app.collectionViews["newTripForm"], app: app, maximumDrags: 18, searchUp: true))
         XCTAssertEqual(original.value as? String, "あずさ1号")
         app.buttons["newTripSave"].tap()
         XCTAssertTrue(app.buttons["newTripSave"].waitForNonExistence(timeout: 15))
@@ -148,8 +161,10 @@ final class JourneyTranslationUITests: XCTestCase {
         let row = app.buttons["journeyRow-journey_A9554752F257CDA52831A6C0EED248AF"]
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         openOfficialNameEditor(in: app)
-        XCTAssertTrue(english.waitForExistence(timeout: 8))
+        expandDetails(in: app)
+        XCTAssertTrue(revealFormElement(english, in: app.collectionViews["newTripForm"], app: app))
         XCTAssertEqual(english.value as? String, "My Azusa journey")
+        XCTAssertTrue(revealFormElement(original, in: app.collectionViews["newTripForm"], app: app, maximumDrags: 18, searchUp: true))
         XCTAssertEqual(original.value as? String, "あずさ1号")
         captureOfficialNameScenario(app, name: "translation-official-name-final")
     }
@@ -165,6 +180,17 @@ final class JourneyTranslationUITests: XCTestCase {
         UITestLaunchSupport.launch(app)
         XCTAssertTrue(app.buttons["journeyRow-journey_A9554752F257CDA52831A6C0EED248AF"].waitForExistence(timeout: 30))
         return app
+    }
+
+    private func expandDetails(in app: XCUIApplication) {
+        let more = app.buttons["newTripMoreDetails"]
+        XCTAssertTrue(revealFormElement(more, in: app.collectionViews["newTripForm"], app: app,
+                                        maximumDrags: 18), app.debugDescription)
+        #if targetEnvironment(macCatalyst)
+        more.click()
+        #else
+        more.tap()
+        #endif
     }
 
     private func openOfficialNameEditor(in app: XCUIApplication) {
@@ -184,11 +210,15 @@ final class JourneyTranslationUITests: XCTestCase {
     }
 
     private func replaceOfficialNameEditorField(_ field: XCUIElement, with text: String, in app: XCUIApplication) {
-        guard revealOfficialNameEditorElement(field, in: app.collectionViews["newTripForm"], app: app) else {
+        guard revealFormElement(field, in: app.collectionViews["newTripForm"], app: app) else {
             captureOfficialNameScenario(app, name: "translation-field-not-reachable")
             XCTFail("The editor field must be visible and hittable before input.")
             return
         }
+        #if targetEnvironment(macCatalyst)
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        #else
         field.tap()
         guard app.keyboards.firstMatch.waitForExistence(timeout: 8) else {
             captureOfficialNameScenario(app, name: "translation-field-keyboard-missing")
@@ -210,39 +240,18 @@ final class JourneyTranslationUITests: XCTestCase {
                 return
             }
         }
+        #endif
         field.typeText(text)
         let exactValue = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", text), object: field)
         XCTAssertEqual(XCTWaiter.wait(for: [exactValue], timeout: 5), .completed,
                        "Input must equal the complete requested value before proceeding.")
         XCTAssertEqual(field.value as? String, text)
-    }
-
-    private func revealOfficialNameEditorElement(_ target: XCUIElement, in form: XCUIElement, app: XCUIApplication,
-                        maximumDrags: Int = 8) -> Bool {
-        guard form.waitForExistence(timeout: 8) else { return false }
-        for attempt in 0...maximumDrags {
-            var visible = form.frame.intersection(app.frame).insetBy(dx: 0, dy: 10)
-            let keyboard = app.keyboards.firstMatch
-            if keyboard.exists, keyboard.frame.minY > visible.minY {
-                visible.size.height = max(0, min(visible.maxY, keyboard.frame.minY - 10) - visible.minY)
-            }
-            guard !visible.isNull, !visible.isEmpty else { return false }
-            if target.exists, target.isHittable, visible.contains(target.frame) { return true }
-            guard attempt < maximumDrags else { return false }
-            // Reveal lazy Form content with bounded scrolling, not input retries.
-            let upward = target.exists ? target.frame.maxY > visible.maxY : true
-            let halfDistance = visible.height * 0.22
-            let origin = app.coordinate(withNormalizedOffset: .zero)
-            let start = origin.withOffset(CGVector(
-                dx: visible.midX - app.frame.minX,
-                dy: visible.midY - app.frame.minY + (upward ? halfDistance : -halfDistance)))
-            let end = origin.withOffset(CGVector(
-                dx: visible.midX - app.frame.minX,
-                dy: visible.midY - app.frame.minY + (upward ? -halfDistance : halfDistance)))
-            start.press(forDuration: 0.05, thenDragTo: end)
-        }
-        return false
+        #if !targetEnvironment(macCatalyst)
+        let done = app.buttons["newTripKeyboardDone"].firstMatch
+        if done.exists && done.isHittable { done.tap() } else { field.typeText("\n") }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        #endif
     }
 
     private func captureOfficialNameScenario(_ app: XCUIApplication, name: String) {

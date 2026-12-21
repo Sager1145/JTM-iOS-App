@@ -1,14 +1,23 @@
 import RailPresentation
 import XCTest
 
-/// The runner seeds a separately owned container with the committed two-ride fixture.
+/// Seed each scenario from the test bundle so no user database is opened.
 @MainActor
 final class RefactorReleaseMemoryUITests: XCTestCase {
-    func testTwoRealRegionsCompleteRoutesAndStatistics() {
-        continueAfterFailure = false
+    private func launchFixture(_ regions: String) throws -> XCUIApplication {
+        let bundle = Bundle(for: RefactorReleaseMemoryUITests.self)
+        let url = try XCTUnwrap(bundle.url(forResource: "release-route-memory-\(regions)-regions",
+                                           withExtension: "json"))
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        UITestLaunchSupport.launch(app, storage: .existingContainer)
+        app.uiTestLaunch[.storeBase64] = try Data(contentsOf: url).base64EncodedString()
+        UITestLaunchSupport.launch(app)
+        return app
+    }
+
+    func testTwoRealRegionsCompleteRoutesAndStatistics() throws {
+        continueAfterFailure = false
+        let app = try launchFixture("two")
         let map = app.descendants(matching: .any)["railwayMap"]
         XCTAssertTrue(map.waitForExistence(timeout: 60), app.debugDescription)
         XCTAssertEqual(map.label, "Map")
@@ -50,11 +59,9 @@ final class RefactorReleaseMemoryUITests: XCTestCase {
         XCTAssertTrue((region.value as? String ?? "").hasPrefix("All regions"), region.value as? String ?? "nil")
     }
 
-    func testFourRealRegionsCompleteRoutesAndStatistics() {
+    func testFourRealRegionsCompleteRoutesAndStatistics() throws {
         continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        UITestLaunchSupport.launch(app, storage: .existingContainer)
+        let app = try launchFixture("four")
         let map = app.descendants(matching: .any)["railwayMap"]
         XCTAssertTrue(map.waitForExistence(timeout: 60), app.debugDescription)
         XCTAssertEqual(map.label, "Map")
@@ -101,27 +108,39 @@ final class RefactorReleaseMemoryUITests: XCTestCase {
         let row = revealRideRow(id, in: app)
         XCTAssertTrue(row.exists && row.isHittable,
                       "Missing real fixture ride \(id): \(app.debugDescription)")
-        // Capture the visible tab bar before the journey menu can hide its
-        // accessibility node while still covering the lower scroll region.
-        let tabBar = app.tabBars.firstMatch
-        XCTAssertTrue(tabBar.exists, app.debugDescription)
-        let tabBarFrame = tabBar.frame
         row.tap()
         let selected = app.descendants(matching: .any)["selectedJourney-\(id)"].firstMatch
         XCTAssertTrue(selected.waitForExistence(timeout: 15), app.debugDescription)
-        // The selected journey menu embeds production RideDetailContent. Its
-        // always-present route-state header uses ios.route.resolved, whose
-        // committed English wording is "Route generated".
-        let resolved = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@", "Route generated")).firstMatch
+        // The compact card can consume drags to change height. Inspect the
+        // selected trip's full, independently scrollable details on mobile.
+        #if !targetEnvironment(macCatalyst)
+        JourneyMenuTestSupport.openDetails(in: app)
+        let scroll = app.scrollViews["rideDetailScrollView"].firstMatch
+        #else
         let scroll = app.scrollViews.firstMatch
+        #endif
+        let resolved = scroll.staticTexts.matching(
+            NSPredicate(format: "label == %@", "Route generated")).firstMatch
         XCTAssertTrue(scroll.waitForExistence(timeout: 15), app.debugDescription)
-        for _ in 0..<50 {
+        // The underlying card can expose another label with the same text.
+        // Scroll the active detail, reversing if inertia carried it past the title.
+        for _ in 0..<20 {
             if resolved.exists && resolved.isHittable { break }
-            guard dragDetailUp(scroll, above: tabBarFrame, in: app) else { break }
+            let reverse = resolved.exists && resolved.frame.midY < scroll.frame.midY
+            if reverse {
+                scroll.swipeDown(velocity: .slow)
+            } else {
+                scroll.swipeUp(velocity: .slow)
+            }
         }
         XCTAssertTrue(resolved.exists && resolved.isHittable,
                       "Real ride \(id) must report physical resolution in its public detail: \(app.debugDescription)")
+        #if !targetEnvironment(macCatalyst)
+        let close = app.buttons["rideDetailClose"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+        #endif
         let back = app.descendants(matching: .any)["journeyBackToList"].firstMatch
         XCTAssertTrue(back.exists && back.isHittable, app.debugDescription)
         back.tap()
@@ -188,11 +207,9 @@ final class RefactorReleaseMemoryUITests: XCTestCase {
         return true
     }
 
-    func testFourRegionStatisticsReachesReady() {
+    func testFourRegionStatisticsReachesReady() throws {
         continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        UITestLaunchSupport.launch(app, storage: .existingContainer)
+        let app = try launchFixture("four")
         let stats = app.tabBars.buttons["Stats"]
         XCTAssertTrue(stats.waitForExistence(timeout: 60), app.debugDescription)
         stats.tap()

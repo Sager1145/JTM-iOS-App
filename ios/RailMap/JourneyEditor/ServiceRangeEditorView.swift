@@ -68,7 +68,7 @@ struct ServiceRangeEditorView: View {
     }
 
     var body: some View {
-        Form {
+        RailMenuForm {
             Section(localization.text("ios.editor.endpoints")) {
                 if !usesRecordedRange, let leg {
                     LabeledContent(localization.text("ios.editor.fromStation"),

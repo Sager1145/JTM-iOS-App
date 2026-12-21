@@ -68,7 +68,7 @@ final class StatisticsCalendarUITests: XCTestCase {
         XCTAssertFalse(december.isSelected)
         XCTAssertEqual(element("statisticsCalendarSelection", in: app).label, "2026-01-01")
 
-        let mode = app.segmentedControls["statisticsClassification"]
+        let mode = app.descendants(matching: .any)["statisticsClassification"].firstMatch
         let byGroup = mode.buttons.element(boundBy: 1)
         let byDate = mode.buttons.element(boundBy: 0)
         byGroup.tap()

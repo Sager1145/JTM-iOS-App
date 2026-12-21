@@ -3,6 +3,18 @@ import XCTest
 
 @MainActor
 final class JourneyCompletionUITests: XCTestCase {
+    private func openCompletion(in app: XCUIApplication) {
+        let fill = app.buttons["newTripFillDetails"].firstMatch
+        XCTAssertTrue(fill.waitForExistence(timeout: 30))
+        fill.tap()
+        let form = app.descendants(matching: .any)["newTripFillDetailsForm"].firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 10))
+        let completion = app.buttons["rideEditorAICompletion"]
+        XCTAssertTrue(reveal(completion, in: form, app: app, scrolling: .up))
+        XCTAssertTrue(completion.isEnabled)
+        tapVisible(completion, in: form, app: app)
+    }
+
     func testInvalidReplyCannotApplyAndEmptyReplyIsANoOp() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -20,15 +32,7 @@ final class JourneyCompletionUITests: XCTestCase {
             ],
         ])
 
-        let completion = app.buttons["rideEditorAICompletion"]
-        // The sheet also accepts raw text imports, so it is reachable before
-        // the draft is eligible for an AI request. The Form creates this row
-        // lazily, so reveal it before checking reachability.
-        let editorForm = app.descendants(matching: .any)["newTripForm"].firstMatch
-        XCTAssertTrue(editorForm.waitForExistence(timeout: 30))
-        XCTAssertTrue(reveal(completion, in: editorForm, app: app, scrolling: .up))
-        XCTAssertTrue(completion.isEnabled)
-        tapVisible(completion, in: editorForm, app: app)
+        openCompletion(in: app)
         XCTAssertTrue(app.buttons["aiSubscriptionSignIn"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["aiSubscriptionComplete"].exists)
 
@@ -94,9 +98,7 @@ final class JourneyCompletionUITests: XCTestCase {
         edit.tap()
         let editor = app.descendants(matching: .any)["newTripForm"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        let completion = app.buttons["rideEditorAICompletion"]
-        XCTAssertTrue(reveal(completion, in: editor, app: app, scrolling: .up))
-        tapVisible(completion, in: editor, app: app)
+        openCompletion(in: app)
         let form = app.descendants(matching: .any)["aiCompletionForm"].firstMatch
         XCTAssertTrue(form.waitForExistence(timeout: 10))
         let response = app.textViews["aiCompletionResponse"]
@@ -108,6 +110,10 @@ final class JourneyCompletionUITests: XCTestCase {
         let preview = app.buttons["aiCompletionPreview"]
         XCTAssertTrue(reveal(preview, in: form, app: app, scrolling: .up))
         tapVisible(preview, in: form, app: app)
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5),
+                      "Preview must release the reply keyboard before review.")
+        #endif
         let first = app.staticTexts.matching(NSPredicate(
             format: "label BEGINSWITH %@", "Station 1:")).firstMatch
         let second = app.staticTexts.matching(NSPredicate(
@@ -128,13 +134,24 @@ final class JourneyCompletionUITests: XCTestCase {
         let apply = app.buttons["aiCompletionApply"]
         XCTAssertTrue(reveal(apply, in: form, app: app, scrolling: .up))
         XCTAssertTrue(apply.isEnabled)
-        tapVisible(apply, in: form, app: app)
+        XCTAssertTrue(apply.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        #if targetEnvironment(macCatalyst)
+        apply.click()
+        #else
+        apply.tap()
+        #endif
         XCTAssertTrue(form.waitForNonExistence(timeout: 10))
+        // Apply pops both pushed views back to Quick fill at the top of
+        // the editor. The inserted stop is below Schedule, Service and Route.
+        XCTAssertTrue(app.buttons["newTripFillDetailsDone"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
         let stop = app.buttons["rideEditorStop-1"]
-        XCTAssertTrue(reveal(stop, in: editor, app: app, scrolling: .down))
+        XCTAssertTrue(reveal(stop, in: editor, app: app, scrolling: .up), app.debugDescription)
         XCTAssertTrue(stop.label.contains("Review stop A"))
         tapVisible(stop, in: editor, app: app)
-        let name = app.otherElements["rideEditorStopName"].textFields.firstMatch
+        let field = app.descendants(matching: .any)["rideEditorStopName"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+        let name = field.elementType == .textField ? field : field.textFields.firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(name.value as? String, "Review stop A")
     }
@@ -207,11 +224,13 @@ final class JourneyCompletionUITests: XCTestCase {
         // completion section. Cover that form with larger controlled drags.
         let distance = visibleForm.height * (form.identifier == "newTripForm" ? 0.55 : 0.18)
         let upward = direction == .up
+        // A center drag can scroll the response text editor instead of its Form.
+        let gutter = visibleForm.minX + 8
         let startPoint = CGPoint(
-            x: visibleForm.midX,
+            x: gutter,
             y: visibleForm.midY + (upward ? distance / 2 : -distance / 2))
         let endPoint = CGPoint(
-            x: visibleForm.midX,
+            x: gutter,
             y: visibleForm.midY + (upward ? -distance / 2 : distance / 2))
         let formFrame = form.frame
         let origin = form.coordinate(withNormalizedOffset: .zero)

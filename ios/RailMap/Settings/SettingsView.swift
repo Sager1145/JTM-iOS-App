@@ -47,7 +47,7 @@ struct SettingsView: View {
         // how names are written and which map they see. Fine-tuning (nine
         // sliders) and troubleshooting read-outs are one level deeper, so the
         // common path is not buried under them. See docs/maintenance/ui-reorganization.md.
-        Form {
+        RailMenuForm {
             generalSection
             journeyNameSection
             stationNameSection
@@ -76,7 +76,7 @@ struct SettingsView: View {
     private var moreSection: some View {
         Section {
             NavigationLink {
-                Form {
+                RailMenuForm {
                     rideLineSection
                     stationMarkerSection
                     selectionSection
@@ -98,7 +98,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         Section {
             NavigationLink {
-                Form {
+                RailMenuForm {
                     LabeledContent(
                         localization.text("ios.version", fallback: "Version"),
                         value: Self.versionText)

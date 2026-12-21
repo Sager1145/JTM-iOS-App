@@ -46,6 +46,8 @@ extension RailMapView.Surface {
         weak var mapView: MKMapView?
         var controller: RailMapController?
         var onSelectRide: ([String]) -> Void = { _ in }
+        var onSelectStation: (StationCard) -> Void = { _ in }
+        private var stationLookup: Task<Void, Never>?
         var localization: AppLocalization?
 
         weak var tapRecognizer: UITapGestureRecognizer?
@@ -84,7 +86,18 @@ extension RailMapView.Surface {
 #if DEBUG
         private let diagnostics = MapRenderDiagnostics()
         func attachDiagnosticsStatus(_ status: UILabel) { diagnostics.status = status }
-        func stressSelectionReadiness() -> String { "" }
+        func stressSelectionReadiness() -> String {
+            guard let host = mapView?.superview as? MetalRailHostView else { return "" }
+            // Check both the coordinator request and the mesh that actually landed.
+            // A change of date can leave the train ID unchanged.
+            let ready = preparingInputs == nil && !wasLoadingTrips && host.tripsSettled
+            let inventory = lastInventory.flatMap { host.hasInventory($0) ? $0.count : nil } ?? -1
+            let selected = selectedTrainID ?? ""
+            let compiled = selectedTrainID.flatMap { host.tripMapRect(for: $0) } != nil
+            return ";inventoryCount:\(inventory);preparedRides:\(tripPackInputs.count);inputsReady:\(ready ? 1 : 0)"
+                + ";submittedSelection:\(selected);submittedDate:\(selectedDate);selectedCompiled:\(compiled ? 1 : 0)"
+                + host.stressMeshStatus
+        }
 #endif
 
         private var isManipulating: Bool {
@@ -112,6 +125,7 @@ extension RailMapView.Surface {
         }
 
         func tearDown(_ dismantledMapView: MKMapView) {
+            stationLookup?.cancel()
             preparingInputs?.cancel()
             preparingInputs = nil
             if let memoryWarningObserver {
@@ -592,6 +606,7 @@ extension RailMapView.Surface {
         func answerTap(
             at point: CGPoint, on mapView: MKMapView, tapCount: Int = 1
         ) -> (answer: MapTapAnswer, hits: MapTapHits) {
+            stationLookup?.cancel()
             bankedClear = false
             annotationUnderTap = nil
             guard controller?.tripNotePickTrainID == nil
@@ -621,7 +636,24 @@ extension RailMapView.Surface {
                 onSelectRide(ids)
             case .clearWhenSettled:
                 bankedClear = true
-            case .ignore, .stationCard, .station, .lineCard, .lineChooser:
+            case .station, .stationCard:
+                guard let station = measured.station else { break }
+                touchClaimed = true
+                stationLookup = Task { [weak self, weak mapView] in
+                    guard let card = await station.card(), !Task.isCancelled,
+                          let self, let mapView, self.mapView === mapView,
+                          let host = mapView.superview as? MetalRailHostView,
+                          host.hitTestStation(at: point)?.id == station.id else { return }
+                    var localized = card
+                    if let localization {
+                        localized.displayName = localization.stationName(
+                            card.rawName, code: card.id, region: card.region)
+                        localized.readings = localization.nameReadingsTyped(
+                            card.rawName, code: card.id, region: card.region).map(\.text)
+                    }
+                    onSelectStation(localized)
+                }
+            case .ignore, .lineCard, .lineChooser:
                 break
             }
             return (answer, measured.hits)
@@ -639,6 +671,7 @@ extension RailMapView.Surface {
         }
 
         func answerDoubleTap(at point: CGPoint, on mapView: MKMapView) {
+            stationLookup?.cancel()
             RailTrace.mark("map.doubleTap")
             bankedClear = false
             if layers.routes, controller?.tripNotePickTrainID == nil {
@@ -654,7 +687,7 @@ extension RailMapView.Surface {
 
         private func measureTap(
             at point: CGPoint, on mapView: MKMapView, tapCount: Int
-        ) -> (hits: MapTapHits, annotation: (any MKAnnotation)?) {
+        ) -> (hits: MapTapHits, annotation: (any MKAnnotation)?, station: MetalRailHostView.StationHit?) {
             var hits = MapTapHits(tapCount: tapCount)
             var hitAnnotation: (any MKAnnotation)?
             var view = mapView.hitTest(point, with: nil)
@@ -670,7 +703,16 @@ extension RailMapView.Surface {
                let host = mapView.superview as? MetalRailHostView {
                 hits.tripIDsInReach = host.hitTestTrips(at: point).map(\.id)
             }
-            return (hits, hitAnnotation)
+            var station: MetalRailHostView.StationHit?
+            if tapCount == 1, !hits.annotationViewUnderFinger,
+               hits.tripIDsInReach.isEmpty || controller?.onDraftPin != nil,
+               let host = mapView.superview as? MetalRailHostView {
+                station = host.hitTestStation(at: point)
+                // Draft rail strokes are previews, not saved trip targets.
+                if station != nil, controller?.onDraftPin != nil { hits.tripIDsInReach = [] }
+                hits.stationAnnotationInReach = station != nil
+            }
+            return (hits, hitAnnotation, station)
         }
 
 #if DEBUG
@@ -697,6 +739,7 @@ extension RailMapView.Surface {
         @objc func handleManipulation(_ recognizer: UIGestureRecognizer) {
             switch recognizer.state {
             case .began:
+                stationLookup?.cancel()
                 bankedClear = false
 #if DEBUG
                 diagnostics.gestureBegan()

@@ -32,7 +32,7 @@ final class TripPerformanceUITests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
     }
 
     // MARK: 1. Cold load
@@ -151,30 +151,36 @@ final class TripPerformanceUITests: XCTestCase {
 
     // MARK: 5. Focus a trip
 
-    /// Locate route on a selected trip until the camera has settled; then the
-    /// same on another trip; then again on the same trip after the camera was
-    /// moved away. Auto-focus on selection is off so Locate is the only fit.
-    func testPerf05FocusTrip() {
+    // XCTest's memory metric can harvest only one interval per iteration.
+    // Keep setup and prior camera moves outside each measured Locate.
+    func testPerf05FocusTrip() { measureFocus(.first) }
+    func testPerf05RefocusOtherTrip() { measureFocus(.other) }
+    func testPerf05RefocusSameTrip() { measureFocus(.same) }
+
+    private enum Focus: String {
+        case first = "focusFirst", other = "refocusOther", same = "refocusSame"
+    }
+
+    private func measureFocus(_ scenario: Focus) {
         let app = seededApp(autoFocus: false)
         defer { app.terminate() }
         let options = XCTMeasureOptions()
         options.iterationCount = 3
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         measure(metrics: metrics(app, [("map", "map.selection"), ("map", "map.rebuild")]), options: options) {
-            returnToList(app)
-            XCTAssertTrue(tripRow(0, in: app).waitForExistence(timeout: 30))
-            tripRow(0, in: app).tap()
-            XCTAssertTrue(selectedCard(in: app).waitForExistence(timeout: 30))
-            focusAndSettle(app, name: "focusFirst")
-
-            returnToList(app)
-            XCTAssertTrue(tripRow(1, in: app).waitForExistence(timeout: 30))
-            tripRow(1, in: app).tap()
-            XCTAssertTrue(selectedCard(in: app).waitForExistence(timeout: 30))
-            focusAndSettle(app, name: "refocusOther")
-
-            nudgeCamera(app)
-            focusAndSettle(app, name: "refocusSame")
+            selectFirstTrip(app)
+            if scenario != .first {
+                focusAndSettle(app)
+                returnToList(app)
+                XCTAssertTrue(tripRow(1, in: app).waitForExistence(timeout: 30))
+                tripRow(1, in: app).tap()
+                XCTAssertTrue(selectedCard(in: app).waitForExistence(timeout: 30))
+                if scenario == .same {
+                    focusAndSettle(app)
+                    nudgeCamera(app)
+                }
+            }
+            focusAndSettle(app, measuring: scenario)
         }
     }
 
@@ -229,9 +235,16 @@ final class TripPerformanceUITests: XCTestCase {
             XCTAssertTrue(waitUntilSavable(app), "Swapped route never became savable.")
             replan.report("editReplan")
             let save = Stopwatch()
-            app.buttons["newTripSave"].tap()
-            XCTAssertTrue(app.buttons["newTripSave"].waitForNonExistence(timeout: 60), "Editor did not close.")
-            wait(timeout: 60) { renderField("rebuilds", app) > rebuildsBefore }
+            let saveButton = app.buttons["newTripSave"]
+            saveButton.tap()
+            // Reversing a saved route can drop recorded intermediate stops.
+            // Confirm only in this isolated fixture and include it in the timing.
+            let removal = app.buttons["newTripRemoveStops"]
+            XCTAssertTrue(wait(timeout: 60) { !saveButton.exists || (removal.exists && removal.isHittable) },
+                          "Editor neither closed nor offered stop removal. \(app.debugDescription)")
+            if removal.exists { removal.tap() }
+            XCTAssertTrue(saveButton.waitForNonExistence(timeout: 60), "Editor did not close. \(app.debugDescription)")
+            XCTAssertTrue(wait(timeout: 60) { renderField("rebuilds", app) > rebuildsBefore })
             stopMeasuring()
             save.report("editSaveToMap")
             total.report("editTotal")
@@ -246,6 +259,9 @@ final class TripPerformanceUITests: XCTestCase {
     /// stations are auto-filled. Each iteration relaunches the persisted store
     /// with the new-trip sheet open, then saves and waits for the trip to draw.
     func testPerf08aAddTripPassThroughAutoFill() {
+        // XCTest runs a warm-up and three complete editor launches. Allow
+        // time for all four, keeping the per-action timeouts and measurements.
+        executionTimeAllowance = 480
         let storage = seedStore()
         let app = XCUIApplication()
         let options = XCTMeasureOptions()
@@ -255,19 +271,23 @@ final class TripPerformanceUITests: XCTestCase {
             ("map", "map.rebuild"), ("data", "route.cacheRead"),
         ]), options: options) {
             let baseline = launchNewTrip(app, storage: storage)
-            pickStation(field: "newTripOrigin", query: "東横", code: "003922", lineID: nil, in: app)
+            pickStation(field: "newTripOrigin", query: "渋谷", code: "003922",
+                        lineID: "jp-東急電鉄-東横線", in: app)
             let route = Stopwatch()
             startMeasuring()
-            pickStation(field: "newTripDestination", query: "みなとみらい", code: "004704", lineID: nil, in: app)
-            let live = waitUntilSavable(app) || app.buttons["newTripCorridor-0"].waitForExistence(timeout: 60)
-            XCTAssertTrue(live, "Route never showed live.")
+            pickStation(field: "newTripDestination", query: "元町・中華街", code: "004704",
+                        lineID: "jp-横浜高速鉄道-みなとみらい21線", allNetworks: true, in: app)
+            openRoutes(app)
+            let first = app.buttons["newTripCorridor-0"]
+            XCTAssertTrue(EditorUITestSupport.reveal(first, in: app, unmountedRowIsAbove: false),
+                          "Route never showed live.")
             route.report("addTripRouteLive")
             let passes = app.buttons["newTripPassStations"]
             if !passes.exists, app.buttons["newTripCorridor-0"].exists { app.buttons["newTripCorridor-0"].tap() }
             let filled = EditorUITestSupport.reveal(passes, in: app, unmountedRowIsAbove: false)
             route.report("addTripPassThroughFilled")
             XCTAssertTrue(filled, "Pass-through stations were not auto-filled.")
-            XCTAssertTrue(waitUntilSavable(app))
+            proceedToReview(app)
             let save = Stopwatch()
             app.buttons["newTripSave"].tap()
             XCTAssertTrue(app.buttons["newTripSave"].waitForNonExistence(timeout: 60))
@@ -282,6 +302,9 @@ final class TripPerformanceUITests: XCTestCase {
     /// both routes show, choose the second route to enable Save, then Save
     /// until the new trip is drawn. Same relaunch-per-iteration scheme as 8a.
     func testPerf08bAddTripResolveMultiRoute() {
+        // XCTest runs a warm-up and three complete editor launches. Allow
+        // time for all four, keeping the per-action timeouts and measurements.
+        executionTimeAllowance = 480
         let storage = seedStore()
         let app = XCUIApplication()
         let loop = "jp-西日本旅客鉄道-大阪環状線"
@@ -296,15 +319,15 @@ final class TripPerformanceUITests: XCTestCase {
             let route = Stopwatch()
             startMeasuring()
             pickStation(field: "newTripDestination", query: "天王寺", code: "007439", lineID: loop, in: app)
+            openRoutes(app)
             let second = app.buttons["newTripCorridor-1"]
             XCTAssertTrue(EditorUITestSupport.reveal(second, in: app, unmountedRowIsAbove: false),
                           "The pair did not produce two routes. \(app.debugDescription)")
             route.report("addTripMultiRouteLive")
             let resolve = Stopwatch()
             second.tap()
+            proceedToReview(app)
             let save = app.buttons["newTripSave"]
-            let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: save)
-            wait(for: [enabled], timeout: 30)
             resolve.report("addTripResolveRoute")
             let saving = Stopwatch()
             save.tap()
@@ -332,18 +355,24 @@ final class TripPerformanceUITests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 30))
             let id = row.identifier
             let before = inventory(app)
+            XCTAssertNotNil(before)
+            #if targetEnvironment(macCatalyst)
+            row.rightClick()
+            #else
             row.swipeLeft()
+            #endif
             let swipeDelete = app.buttons.matching(NSPredicate(format: "label == 'Delete'")).firstMatch
             XCTAssertTrue(swipeDelete.waitForExistence(timeout: 8), "Swipe action Delete not shown.")
             swipeDelete.tap()
-            let confirm = app.buttons.matching(NSPredicate(format: "label == 'Delete'")).firstMatch
+            // The swipe action and confirmation share a label during dismissal.
+            let confirm = app.buttons["journeyDeleteConfirm"].firstMatch
             XCTAssertTrue(confirm.waitForExistence(timeout: 8), "Delete confirmation not shown.")
             let watch = Stopwatch()
             startMeasuring()
             confirm.tap()
             XCTAssertTrue(any(id, in: app).waitForNonExistence(timeout: 60), "Deleted trip is still listed.")
             if let before {
-                wait(timeout: 60) { (inventory(app)?.registered ?? before.registered) < before.registered }
+                XCTAssertTrue(wait(timeout: 60) { inventory(app)?.registered == before.registered - 1 })
             }
             stopMeasuring()
             watch.report("deleteTrip")
@@ -440,6 +469,7 @@ final class TripPerformanceUITests: XCTestCase {
         app.uiTestLaunch[.storageId] = storage
         app.uiTestLaunch[.sample] = sample
         app.uiTestLaunch[.tab] = tab
+        app.uiTestLaunch[.statsRegion] = "all"
         app.uiTestLaunch[.stage] = "expanded"
         app.uiTestLaunch[.journeyInventory] = "1"
         app.uiTestLaunch[.gestureTarget] = "1"
@@ -478,7 +508,7 @@ final class TripPerformanceUITests: XCTestCase {
             key.sample.rawValue: "",
             key.journeyInventory.rawValue: "1",
         ])
-        XCTAssertTrue(app.buttons["newTripSave"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["newTripNext"].waitForExistence(timeout: 60))
         // The inventory lives on the map behind the sheet: use it when it is exposed.
         if app.staticTexts["journeyLoadInventory"].waitForExistence(timeout: 30) {
             return waitForLoad(app, timeout: 300)
@@ -531,7 +561,7 @@ final class TripPerformanceUITests: XCTestCase {
             return now.registered > baseline.registered && now.phase == "loaded"
                 && now.drawable > baseline.drawable
         }
-        if !drawn { note("saved trip not reported drawn: \(app.staticTexts["journeyLoadInventory"].label)") }
+        XCTAssertTrue(drawn, "Saved trip not reported drawn: \(app.staticTexts["journeyLoadInventory"].label)")
     }
 
     private func renderField(_ key: String, _ app: XCUIApplication) -> Double {
@@ -601,7 +631,8 @@ final class TripPerformanceUITests: XCTestCase {
         guard app.buttons["newTripCancel"].waitForExistence(timeout: 60) else { return false }
         let saved = any("newTripSavedRoute", in: app)
         let stop = any("rideEditorStop-0", in: app)
-        return wait(timeout: 60) { saved.exists || stop.exists }
+        return EditorUITestSupport.reveal(saved, in: app, unmountedRowIsAbove: false)
+            || EditorUITestSupport.reveal(stop, in: app, unmountedRowIsAbove: false)
     }
 
     private func cancelEditor(_ app: XCUIApplication) {
@@ -609,6 +640,29 @@ final class TripPerformanceUITests: XCTestCase {
         if cancel.exists { cancel.tap() }
         _ = cancel.waitForNonExistence(timeout: 15)
         returnToList(app)
+    }
+
+    private func openRoutes(_ app: XCUIApplication) {
+        NewTripTimetableTestSupport.completeBasics(in: app)
+        let next = app.buttons["newTripNext"]
+        XCTAssertTrue(wait(timeout: 15) { next.exists && next.isEnabled })
+        next.tap()
+        let route = app.buttons["newTripStep-1"]
+        XCTAssertTrue(wait(timeout: 10) { route.exists && route.isSelected })
+        let find = app.buttons["newTripFindRoutes"]
+        if find.waitForExistence(timeout: 5) {
+            XCTAssertTrue(EditorUITestSupport.reveal(find, in: app, unmountedRowIsAbove: false))
+            XCTAssertTrue(wait(timeout: 20) { find.isEnabled })
+            find.tap()
+        }
+    }
+
+    private func proceedToReview(_ app: XCUIApplication) {
+        let next = app.buttons["newTripNext"]
+        XCTAssertTrue(wait(timeout: 30) { next.exists && next.isEnabled })
+        next.tap()
+        let save = app.buttons["newTripSave"]
+        XCTAssertTrue(wait(timeout: 30) { save.exists && save.isEnabled })
     }
 
     /// Save becomes enabled; a single corridor choice is taken when it blocks Save.
@@ -624,17 +678,21 @@ final class TripPerformanceUITests: XCTestCase {
 
     // MARK: - Focus
 
-    private func focusAndSettle(_ app: XCUIApplication, name: String) {
+    private func focusAndSettle(_ app: XCUIApplication, measuring scenario: Focus? = nil) {
         let action = app.buttons["journeyPrimaryAction"].firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 15), "journeyPrimaryAction (Locate route) not shown.")
-        let before = renderField("focusRevision", app)
+        let before = renderField("cameraIntent", app)
+        XCTAssertGreaterThanOrEqual(before, 0)
         let watch = Stopwatch()
-        startMeasuring()
+        if scenario != nil { startMeasuring() }
         action.tap()
-        _ = wait(timeout: 20) { renderField("focusRevision", app) > before }
+        let focused = wait(timeout: 20) { renderField("cameraIntent", app) > before }
         waitCameraSettled(app)
-        stopMeasuring()
-        watch.report(name)
+        if let scenario {
+            stopMeasuring()
+            watch.report(scenario.rawValue)
+        }
+        XCTAssertTrue(focused, "Locate never published a camera intent.")
     }
 
     /// The camera has not moved between two reads 0.4 s apart.
@@ -643,11 +701,11 @@ final class TripPerformanceUITests: XCTestCase {
             ["centerLat", "centerLon", "distance"].map { renderField($0, app) }
         }
         var previous = camera()
-        _ = wait(timeout: 30, poll: 0.4) {
+        XCTAssertTrue(wait(timeout: 30, poll: 0.4) {
             let now = camera()
             defer { previous = now }
-            return zip(now, previous).allSatisfy { abs($0 - $1) < max(1e-5, abs($1) * 1e-4) }
-        }
+            return now[2] > 0 && zip(now, previous).allSatisfy { abs($0 - $1) < max(1e-5, abs($1) * 1e-4) }
+        }, "Map camera did not settle.")
     }
 
     /// Move the camera off the trip so a second Locate has work to do.
@@ -695,50 +753,66 @@ final class TripPerformanceUITests: XCTestCase {
     }
 
     private func waitForStatistics(_ app: XCUIApplication) {
-        let widget = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "statisticsWidget-")).firstMatch
-        if !widget.waitForExistence(timeout: 120) {
-            note("no statisticsWidget-* element; falling back to statisticsFilterButton")
-            XCTAssertTrue(app.buttons["statisticsFilterButton"].waitForExistence(timeout: 60),
-                          "Statistics never appeared.")
-        }
+        // Sharing becomes available after aggregation, unlike the filter
+        // toolbar item, which is present as soon as the tab opens.
+        let share = any("statisticsShareButton", in: app)
+        XCTAssertTrue(wait(timeout: 120) { share.exists && share.isEnabled },
+                      "Statistics never finished loading.")
     }
 
     // MARK: - Station picking
 
-    /// Search sheet pick, as `NewTripUITests.pickStation` does it: the `lineID`
-    /// narrows shared codes; without it the row is the first ending in `-<code>`.
-    private func pickStation(field: String, query: String, code: String, lineID: String?, in app: XCUIApplication) {
+    /// Shared stations can appear on many lines. Select the exact membership
+    /// so the measured route does not change when search ranking changes.
+    private func pickStation(field: String, query: String, code: String, lineID: String,
+                             allNetworks: Bool = false, in app: XCUIApplication) {
         let button = app.buttons[field]
         XCTAssertTrue(EditorUITestSupport.reveal(button, in: app, unmountedRowIsAbove: field != "newTripDestination"),
                       "\(field) not reachable.")
-        let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: button)
-        wait(for: [enabled], timeout: 30)
+        XCTAssertTrue(wait(timeout: 30) { button.isEnabled })
+        let previousLabel = button.label
         button.tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 20))
+        if allNetworks {
+            let toggle = app.switches["newTripShowAllLines"].firstMatch
+            if toggle.waitForExistence(timeout: 8), toggle.value as? String != "1" {
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                XCTAssertTrue(wait(timeout: 15) { toggle.value as? String == "1" })
+            }
+        }
         search.tap()
         search.typeText(query)
+        let identifier = "newTripStation-\(lineID)-\(code)"
+        let row = app.buttons[identifier].firstMatch
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'newTripStation-'"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 30), "\(query) listed no stations.")
-        let row = rows.matching(NSPredicate(
-            format: lineID == nil ? "identifier ENDSWITH %@" : "identifier == %@",
-            lineID.map { "newTripStation-\($0)-\(code)" } ?? "-\(code)")).firstMatch
-        var swipes = 0
-        while !row.waitForExistence(timeout: swipes == 0 ? 3 : 0.5), swipes < 40 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
-            swipes += 1
-        }
-        XCTAssertTrue(row.exists, "No newTripStation row ending in \(code) for \(query).")
-        // A tap while the search keyboard is up only resigns the field.
         if app.keyboards.firstMatch.exists {
             search.typeText("\n")
             _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
         }
+        if !row.waitForExistence(timeout: 3) || !row.isHittable {
+            let list = app.collectionViews.containing(
+                NSPredicate(format: "identifier BEGINSWITH 'newTripStation-'")).firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 10))
+            for _ in 0..<40 {
+                if row.exists && row.isHittable { break }
+                let above = row.exists && row.frame.midY < list.frame.minY
+                #if targetEnvironment(macCatalyst)
+                list.scroll(byDeltaX: 0, deltaY: above ? 240 : -240)
+                #else
+                let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.15 : 0.85))
+                let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.85 : 0.15))
+                start.press(forDuration: 0.05, thenDragTo: end)
+                #endif
+            }
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "No selectable \(identifier) for \(query).")
         row.tap()
         if search.exists, row.waitForExistence(timeout: 2) { row.tap() }
         XCTAssertTrue(search.waitForNonExistence(timeout: 10), "Choosing \(query) must close station search.")
+        XCTAssertTrue(wait(timeout: 8) { button.exists && button.label != previousLabel },
+                      "\(field) did not adopt \(query).")
     }
 
     // MARK: - Metrics and reporting

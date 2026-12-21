@@ -35,7 +35,6 @@ struct JourneyListRow: View {
     let tracksExpansion: Bool
     let select: (TripRowMeasurements?) -> Void
     @State private var measurements = TripRowMeasurements()
-    let showDetail: () -> Void
 
     /// Say whether this journey was ridden. The workspace owns it because it
     /// also owns the save feedback that follows.
@@ -104,16 +103,7 @@ struct JourneyListRow: View {
                     isSelected: highlightsSelection,
                     showsDate: showsDate,
                     isOverdue: isOverdue)
-                    .environment(\.tripExpansion, tracksExpansion ? .measuring(measurements) : .idle)
-                    .coordinateSpace(name: measurements.space)
-                    .background {
-                        if tracksExpansion { TripFlightAnchor.Probe(anchor: measurements.anchor) }
-                    }
-                    .onGeometryChange(for: CGRect.self) { [tracksExpansion] in
-                        tracksExpansion ? $0.frame(in: .named(TripFlightSpace.panel)) : .zero
-                    } action: {
-                        measurements.row = $0
-                    }
+                    .tripSource(measurements, enabled: tracksExpansion)
             }
             // §14.3's first line, on the control this app is tapped through more
             // than any other. `.plain` inside a `List` draws no highlight at all,
@@ -156,8 +146,7 @@ struct JourneyListRow: View {
                 .environment(network)
                 .frame(width: measurements.row.width > 0 ? measurements.row.width : nil)
                 .padding(.horizontal, RailSpacing.s8)
-                .background(.background)
-                .clipShape(RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous))
+                .railGlass(in: RoundedRectangle(cornerRadius: RailStyle.cardCornerRadius, style: .continuous))
         }
         #else
         .contextMenu { contextMenuItems }
@@ -223,7 +212,10 @@ struct JourneyListRow: View {
         }
         // No Play here (pass 2): playing one journey is the journey card's
         // Play, and playing the list is the Journeys header's.
-        Button(action: { [perform = showDetail] in RailTrace.mark("Button"); perform() }) {
+        Button {
+            RailTrace.mark("Button")
+            select(tracksExpansion ? measurements : nil)
+        } label: {
             Label(
                 localization.text("ios.journeyInfo", fallback: "Journey information"),
                 systemImage: "info.circle")
@@ -354,5 +346,40 @@ struct JourneyListRow: View {
 
     private var visibilitySymbol: String {
         train.visible == false ? "eye" : "eye.slash"
+    }
+}
+
+
+// List rows, group members and statistics records must measure the tapped
+// instance, even if the same train appears several times on a page.
+private extension View {
+    func tripSource(_ measurements: TripRowMeasurements, enabled: Bool) -> some View {
+        environment(\.tripExpansion, enabled ? .measuring(measurements) : .idle)
+            .coordinateSpace(name: measurements.space)
+            .background {
+                if enabled { TripFlightAnchor.Probe(anchor: measurements.anchor) }
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                enabled ? proxy.frame(in: .named(TripFlightSpace.panel)) : .zero
+            } action: { frame in
+                measurements.row = frame
+            }
+    }
+}
+
+struct TripSourceButton<Label: View>: View {
+    @State private var measurements = TripRowMeasurements()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let select: (TripRowMeasurements?) -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button {
+            RailTrace.mark("Button")
+            select(reduceMotion ? nil : measurements)
+        } label: {
+            label().tripSource(measurements, enabled: !reduceMotion)
+        }
+        .buttonStyle(RailRowPressStyle(scalesOnPress: reduceMotion))
     }
 }

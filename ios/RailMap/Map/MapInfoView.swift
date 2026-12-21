@@ -29,7 +29,7 @@ struct MapInfoView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            RailMenuList {
                 Section {
                     ForEach(Self.legend, id: \.titleKey) { entry in
                         LegendRow(entry: entry)

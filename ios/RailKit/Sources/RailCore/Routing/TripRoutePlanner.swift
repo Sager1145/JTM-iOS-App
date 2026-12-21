@@ -266,11 +266,8 @@ public enum TripRoutePlanner {
                     if let id = RailIntervalCodes.lineID(ofIntervalCode: code),
                        policy.exceptionLines.contains(id), !policy.exceptions.contains(code) { return false }
                 }
-                guard zip(choice.routeSections, choice.routeSections.dropFirst()).allSatisfy({ a, b in
-                    guard let left = a.lineIDs?.last, let right = b.lineIDs?.first, let at = a.toN02StationCode
-                    else { return false }
-                    return left == right || physicalJunctions.join(left, right, at: at, on: rideDate) != nil
-                }) else { return false }
+                guard verifiedChanges(choice.routeSections, connectors: connectors,
+                                      junctions: physicalJunctions, on: rideDate) else { return false }
             }
             return choice.lineIDs.allSatisfy { id in
                 package.lines.first(where: { $0.id == id }).map {
@@ -477,6 +474,38 @@ public enum TripRoutePlanner {
             guard let point = coordinates[key] else { return false }
             return (minLon...maxLon).contains(point.lon) && (minLat...maxLat).contains(point.lat)
         }
+    }
+
+    /// Connector sections intentionally carry no line IDs. Validate the
+    /// two adjacent rail sections against both dated connector endpoints,
+    /// then require a surveyed junction at one of those exact endpoints.
+    private static func verifiedChanges(
+        _ sections: [RouteSection], connectors: [JapanThroughServices.Connector],
+        junctions: TripConnectivity.Junctions, on date: String?
+    ) -> Bool {
+        for index in sections.indices {
+            let section = sections[index]
+            if let code = section.sectionCodes?.first, code.hasPrefix("connector:") {
+                guard index > 0, index + 1 < sections.count,
+                      let left = sections[index - 1].lineIDs?.last,
+                      let right = sections[index + 1].lineIDs?.first,
+                      let from = section.fromN02StationCode, let to = section.toN02StationCode,
+                      sections[index - 1].toN02StationCode == from,
+                      sections[index + 1].fromN02StationCode == to,
+                      connectors.contains(where: {
+                          code == "connector:\($0.id)" && $0.joins([left], at: from, to: [right], at: to, on: date)
+                      }),
+                      junctions.join(left, right, at: from, on: date) != nil
+                        || junctions.join(left, right, at: to, on: date) != nil else { return false }
+            } else if index > 0 {
+                let previous = sections[index - 1]
+                if previous.sectionCodes?.first?.hasPrefix("connector:") == true { continue }
+                guard let left = previous.lineIDs?.last, let right = section.lineIDs?.first,
+                      let at = previous.toN02StationCode, section.fromN02StationCode == at,
+                      left == right || junctions.join(left, right, at: at, on: date) != nil else { return false }
+            }
+        }
+        return true
     }
 
     private static func junctions(for choice: RailwayRouteChoices.Choice,

@@ -140,7 +140,6 @@ extension View {
     func railSheet(_ height: RailSheetHeight, anchor: UnitPoint = .bottom) -> some View {
         railSheetDetents(height)
             .jtmMenuArrival(anchor)
-            .scrollContentBackground(.hidden)
             .railMenuPresentationBackground()
             .railMenuPresentationCornerRadius()
     }

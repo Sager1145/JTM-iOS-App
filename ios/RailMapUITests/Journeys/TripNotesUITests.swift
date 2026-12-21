@@ -86,12 +86,15 @@ final class TripNotesUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("Tokyo"), row.label)
 
         // Edit: change the place to another station and save.
-        marker.tap()
+        tapMarker(marker, in: app)
         XCTAssertTrue(element("tripNoteReadCard", in: app).waitForExistence(timeout: 5))
         snapshot("trip-notes-4-read-card", app)
         app.buttons["tripNoteEdit"].tap()
         XCTAssertTrue(form.waitForExistence(timeout: 5))
-        app.buttons["tripNoteChangePlace"].tap()
+        let change = app.buttons["tripNoteChangePlace"].firstMatch
+        XCTAssertTrue(change.wait(for: \.isHittable, toEqual: true, timeout: 8),
+                      "The note editor must expand from the Locate stop and expose Change place.")
+        change.tap()
         XCTAssertTrue(element("tripNotePickBanner", in: app).waitForExistence(timeout: 10))
         chooseStation(named: "Shinagawa", in: app)
         XCTAssertTrue(form.waitForExistence(timeout: 10))
@@ -100,7 +103,8 @@ final class TripNotesUITests: XCTestCase {
         XCTAssertTrue(element("tripNotePlace", in: app).label.contains("Shinagawa"))
         app.buttons["tripNoteSave"].tap()
         let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            (marker.value as? String ?? "") != markerBefore
+            marker.exists && (marker.value as? String)?.contains("Shinagawa") == true
+                && (marker.value as? String) != markerBefore
         }, object: marker)
         XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 10), .completed,
                        "The marker's place summary must change from Tokyo to Shinagawa.")
@@ -109,7 +113,7 @@ final class TripNotesUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("Shinagawa"), row.label)
 
         // Read card, delete.
-        marker.tap()
+        tapMarker(marker, in: app)
         XCTAssertTrue(element("tripNoteReadCard", in: app).waitForExistence(timeout: 5))
         let readCard = element("tripNoteReadCard", in: app)
         let delete = readCard.descendants(matching: .button)
@@ -222,7 +226,7 @@ final class TripNotesUITests: XCTestCase {
     func testAddNoteFromDetailsSheetRunsMainMapPick() throws {
         let app = launch(selecting: true)
         waitForRoutes(in: app)
-        try openDetails(in: app)
+        JourneyMenuTestSupport.openDetails(in: app)
         let close = element("rideDetailClose", in: app)
         XCTAssertTrue(close.waitForExistence(timeout: 10), "Details are open.")
         tapDetailsAdd(in: app)
@@ -265,7 +269,7 @@ final class TripNotesUITests: XCTestCase {
     func testCancelledPickFromDetailsReturnsToDetailsWithoutAForm() throws {
         let app = launch(selecting: true)
         waitForRoutes(in: app)
-        try openDetails(in: app)
+        JourneyMenuTestSupport.openDetails(in: app)
         XCTAssertTrue(element("rideDetailClose", in: app).waitForExistence(timeout: 10))
         tapDetailsAdd(in: app)
         XCTAssertTrue(waitForPickCount(in: app))
@@ -371,31 +375,47 @@ final class TripNotesUITests: XCTestCase {
         return XCTWaiter.wait(for: [one], timeout: 20) == .completed
     }
 
-    /// Opens the trip's More menu and returns the item whose label contains
-    /// `label`, or nil. System menu items drop SwiftUI identifiers, so the
-    /// item is found by its label (as WorkspaceEditingTests does).
+    // The expanded trip sheet can cover the marker even when MapKit
+    // publishes it. Locate lowers the sheet and frames the route above it.
+    private func tapMarker(_ marker: XCUIElement, in app: XCUIApplication) {
+        let locate = app.buttons["journeyPrimaryAction"].firstMatch
+        XCTAssertTrue(locate.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertEqual(locate.label, "Locate route")
+        #if targetEnvironment(macCatalyst)
+        locate.click()
+        #else
+        locate.tap()
+        #endif
+        let close = app.buttons["journeyBackToList"].firstMatch
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard marker.exists, marker.isHittable, close.exists else { return false }
+            let frame = marker.frame
+            guard !frame.isEmpty, app.frame.contains(frame) else { return false }
+            // MapKit can report an annotation as hittable while it is under
+            // the expanded phone card. Wait for the real screen clearance.
+            #if !targetEnvironment(macCatalyst)
+            if app.frame.width < 600 { return frame.maxY < close.frame.minY }
+            #endif
+            return true
+        }, object: marker)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 15), .completed,
+                       "Locate must make the note marker tappable.")
+        let frame = marker.frame
+        let point = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+        #if targetEnvironment(macCatalyst)
+        point.click()
+        #else
+        point.tap()
+        #endif
+    }
+
     private func moreMenuItem(_ label: String, in app: XCUIApplication) -> XCUIElement? {
         let more = app.buttons["journeyMoreActions"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 20), "More menu missing.")
         more.tap()
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        if label == "Add note" { return app.buttons[label].firstMatch }
-        #endif
-        let item = app.buttons.matching(NSPredicate(
-            format: "label CONTAINS[c] %@ AND identifier != %@", label, "tripNotesAdd")).firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
         return item.waitForExistence(timeout: 5) ? item : nil
-    }
-
-    /// Details from the card's More menu. A settled trip offers no Details on
-    /// main today (JourneyPresentationResolver `resolvedRoute`), so there
-    /// is no reader path to details for the seeded trip. The test skips
-    /// until the trip action menu offers Details for every trip, then runs
-    /// unchanged.
-    private func openDetails(in app: XCUIApplication) throws {
-        guard let details = moreMenuItem("detail", in: app) else {
-            throw XCTSkip("Enable when the trip More menu offers Details for every trip.")
-        }
-        details.tap()
     }
 
     private func launch(selecting: Bool, location: String? = nil,

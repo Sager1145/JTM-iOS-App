@@ -3,6 +3,24 @@ import Metal
 import simd
 import TransitCore
 
+/// Created on the mesh worker and consumed on the render thread. The
+/// shared buffers are fully initialized at creation and never written again.
+public struct PreparedTripMesh: @unchecked Sendable {
+    let device: MTLDevice
+    let mesh: TripMesh
+    let vertexBuffer: MTLBuffer?
+    let indexBuffer: MTLBuffer?
+    let markerBuffer: MTLBuffer?
+
+    public init(mesh: TripMesh, device: MTLDevice) {
+        self.device = device
+        self.mesh = mesh
+        vertexBuffer = device.immutableBuffer(copying: mesh.vertices)
+        indexBuffer = device.immutableBuffer(copying: mesh.indices)
+        markerBuffer = device.immutableBuffer(copying: mesh.markers)
+    }
+}
+
 /// Apple Maps RE GPU-driven trip layer renderer:
 /// 1. Draws indexed zoom-independent ribbon strips (`tripRibbon_vertex` / `tripRibbon_fragment`).
 /// 2. Draws GPU-instanced pixel-snapped SDF station markers (`tripMarker_vertex` / `tripMarker_fragment`).
@@ -34,7 +52,9 @@ final class TripLayer {
     private let srgbTarget: Bool
     private let fadePipeline: MTLRenderPipelineState
     private let markerPipeline: MTLRenderPipelineState
-    private var cached: (mesh: TripMesh, vertexBuffer: MTLBuffer?, indexBuffer: MTLBuffer?, markerBuffer: MTLBuffer?)?
+    private var cached: PreparedTripMesh?
+    // Keep the old upload through the outgoing zoom capture.
+    var pending: PreparedTripMesh?
 
     init(device: MTLDevice, library: MTLLibrary, pixelFormat: MTLPixelFormat, sampleCount: Int) throws {
         srgbTarget = pixelFormat == .bgra8Unorm_srgb || pixelFormat == .rgba8Unorm_srgb
@@ -56,6 +76,7 @@ final class TripLayer {
     }
 
     func purgeMemory() {
+        pending = nil
         cached = nil
     }
 
@@ -81,21 +102,21 @@ final class TripLayer {
             return
         }
 
-        let vertexBuffer: MTLBuffer?
-        let indexBuffer: MTLBuffer?
-        let markerBuffer: MTLBuffer?
-
-        if let c = cached, c.mesh === mesh {
-            vertexBuffer = c.vertexBuffer
-            indexBuffer = c.indexBuffer
-            markerBuffer = c.markerBuffer
+        let buffers: PreparedTripMesh
+        if let cached, cached.mesh === mesh {
+            buffers = cached
+        } else if let ready = pending, ready.mesh === mesh {
+            buffers = ready
+            pending = nil
+            cached = ready
         } else {
-            let device = ribbonPipeline.device
-            vertexBuffer = device.immutableBuffer(copying: mesh.vertices)
-            indexBuffer = device.immutableBuffer(copying: mesh.indices)
-            markerBuffer = device.immutableBuffer(copying: mesh.markers)
-            cached = (mesh, vertexBuffer, indexBuffer, markerBuffer)
+            // Direct assignments and memory-pressure recovery.
+            buffers = PreparedTripMesh(mesh: mesh, device: ribbonPipeline.device)
+            cached = buffers
         }
+        let vertexBuffer = buffers.vertexBuffer
+        let indexBuffer = buffers.indexBuffer
+        let markerBuffer = buffers.markerBuffer
 
         let cs = Float(camera.contentScale)
         let mpp = Float(camera.mapPointsPerPoint)

@@ -163,8 +163,9 @@ struct RegressionGuardTopologyGaps {
 
     private static func loadContext(_ root: URL) throws -> Context {
         var ctx = Context()
-        ctx.features = try RouteGraph.SectionFeatureCollection.load(
-            contentsOf: root.appending(path: "app/data/rail-sections.json")).features
+        struct Collection: Decodable { let features: [RouteGraph.SectionFeature] }
+        let data = try Data(contentsOf: root.appending(path: "app/data/rail-sections.json"))
+        ctx.features = try JSONDecoder().decode(Collection.self, from: data).features
         ctx.registryRows = try JSONDecoder().decode(RegistryDocument.self,
             from: Data(contentsOf: root.appending(path: registryPath))).junctions
         let stations = try JSONSerialization.jsonObject(
@@ -419,8 +420,7 @@ struct RegressionGuardTopologyGaps {
     private static let shared: Result<Shared, Error> = Result {
         let root = try PortFixtures.repositoryRoot()
         let ctx = try loadContext(root)
-        let registry = try PhysicalRailJunctionRegistry(
-            data: Data(contentsOf: root.appending(path: registryPath)))
+        let registry = try PortFixtures.supportedJunctions(at: root.appending(path: registryPath))
         var coordinates: [String: [Coordinate]] = [:]
         for j in registry.junctions(for: "jp") {
             coordinates[j.id] = [Q(j.from.coordinate).coordinate, Q(j.to.coordinate).coordinate]
@@ -842,17 +842,13 @@ struct RegressionGuardTopologyGaps {
         func identity(_ line: String) -> RouteGraph.TrackIdentity {
             .init(operatorName: "広島電鉄", lineName: line, railwayClassCode: "21")
         }
-        let main = RouteGraph.physicalNodeKey(v, identity: identity("本線"))
-        let minami = RouteGraph.physicalNodeKey(v, identity: identity("皆実線"))
-        let registry = try PhysicalRailJunctionRegistry(
-            data: Data(contentsOf: root.appending(path: Self.registryPath)))
+        let registry = try PortFixtures.supportedJunctions(at: root.appending(path: Self.registryPath))
         let junction = try #require(registry.junctions(for: "jp").first { $0.id == "hiroden-inaricho-main-minami" })
 
-        let absent = RouteGraph.build(from: sections, policy: .physicalRailway)
-        #expect(!RouteSolver.physicalBoundaryIsProven(from: main, to: minami, graph: absent, rideDate: "2026-10-10"))
-        let linked = RouteGraph.build(from: sections, policy: .physicalRailway, junctions: [junction])
-        #expect(linked.rejectedPhysicalJunctionIDs.isEmpty)
-        #expect(RouteSolver.physicalBoundaryIsProven(from: main, to: minami, graph: linked, rideDate: "2026-10-10"))
-        #expect(!RouteSolver.physicalBoundaryIsProven(from: main, to: minami, graph: linked, rideDate: "2025-08-02"))
+        #expect(junction.from == .init(identity: identity("本線"), coordinate: v))
+        #expect(junction.to == .init(identity: identity("皆実線"), coordinate: v))
+        #expect(junction.from.identity != junction.to.identity)
+        #expect(RouteGraph.RailValidity.isValid(validFrom: junction.validFrom, validTo: junction.validTo, on: "2026-10-10"))
+        #expect(!RouteGraph.RailValidity.isValid(validFrom: junction.validFrom, validTo: junction.validTo, on: "2025-08-02"))
     }
 }

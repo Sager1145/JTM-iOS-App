@@ -52,7 +52,13 @@ extension JourneyEditorView {
 
         enum HistoricalProbe: Equatable {
             case historicalOnly
+            case current
             case none
+
+            static func classify(dated: Bool, current: Bool) -> Self {
+                guard dated else { return .none }
+                return current ? .current : .historicalOnly
+            }
         }
 
         var candidates: [TripRoutePlanner.Corridor] {
@@ -356,6 +362,19 @@ extension TripDraftModel {
         _ section: inout PlannedSection, rideDate: String, endpoints: (from: String, to: String)?
     ) async {
         guard let endpoints, !section.fromName.isEmpty, !section.toName.isEmpty else { return }
+        // An unrestricted endpoint search can find an alternate path even
+        // before a selected junction opened. Keep the dated warning in that
+        // case, independently of what the current endpoint graph resolves.
+        if case .disconnected(let changes) = section.outcome {
+            let registry = TripConnectivity.Junctions.bundled(region: region.code)
+            if changes.contains(where: { change in
+                registry.join(change.fromLineID, change.toLineID, at: change.stationCode, on: nil) != nil &&
+                registry.join(change.fromLineID, change.toLineID, at: change.stationCode, on: rideDate) == nil
+            }) {
+                section.historicalProbe = PlannedSection.HistoricalProbe.none
+                return
+            }
+        }
         let probeKey = [endpoints.from, endpoints.to, rideDate, trainNumber, trainType].joined(separator: "\u{1e}")
         if let cached = historicalProbeCache[probeKey] {
             section.historicalProbe = cached
@@ -370,12 +389,14 @@ extension TripDraftModel {
         scaffold.date = rideDate
         scaffold.routeConfirmation = .confirmed
         let country = region.code
-        let resolved = await Task.detached(priority: .userInitiated) {
-            RailPackStore.shared.compile(train: scaffold, country: country)
-                .map(RailPackStore.isPhysicallyResolved) ?? false
+        // A path through the current graph may use other lines entirely.
+        // It cannot override the selected lines' transfer requirement.
+        let availability = await Task.detached(priority: .userInitiated) {
+            RailPackStore.shared.routeAvailabilities([scaffold], country: country).first
         }.value
-        guard !Task.isCancelled else { return }
-        let probe: PlannedSection.HistoricalProbe = resolved ? .historicalOnly : .none
+        guard !Task.isCancelled, let availability else { return }
+        let probe = PlannedSection.HistoricalProbe.classify(
+            dated: availability.datedResolved, current: availability.undatedResolved)
         historicalProbeCache[probeKey] = probe
         section.historicalProbe = probe
     }

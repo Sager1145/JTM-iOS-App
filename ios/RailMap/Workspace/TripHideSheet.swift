@@ -13,7 +13,7 @@ struct TripHideSheet: View {
         let regions = filter.regions(trains)
         let calendar = filter.calendar(trains)
         NavigationStack {
-            Form {
+            RailMenuForm {
                 if regions.count > 1 {
                     Section {
                         ForEach(regions) { region in

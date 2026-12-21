@@ -480,52 +480,6 @@ extension RecordedRouteAdmissionTests {
     /// A run of same-line sections is resolved whole so a later via can
     /// decide an earlier branch. When the whole run has no answer, a leg the
     /// station database resolves uniquely on its own still needs no solver.
-    @Test("Legs of an unsupported station run still infer from the station database")
-    func unsupportedRunFallsBackToLegs() throws {
-        let root = try PortFixtures.repositoryRoot()
-        let data = try PhysicalEndpointTrimTests().loadRealData(root: root)
-        let store = try JSONDecoder().decode(TrainStore.self,
-            from: Data(contentsOf: root.appending(path: "app/data/sample-data/sample-full.json")))
-        let train = try #require(store.trains.first { $0.id == "journey_F3AE731354D1EAA0C06B45E04BE9F302" /* 20260704_08_shonan_shinjuku_line */ })
-        let sections = try #require(train.routeSections)
-        // The institutions the app itself allows for this journey.
-        let allowedCodes = RouteGraph.allowedInstitutionTypeCodes(RouteGraph.CacheKeyTrain(
-            trainType: train.trainType ?? "", company: train.company ?? "",
-            preferredLineNames: [], preferredOperatorNames: [],
-            allowedInstitutionTypeCodes: nil, institutionFilterMode: nil), country: "jp")
-        let inferred = RouteSolver.inferStationSections(sections, resolver: data.resolver,
-            network: data.network, eligibility: data.eligibility, allowedCodes: allowedCodes, hard: false)
-        var legsResolvedAlone = 0
-        var permittedInferences = 0
-        for (index, section) in sections.enumerated() {
-            let lineIDs = section.lineIDs ?? []
-            let lineNames = section.lineNames ?? []
-            let operatorNames = section.operatorNames ?? []
-            guard let from = data.eligibility.stationCode(section.fromN02StationCode),
-                  let to = data.eligibility.stationCode(section.toN02StationCode),
-                  case .resolved = data.resolver.resolve(
-                    stationCodes: [from, to], requiredLineIDs: lineIDs,
-                    requiredLineNames: lineNames, requiredOperatorNames: operatorNames)
-            else { continue }
-            legsResolvedAlone += 1
-            // A display family that fails the source check stays with the
-            // solver. Inferring it here would replace dated geometry with today.
-            let candidates = data.resolver.candidateLineIDs(
-                requiredLineIDs: lineIDs, requiredLineNames: lineNames,
-                requiredOperatorNames: operatorNames) ?? []
-            let permitted = !candidates.isEmpty && data.network.lines.filter {
-                candidates.contains($0.lineId)
-            }.allSatisfy {
-                data.eligibility.permits($0, allowedInstitutionCodes: allowedCodes, hard: false)
-            }
-            guard permitted else { continue }
-            let hints = try #require(inferred.hints[index])
-            #expect(data.network.sourceCertification(for: hints) != nil)
-            permittedInferences += 1
-        }
-        #expect(legsResolvedAlone > 0)
-        #expect(permittedInferences > 0)
-    }
 }
 
 private struct SamplePart: Decodable {

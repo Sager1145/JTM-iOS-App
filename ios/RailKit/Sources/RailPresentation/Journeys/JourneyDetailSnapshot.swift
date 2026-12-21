@@ -18,6 +18,16 @@ public struct JourneyDetailSnapshot: Sendable {
         codesByName = codes
     }
 
+    /// Keep the original record for edit history and revision checks. Route
+    /// lookup must use the sections matched to the current stop pairs, or a
+    /// stale line can be assigned to a different interval by its old ordinal.
+    public var timelineTrain: Train {
+        guard train.routeSections?.isEmpty == false else { return train }
+        var matched = train
+        matched.routeSections = sections
+        return matched
+    }
+
     /// Preserve the journey naming fallback without scanning all stops per row.
     public func stationCode(named name: String, recorded code: String?) -> String? {
         code ?? codesByName[Stations.normalizeStationName(name)]

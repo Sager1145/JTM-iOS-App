@@ -11,7 +11,7 @@ final class DateOnlyUITests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
     }
 
     func testANewTripNeedsBothTimesAndExplicitType() {
@@ -22,14 +22,14 @@ final class DateOnlyUITests: XCTestCase {
         assertEmpty(arrivalTime, in: app, "A new trip starts with no arrival clock.")
 
         pickShinagawaToOsaki(in: app)
-        let save = app.buttons["newTripSave"]
-        XCTAssertFalse(save.isEnabled)
+        let next = app.buttons["newTripNext"]
+        XCTAssertFalse(next.isEnabled)
         NewTripTimetableTestSupport.setTime(hour: 9, minute: 30, field: "newTripDeparture", in: app)
-        XCTAssertFalse(save.isEnabled)
+        XCTAssertFalse(next.isEnabled)
         NewTripTimetableTestSupport.setTime(hour: 9, minute: 34, field: "newTripArrival", in: app)
-        XCTAssertFalse(save.isEnabled, "The default routing class is not a selected type.")
-        chooseLocal(in: app)
-        XCTAssertTrue(waitUntilSavable(save, in: app))
+        XCTAssertFalse(next.isEnabled, "The default routing class is not a selected type.")
+        NewTripTimetableTestSupport.chooseLocal(in: app)
+        NewTripTimetableTestSupport.advanceToReview(in: app)
     }
 
     func testClearingDepartureDisablesSave() {
@@ -37,7 +37,7 @@ final class DateOnlyUITests: XCTestCase {
         defer { app.terminate() }
         NewTripTimetableTestSupport.setDeparture(month: "January", day: 1, year: 2024, in: app)
         NewTripTimetableTestSupport.setTime(hour: 9, minute: 30, field: "newTripDeparture", in: app)
-        XCTAssertEqual(app.textFields[departureTime].value as? String, "9:30")
+        XCTAssertEqual(app.textFields[departureTime].value as? String, "09:30")
 
         let box = app.textFields[departureTime]
         box.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
@@ -49,17 +49,9 @@ final class DateOnlyUITests: XCTestCase {
 
         pickShinagawaToOsaki(in: app)
         NewTripTimetableTestSupport.setTime(hour: 9, minute: 34, field: "newTripArrival", in: app)
-        chooseLocal(in: app)
-        XCTAssertFalse(app.buttons["newTripSave"].isEnabled)
-    }
-
-    private func chooseLocal(in app: XCUIApplication) {
-        let type = app.buttons["newTripTrainType"]
-        NewTripTimetableTestSupport.reveal(type, in: app)
-        type.tap()
-        let local = app.buttons["Local"]
-        XCTAssertTrue(local.waitForExistence(timeout: 5))
-        local.tap()
+        NewTripTimetableTestSupport.chooseLocal(in: app)
+        XCTAssertFalse(app.buttons["newTripNext"].isEnabled)
+        XCTAssertFalse(app.buttons["newTripSave"].exists)
     }
 
     private func pickShinagawaToOsaki(in app: XCUIApplication) {
@@ -94,6 +86,7 @@ final class DateOnlyUITests: XCTestCase {
         }
         XCTAssertTrue(button.waitForExistence(timeout: 20))
         XCTAssertTrue(waitForEnabled(button, timeout: 20))
+        let previousLabel = button.label
         button.tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 20))
@@ -110,7 +103,6 @@ final class DateOnlyUITests: XCTestCase {
             swipes += 1
         }
         XCTAssertTrue(row.exists, "No newTripStation-\(lineID)-\(code) for \(query). \(app.debugDescription)")
-        let previousLabel = button.label
         dismissSearchKeyboard(in: app)
         row.tap()
         if app.searchFields.firstMatch.exists {
@@ -121,7 +113,7 @@ final class DateOnlyUITests: XCTestCase {
             app.searchFields.firstMatch.waitForNonExistence(timeout: 5),
             "Choosing \(query) must close station search.")
         let chosen = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", previousLabel),
+            predicate: NSPredicate(format: "exists == true AND label != %@", previousLabel),
             object: button)
         XCTAssertEqual(XCTWaiter.wait(for: [chosen], timeout: 8), .completed, button.label)
     }
@@ -145,41 +137,29 @@ final class DateOnlyUITests: XCTestCase {
             predicate: NSPredicate(format: "enabled == true"), object: element)
         return XCTWaiter.wait(for: [enabled], timeout: timeout) == .completed
     }
+}
 
-    private func nudgeForm(in app: XCUIApplication, up: Bool, span: CGFloat = 0.40) {
-        let save = app.buttons["newTripSave"]
-        if save.exists, save.frame.minY > 180 {
-            let handle = app.coordinate(withNormalizedOffset: CGVector(
-                dx: 0.5, dy: max(0.1, (save.frame.midY - 8) / app.frame.height)))
-            handle.press(forDuration: 0.05,
-                         thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)))
-        }
-        let lists = app.collectionViews.allElementsBoundByIndex.filter {
-            $0.frame.height > 160 && !$0.searchFields.firstMatch.exists
-        }
-        guard let form = lists.max(by: { $0.frame.height < $1.frame.height }) ?? app.collectionViews.allElementsBoundByIndex.first,
-              form.frame.height > 80 else { return }
-        let travel = min(0.40, max(0.12, span))
-        let startY: CGFloat = up ? 0.42 : 0.78
-        let endY: CGFloat = up ? 0.42 + travel : 0.78 - travel
-        let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
-        let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
-        start.press(forDuration: 0.05, thenDragTo: end)
+extension NewTripTimetableTestSupport {
+    static func chooseLocal(in app: XCUIApplication) {
+        let type = app.buttons["newTripTrainType"]
+        reveal(type, in: app)
+        type.tap()
+        let local = app.buttons.matching(NSPredicate(format: "label IN %@", ["Local", "普通"])).firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout: 5))
+        local.tap()
+        XCTAssertTrue(app.buttons["newTripNext"].waitForExistence(timeout: 10))
     }
 
-    /// 山手線 keeps both directions. Save stays disabled until corridor 0 is tapped.
-    private func waitUntilSavable(_ save: XCUIElement, in app: XCUIApplication) -> Bool {
-        if waitForEnabled(save, timeout: 5) { return true }
-        let first = app.buttons["newTripCorridor-0"]
-        let deadline = Date().addingTimeInterval(35)
-        while Date() < deadline {
-            if save.isEnabled { return true }
-            if first.exists, first.isHittable {
-                if !save.isEnabled { first.tap() }
-                if waitForEnabled(save, timeout: 6) { return true }
-            }
-            nudgeForm(in: app, up: false)
+    /// Call after both stations are selected. Explicitly dated cases keep
+    /// the day they entered instead of confirming the suggested date.
+    static func completeBasics(in app: XCUIApplication, dateEntered: Bool = false) {
+        if !dateEntered {
+            let date = app.buttons["newTripSaveStatus"]
+            XCTAssertTrue(date.waitForExistence(timeout: 10))
+            date.tap()
         }
-        return save.isEnabled
+        setTime(hour: 21, minute: 30, field: "newTripDeparture", in: app)
+        setTime(hour: 22, minute: 30, field: "newTripArrival", in: app)
+        chooseLocal(in: app)
     }
 }

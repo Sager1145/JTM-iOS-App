@@ -51,6 +51,7 @@ struct WorkspacePresentations<SheetContent: View>: ViewModifier {
                         // Confirmed work, not a presentation: it runs now.
                         onDelete(train)
                     }
+                    .accessibilityIdentifier("journeyDeleteConfirm")
                 }
             } message: {
                 if case .delete = dialog {

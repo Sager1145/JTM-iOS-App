@@ -33,10 +33,6 @@ struct DisplayLiteralSpanTests {
         #expect(resolved.count == 1 && resolved[0].count == 1)
         #expect(resolved[0][0].edgeIndex == 3)
         #expect(resolved[0][0].witnesses == Array(coordinates[2...5]))
-        let projected = DisplayLiteralSpans.projected(resolved[0], coordinates: coordinates) {
-            ContinuousStroke.Point(x: $0.lon, y: $0.lat)
-        }
-        #expect(projected.count == 1 && projected[0].edgeIndex == 3)
         #expect(line.displayIntervalCoordinates[0] == coordinates)
         #expect(line.stations.map(\.id) == ["A", "B"])
     }
@@ -100,14 +96,11 @@ struct DisplayLiteralSpanTests {
         let data = try JSONSerialization.data(withJSONObject: [3, Array(written[2...5])])
         let span = try JSONDecoder().decode(DisplayLiteralSpans.Span.self, from: data)
         let source = written.map { Coordinate(lon: $0[0], lat: $0[1]) }
-        #expect(DisplayLiteralSpans.projected([span], coordinates: source) {
-            ContinuousStroke.Point(x: $0.lon, y: $0.lat)
-        }.count == 1)
+        let line = try decode(row())
+        #expect(DisplayLiteralSpans.resolve(line, parts: [source]) == [[span]])
         var changed = source
         changed[4] = Coordinate(lon: source[4].lon + 0.00000001, lat: source[4].lat)
-        #expect(DisplayLiteralSpans.projected([span], coordinates: changed) {
-            ContinuousStroke.Point(x: $0.lon, y: $0.lat)
-        }.isEmpty)
+        #expect(DisplayLiteralSpans.resolve(line, parts: [changed])[0].isEmpty)
     }
 
     @Test func extremeOptionalIndicesRetainOrdinaryGeometry() throws {
@@ -121,10 +114,7 @@ struct DisplayLiteralSpanTests {
 
         let data = try JSONSerialization.data(withJSONObject: [Int.max, Array(pairs[2...5])])
         let span = try JSONDecoder().decode(DisplayLiteralSpans.Span.self, from: data)
-        let coordinates = pairs.map { Coordinate(lon: $0[0], lat: $0[1]) }
-        #expect(DisplayLiteralSpans.projected([span], coordinates: coordinates) {
-            ContinuousStroke.Point(x: $0.lon, y: $0.lat)
-        }.isEmpty)
+        #expect(span.edgeIndex == Int.max)
     }
 
     @Test func sharedShoulderCannotClaimUniqueConstructedOwnership() throws {
@@ -132,10 +122,6 @@ struct DisplayLiteralSpanTests {
         let source = pairs.map { Coordinate(lon: $0[0], lat: $0[1]) }
         let branch = [source[2], Coordinate(lon: 140, lat: 36)]
         #expect(DisplayLiteralSpans.resolve(line, parts: [source, branch]).allSatisfy { $0.isEmpty })
-        let span = DisplayLiteralSpans.Span(edgeIndex: 3, witnesses: Array(source[2...5]))
-        #expect(DisplayLiteralSpans.projected([span], coordinates: source + branch) {
-            ContinuousStroke.Point(x: $0.lon, y: $0.lat)
-        }.isEmpty)
     }
 
     @Test func stationAliasCannotHidePhysicalStationShoulder() throws {
@@ -145,7 +131,7 @@ struct DisplayLiteralSpanTests {
         input["displayStationCoordinates"] = ["B": pairs[7]]
         #expect(try decode(input).displayLiteralSpans.isEmpty)
     }
-    @Test func sourceCornerModeSurvivesRawResolvedProjectedAndPackedBinding() throws {
+    @Test func sourceCornerModeSurvivesRawResolvedAndPackedBinding() throws {
         var input = row()
         var declaration = input["displayInterpolation"] as! [String: Any]
         declaration["contract"] = "display-source-corners-v1"
@@ -156,19 +142,13 @@ struct DisplayLiteralSpanTests {
         let source = pairs.map { Coordinate(lon: $0[0], lat: $0[1]) }
         let spans = DisplayLiteralSpans.resolve(line, parts: [source])
         #expect(spans[0].count == 1 && spans[0][0].mode == "source-corners-v1")
-        let projected = DisplayLiteralSpans.projected(spans[0], coordinates: source) {
-            ContinuousStroke.Point(x: $0.lon, y: $0.lat)
-        }
-        #expect(projected.count == 1 && projected[0].mode == "source-corners-v1")
         let data = try JSONSerialization.data(withJSONObject: [3, Array(pairs[2...5]), "source-corners-v1"])
         let packed = try JSONDecoder().decode(DisplayLiteralSpans.Span.self, from: data)
         #expect(packed == spans[0][0])
         let unknown = try JSONSerialization.data(withJSONObject: [3, Array(pairs[2...5]), "future"])
         #expect(throws: (any Error).self) { try JSONDecoder().decode(DisplayLiteralSpans.Span.self, from: unknown) }
         var changed = source; changed[5] = Coordinate(lon: source[5].lon + 1e-8, lat: source[5].lat)
-        #expect(DisplayLiteralSpans.projected([packed], coordinates: changed) {
-            ContinuousStroke.Point(x: $0.lon, y: $0.lat)
-        }.isEmpty)
+        #expect(DisplayLiteralSpans.resolve(line, parts: [changed])[0].isEmpty)
         input["displayStationCoordinates"] = ["B": pairs[5]]
         #expect(try decode(input).displayLiteralSpans.isEmpty)
         let branch = [source[2], Coordinate(lon: 140, lat: 36)]

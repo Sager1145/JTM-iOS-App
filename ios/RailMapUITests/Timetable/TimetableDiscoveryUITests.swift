@@ -8,12 +8,6 @@ final class TimetableDiscoveryUITests: XCTestCase {
     func testDatedEnglishSearchImportsPublishedDraftAndSavesOnlyAfterReview() {
         let app = NewTripTimetableTestSupport.launch()
         NewTripTimetableTestSupport.setDeparture(month: "September", day: 30, year: 2026, in: app)
-        let ridden = app.switches["newTripRidden"]
-        NewTripTimetableTestSupport.reveal(ridden, in: app)
-        XCTAssertEqual(ridden.value as? String, "1")
-        // Tap the switch itself: the row's centre is its label, which does not toggle.
-        ridden.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        XCTAssertEqual(ridden.value as? String, "0", "The trip must now be explicitly unridden.")
         // The timetable browser is in the Find train sheet (first form row).
         NewTripTimetableTestSupport.reveal(app.buttons["newTripFillDetails"], in: app, upward: true)
         app.buttons["newTripFillDetails"].tap()
@@ -21,13 +15,13 @@ final class TimetableDiscoveryUITests: XCTestCase {
         app.buttons["newTripTimetableBrowse"].tap()
         let picker = app.navigationBars["Choose a train pattern"]
         XCTAssertTrue(picker.waitForExistence(timeout: 8))
-        XCTAssertTrue(picker.buttons["Cancel"].exists)
+        XCTAssertTrue(picker.buttons["BackButton"].waitForExistence(timeout: 8))
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         search.tap()
         search.typeText("AZUSA 松本\n")
         let detail = app.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@", "timetableDetails-jr-east.azusa")).firstMatch
+            format: "identifier BEGINSWITH %@", "timetableDetails-jr-east.azusa.1.base.")).firstMatch
         NewTripTimetableTestSupport.reveal(detail, in: app, list: app.collectionViews["servicePatternList"])
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Dated multi-term train search"
@@ -38,7 +32,7 @@ final class TimetableDiscoveryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@", "Japan time")).firstMatch.exists)
         let useDraft = app.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@", "timetableUseDraft-jr-east.azusa")).firstMatch
+            format: "identifier BEGINSWITH %@", "timetableUseDraft-jr-east.azusa.1.base.")).firstMatch
         XCTAssertTrue(useDraft.waitForExistence(timeout: 8))
         useDraft.tap()
         // Using the draft closes the picker and the Find train sheet. Wait for
@@ -53,6 +47,18 @@ final class TimetableDiscoveryUITests: XCTestCase {
         XCTAssertTrue(applied.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@", "あずさ")).firstMatch.exists,
                       "The applied summary must name the imported service.")
+        // The bundled timetable publishes stops only. The rider must supply
+        // both clocks before advancing, even after applying the dated draft.
+        XCTAssertFalse(app.buttons["newTripNext"].isEnabled)
+        NewTripTimetableTestSupport.setTime(hour: 7, minute: 0, field: "newTripDeparture", in: app)
+        NewTripTimetableTestSupport.setTime(hour: 9, minute: 38, field: "newTripArrival", in: app)
+        NewTripTimetableTestSupport.advanceToReview(in: app)
+        let ridden = app.switches["newTripRidden"]
+        NewTripTimetableTestSupport.reveal(ridden, in: app)
+        XCTAssertEqual(ridden.value as? String, "1")
+        // Tap the switch itself: the row's centre is its label, which does not toggle.
+        ridden.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(ridden.value as? String, "0", "The trip must now be explicitly unridden.")
         let save = app.buttons["newTripSave"]
         XCTAssertTrue(save.exists)
         XCTAssertTrue(save.isEnabled, app.debugDescription)
@@ -95,12 +101,16 @@ final class TimetableDiscoveryUITests: XCTestCase {
         date.tap()
         let old = date.value as? String ?? ""
         date.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + "2026-10-12\n")
-        // The picker's own Cancel; the editor and the Find train sheet
-        // underneath have Cancel/Done buttons of their own.
+        XCTAssertEqual(date.value as? String, "2026-10-12")
+        // The browser is pushed onto the fill-details navigation stack.
+        // Back discards its local date without dismissing the parent sheet.
         let picker = app.navigationBars["Choose a train pattern"]
-        picker.buttons["Cancel"].tap()
+        let back = picker.buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        back.tap()
         XCTAssertTrue(picker.waitForNonExistence(timeout: 8))
         let done = app.buttons["newTripFillDetailsDone"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
         done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 8))
         NewTripTimetableTestSupport.reveal(departure, in: app)
@@ -119,8 +129,39 @@ enum NewTripTimetableTestSupport {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
                                "-interface-language", "en"]
         EditorLaunchSupport.launchNewTrip(app, environment: [:])
-        XCTAssertTrue(app.buttons["newTripSave"].waitForExistence(timeout: 40))
+        XCTAssertTrue(app.buttons["newTripNext"].waitForExistence(timeout: 40))
+        XCTAssertFalse(app.buttons["newTripSave"].exists)
         return app
+    }
+
+    static func advanceToReview(in app: XCUIApplication) {
+        let next = app.buttons["newTripNext"]
+        let enabled = NSPredicate(format: "exists == true AND enabled == true")
+        func ready(_ button: XCUIElement, within timeout: TimeInterval) -> Bool {
+            let expectation = XCTNSPredicateExpectation(predicate: enabled, object: button)
+            return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+        }
+        XCTAssertTrue(ready(next, within: 15), app.debugDescription)
+        next.tap()
+        let route = app.buttons["newTripStep-1"]
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: route)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed)
+        XCTAssertFalse(app.buttons["newTripSave"].exists)
+        let find = app.buttons["newTripFindRoutes"]
+        if find.waitForExistence(timeout: 3) {
+            XCTAssertTrue(ready(find, within: 15))
+            find.tap()
+        }
+        // The Yamanote loop may require a choice between two directions.
+        if !ready(next, within: 5) {
+            let first = app.buttons["newTripCorridor-0"]
+            if EditorUITestSupport.reveal(first, in: app, unmountedRowIsAbove: false), !next.isEnabled {
+                first.tap()
+            }
+        }
+        XCTAssertTrue(ready(next, within: 35), app.debugDescription)
+        next.tap()
+        XCTAssertTrue(ready(app.buttons["newTripSave"], within: 15), app.debugDescription)
     }
 
     static func setDeparture(month: String, day: Int, year: Int, in app: XCUIApplication) {
@@ -134,7 +175,7 @@ enum NewTripTimetableTestSupport {
     /// The editor's date and time are typed (TypedDateTimeField); the
     /// calendar stays behind the field's calendar button.
     static func setTime(hour: Int, minute: Int, field: String, in app: XCUIApplication) {
-        type(String(format: "%d:%02d", hour, minute), into: "\(field)Time", in: app)
+        type(String(format: "%02d:%02d", hour, minute), into: "\(field)Time", in: app)
     }
 
     private static func setDate(
@@ -211,24 +252,31 @@ enum NewTripTimetableTestSupport {
     /// The new-trip sheet can rest in a short bottom detent. Drag its header
     /// up before scrolling, or the form is only a couple of rows tall.
     private static func expandSheetIfNeeded(in app: XCUIApplication) {
-        let save = app.buttons["newTripSave"]
-        guard save.exists, save.frame.minY > 180 else { return }
+        #if !targetEnvironment(macCatalyst)
+        let next = app.buttons["newTripNext"]
+        let action = next.exists ? next : app.buttons["newTripSave"]
+        guard action.exists, action.frame.minY > 180 else { return }
         let handle = app.coordinate(withNormalizedOffset: CGVector(
-            dx: 0.5, dy: max(0.1, (save.frame.midY - 8) / app.frame.height)))
+            dx: 0.5, dy: max(0.1, (action.frame.midY - 8) / app.frame.height)))
         handle.press(forDuration: 0.05,
                      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)))
+        #endif
     }
 
     private static func nudge(in app: XCUIApplication, list: XCUIElement?, up: Bool, span: CGFloat) {
         let form = tallestList(in: app, preferred: list)
         guard form.exists, form.frame.height > 80 else { return }
         // Stay inside the list. A swipe that starts on the sheet edge resizes it.
+        #if targetEnvironment(macCatalyst)
+        form.scroll(byDeltaX: 0, deltaY: up ? 240 : -240)
+        #else
         let travel = min(0.40, max(0.10, span))
         let startY: CGFloat = up ? 0.42 : 0.78
         let endY: CGFloat = up ? 0.42 + travel : 0.78 - travel
         let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
         let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
         start.press(forDuration: 0.05, thenDragTo: end)
+        #endif
     }
 
     /// Identity and position of the list's first and last mounted cells; it

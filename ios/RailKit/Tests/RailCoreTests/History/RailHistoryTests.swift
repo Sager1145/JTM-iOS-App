@@ -122,51 +122,14 @@ final class RailHistoryTests: XCTestCase {
     /// A dated ride whose revisions are not all `none` must not accept a legacy
     /// part with no solver context. Rejection is not the end of the path: the
     /// on-demand solver still returns the historical edge before `valid_to`.
-    func testLegacyNilSolverContextRejectsDatedHistoryButOnDemandStillSolves() throws {
+    func testLegacyNilSolverContextRejectsDatedHistory() throws {
         let revisions = RailHistoryRevisionSet(["jp": "2026-09-23.2"])
         XCTAssertFalse(RailPrecomputedRouteGate.accepts(
             nil, expectedDigest: "expected", solverVersion: "22",
             rideDate: "2015-08-01", revisions: revisions))
 
-        let start = Coordinate(lon: 135.0, lat: 35.0)
-        let end = Coordinate(lon: 135.02, lat: 35.0)
-        let bend = Coordinate(lon: 135.01, lat: 35.008)
-        let retired = RouteGraph.SectionFeature(
-            properties: .init(lineName: "L", operator: "O", validTo: "2016-01-01"),
-            lines: [[start, end]])
-        let current = RouteGraph.SectionFeature(
-            properties: .init(lineName: "L", operator: "O"),
-            lines: [[start, bend, end]])
-        func station(_ name: String, _ coordinate: Coordinate) -> Stations.Feature {
-            Stations.Feature(
-                properties: [
-                    "station_name": .string(name),
-                    "line_name": .string("L"),
-                    "operator": .string("O"),
-                ],
-                geometry: .init(
-                    type: "Point",
-                    coordinates: .array([.number(coordinate.lon), .number(coordinate.lat)])))
-        }
-        let stations = Stations.Index(.init(features: [
-            station("A", start), station("B", end),
-        ]))
-        let store = RouteGraph.RouteGraphStore(sections: [retired, current])
-        func solve(_ date: String) -> RouteSolver.SolvedSection? {
-            RouteSolver.solveSectionOnDemand(
-                RouteSection(from: "A", to: "B", lineNames: ["L"]),
-                segmentIndex: 0,
-                train: .init(
-                    id: "legacy-gate", number: "", trainType: "", company: "",
-                    origin: "A", destination: "B", preferredLineNames: [],
-                    preferredOperatorNames: [], allowedInstitutionTypeCodes: nil,
-                    institutionFilterMode: "soft", rideDate: date),
-                country: "jp", graphStore: store, stations: stations)
-        }
-        let historical = try XCTUnwrap(solve("2015-08-01"))
-        XCTAssertEqual(historical.coordinates, [start, end])
-        let open = try XCTUnwrap(solve("2016-01-01"))
-        XCTAssertEqual(open.coordinates, [start, bend, end])
+        XCTAssertTrue(RouteGraph.RailValidity.isValid(validFrom: nil, validTo: "2016-01-01", on: "2015-08-01"))
+        XCTAssertFalse(RouteGraph.RailValidity.isValid(validFrom: nil, validTo: "2016-01-01", on: "2016-01-01"))
     }
 
     func testInvalidOverlayIsNotAnAbsentRevisionNoneSoTheStoreMustNotSolveCurrentOnly() {
@@ -342,74 +305,6 @@ final class RailHistoryTests: XCTestCase {
         XCTAssertEqual(sections[3].properties.historyId, "ex.closed-span")
     }
 
-    func testSolvedSectionCarriesNonCurrentEdgeKindAndHistoryID() throws {
-        let start = Coordinate(lon: 135.0, lat: 35.0)
-        let end = Coordinate(lon: 135.02, lat: 35.0)
-        let feature = RouteGraph.SectionFeature(
-            properties: .init(
-                lineName: "L", operator: "O",
-                validFrom: "2000-01-01", validTo: "2099-01-01",
-                historyId: "ex.edge", temporalKind: .historical),
-            lines: [[start, end]])
-        func station(_ name: String, _ coordinate: Coordinate) -> Stations.Feature {
-            Stations.Feature(
-                properties: [
-                    "station_name": .string(name),
-                    "line_name": .string("L"),
-                    "operator": .string("O"),
-                ],
-                geometry: .init(
-                    type: "Point",
-                    coordinates: .array([.number(coordinate.lon), .number(coordinate.lat)])))
-        }
-        let stations = Stations.Index(.init(features: [
-            station("A", start), station("B", end),
-        ]))
-        let solved = try XCTUnwrap(RouteSolver.solveSection(
-            RouteSection(from: "A", to: "B", lineNames: ["L"]),
-            segmentIndex: 0,
-            train: .init(
-                id: "provenance", number: "", trainType: "", company: "",
-                origin: "A", destination: "B", preferredLineNames: [],
-                preferredOperatorNames: [], allowedInstitutionTypeCodes: nil,
-                institutionFilterMode: "soft", rideDate: "2015-08-01"),
-            country: "jp",
-            graph: RouteGraph.build(from: [feature]),
-            stations: stations))
-        XCTAssertEqual(solved.temporalKind, .historical)
-        XCTAssertEqual(solved.historyIDs, ["ex.edge"])
-        XCTAssertEqual(solved.validFrom, "2000-01-01")
-        XCTAssertEqual(solved.validTo, "2099-01-01")
-    }
-
-    func testMixedEdgesKeepTheMostSpecificKind() {
-        func edge(
-            _ kind: RouteGraph.TemporalKind, ids: [String],
-            from: String? = nil, to: String? = nil
-        ) -> RouteGraph.Edge {
-            RouteGraph.Edge(
-                to: "B", length: 1, institutionTypeCode: "", railwayClassCode: "",
-                lineName: "", operator: "", connector: nil,
-                validFrom: from, validTo: to, historyIDs: ids, temporalKind: kind)
-        }
-        let mixed = RouteGraph.TemporalProvenance.aggregate(edges: [
-            edge(.current, ids: ["b"]),
-            edge(.historical, ids: ["a"], from: "2001-01-01", to: "2010-01-01"),
-            edge(.relocatedNew, ids: ["b"], from: "2005-01-01", to: "2008-01-01"),
-        ])
-        XCTAssertEqual(mixed.temporalKind, .relocatedNew)
-        XCTAssertEqual(mixed.historyIDs, ["a", "b"])
-        XCTAssertEqual(mixed.validFrom, "2005-01-01")
-        XCTAssertEqual(mixed.validTo, "2008-01-01")
-        let oldWins = RouteGraph.TemporalProvenance.aggregate(edges: [
-            edge(.relocatedNew, ids: []),
-            edge(.relocatedOld, ids: ["ex.old-bit"]),
-            edge(.current, ids: []),
-        ])
-        XCTAssertEqual(oldWins.temporalKind, .relocatedOld)
-        XCTAssertNotEqual(oldWins.temporalKind, .current)
-    }
-
     func testExistingHistorySectionSolverBoundsStayTheLegacyPair() throws {
         let root = try PortFixtures.repositoryRoot()
         let overlay = try RailHistoryOverlay.load(
@@ -419,15 +314,9 @@ final class RailHistoryTests: XCTestCase {
         })
         XCTAssertNil(section.properties.validFrom)
         XCTAssertEqual(section.properties.validTo, "2016-12-05")
-        let edges = RouteGraph.build(from: [section]).adjacency.values.flatMap { $0 }
-        XCTAssertFalse(edges.isEmpty)
-        for edge in edges {
-            XCTAssertNil(edge.validFrom)
-            XCTAssertEqual(edge.validTo, "2016-12-05")
-        }
     }
 
-    func testServiceValidityIsWhatTheSolverReads() throws {
+    func testOverlayExposesServiceValidity() throws {
         let json = """
         {
           "schema_version": "1", "revision": "r",
@@ -456,9 +345,6 @@ final class RailHistoryTests: XCTestCase {
         let overlay = try RailHistoryOverlay.decode(Data(json.utf8))
         XCTAssertEqual(overlay.sections[0].properties.validFrom, "2010-01-01")
         XCTAssertEqual(overlay.sections[0].properties.validTo, "2011-01-01")
-        let edge = try XCTUnwrap(RouteGraph.build(from: overlay.sections).adjacency.values.flatMap { $0 }.first)
-        XCTAssertEqual(edge.validFrom, "2010-01-01")
-        XCTAssertEqual(edge.validTo, "2011-01-01")
         XCTAssertNil(Stations.stationValidFrom(overlay.stations[0]))
         XCTAssertEqual(Stations.stationValidTo(overlay.stations[0]), "2019-11-01")
     }
@@ -546,7 +432,7 @@ final class RailHistoryTests: XCTestCase {
         XCTAssertEqual(sections[0].lines, sections[1].lines)
     }
 
-    func testIdentityPeriodCarriesClassCodesIntoGraphAndStationVariants() throws {
+    func testIdentityPeriodCarriesClassCodesIntoSectionAndStationVariants() throws {
         let json = """
         {
           "schema_version": "1", "revision": "identity-codes",
@@ -585,27 +471,13 @@ final class RailHistoryTests: XCTestCase {
         let predecessor = try XCTUnwrap(sections.first { $0.properties.historyId == "transfer.old" })
         XCTAssertEqual(predecessor.properties.railwayClassCode, "11")
         XCTAssertEqual(predecessor.properties.institutionTypeCode, "2")
-        XCTAssertEqual(
-            predecessor.physicalTrackIdentity,
-            .init(operatorName: "Old Operator", lineName: "Old Line", railwayClassCode: "11"))
+        XCTAssertEqual(predecessor.properties.operator, "Old Operator")
+        XCTAssertEqual(predecessor.properties.lineName, "Old Line")
         let oldStation = try XCTUnwrap(stations.first {
             $0.properties["history_id"] == .string("transfer.old")
         })
         XCTAssertEqual(oldStation.properties["railway_class_code"], .string("11"))
         XCTAssertEqual(Stations.stationInstitutionTypeCode(oldStation), "2")
-
-        let other = RouteGraph.SectionFeature(
-            properties: .init(
-                lineName: "Other Line", operator: "Old Operator",
-                institutionTypeCode: "2", railwayClassCode: "11"),
-            lines: [[junction, Coordinate(lon: 135.2, lat: 35.0)]])
-        let registryJunction = RouteGraph.PhysicalJunction(
-            id: "predecessor-junction",
-            from: .init(identity: predecessor.physicalTrackIdentity, coordinate: junction),
-            to: .init(identity: other.physicalTrackIdentity, coordinate: junction),
-            evidence: ["synthetic reviewed boundary"])
-        let graph = RouteGraph.build(from: sections + [other], junctions: [registryJunction])
-        XCTAssertFalse(graph.rejectedPhysicalJunctionIDs.contains("predecessor-junction"))
     }
 
     func testRejectsOverlappingIdentityPeriodsForSameSelector() {
@@ -632,117 +504,6 @@ final class RailHistoryTests: XCTestCase {
         XCTAssertThrowsError(try RailHistoryOverlay.decode(Data(json.utf8)))
     }
 
-    func testIdentityHistoryJunctionConnectsPredecessorThenSuccessor() throws {
-        let (graph, predecessor, successor, other, coordinate) = try identityJunctionFixture(
-            namingPredecessor: false)
-        XCTAssertFalse(graph.rejectedPhysicalJunctionIDs.contains("identity-junction"))
-        let predecessorKey = RouteGraph.physicalNodeKey(
-            coordinate, identity: predecessor.physicalTrackIdentity)
-        let successorKey = RouteGraph.physicalNodeKey(
-            coordinate, identity: successor.physicalTrackIdentity)
-        let otherKey = RouteGraph.physicalNodeKey(coordinate, identity: other.physicalTrackIdentity)
-        XCTAssertTrue(junctionLinks(graph, predecessorKey, otherKey, on: "2019-09-30"))
-        XCTAssertFalse(junctionLinks(graph, successorKey, otherKey, on: "2019-09-30"))
-        XCTAssertTrue(junctionLinks(graph, successorKey, otherKey, on: "2019-10-01"))
-        XCTAssertFalse(junctionLinks(graph, predecessorKey, otherKey, on: "2019-10-01"))
-    }
-
-    func testIdentityHistoryJunctionNamingPredecessorStillResolves() throws {
-        let (graph, predecessor, successor, other, coordinate) = try identityJunctionFixture(
-            namingPredecessor: true)
-        XCTAssertFalse(graph.rejectedPhysicalJunctionIDs.contains("identity-junction"))
-        let predecessorKey = RouteGraph.physicalNodeKey(
-            coordinate, identity: predecessor.physicalTrackIdentity)
-        let successorKey = RouteGraph.physicalNodeKey(
-            coordinate, identity: successor.physicalTrackIdentity)
-        let otherKey = RouteGraph.physicalNodeKey(coordinate, identity: other.physicalTrackIdentity)
-        XCTAssertTrue(junctionLinks(graph, predecessorKey, otherKey, on: "2019-09-30"))
-        XCTAssertTrue(junctionLinks(graph, successorKey, otherKey, on: "2019-10-01"))
-        XCTAssertFalse(junctionLinks(graph, predecessorKey, otherKey, on: "2019-10-01"))
-    }
-
-    func testIdentityHistoryJunctionRejectedOnlyWhenNothingResolves() throws {
-        let (graph, _, successor, other, coordinate) = try identityJunctionFixture(
-            namingPredecessor: false, extraMissingEndpoint: true)
-        XCTAssertFalse(graph.rejectedPhysicalJunctionIDs.contains("identity-junction"))
-        XCTAssertTrue(graph.rejectedPhysicalJunctionIDs.contains("missing-junction"))
-        XCTAssertTrue(graph.rejectedPhysicalJunctionReasons.contains {
-            $0.hasPrefix("missing-junction:") && $0.contains("existing vertex")
-        })
-        let successorKey = RouteGraph.physicalNodeKey(
-            coordinate, identity: successor.physicalTrackIdentity)
-        let otherKey = RouteGraph.physicalNodeKey(coordinate, identity: other.physicalTrackIdentity)
-        XCTAssertTrue(junctionLinks(graph, successorKey, otherKey, on: "2019-10-01"))
-    }
-
-    private func junctionLinks(
-        _ graph: RouteGraph.Graph, _ from: String, _ to: String, on date: String
-    ) -> Bool {
-        (graph.adjacency[from] ?? []).contains { edge in
-            edge.to == to && edge.physicalJunction != nil
-                && RouteGraph.RailValidity.isValid(
-                    validFrom: edge.validFrom, validTo: edge.validTo, on: date)
-        }
-    }
-
-    private func identityJunctionFixture(
-        namingPredecessor: Bool, extraMissingEndpoint: Bool = false
-    ) throws -> (
-        RouteGraph.Graph, RouteGraph.SectionFeature, RouteGraph.SectionFeature,
-        RouteGraph.SectionFeature, Coordinate
-    ) {
-        let json = """
-        {
-          "schema_version": "1", "revision": "identity-junction",
-          "sections": [], "stations": [], "retirements": [],
-          "identity_periods": [{
-            "history_id": "transfer.old",
-            "match": {
-              "line_name": "New Line", "operator": "New Operator",
-              "bbox": [134.0, 34.0, 136.0, 36.0], "targets": ["sections"]
-            },
-            "valid_to": "2019-10-01",
-            "as": {
-              "N02_001": "11", "N02_003": "Old Line", "N02_004": "Old Operator"
-            },
-            "source": "synthetic"
-          }]
-        }
-        """
-        let overlay = try RailHistoryOverlay.decode(Data(json.utf8))
-        let coordinate = Coordinate(lon: 135.1, lat: 35.0)
-        var sections = [RouteGraph.SectionFeature(
-            properties: .init(
-                lineName: "New Line", operator: "New Operator", railwayClassCode: "12"),
-            lines: [[Coordinate(lon: 135.0, lat: 35.0), coordinate]])]
-        var stations: [Stations.Feature] = []
-        _ = RailHistory.apply(overlay, sections: &sections, stations: &stations)
-        let predecessor = try XCTUnwrap(sections.first { $0.properties.historyId == "transfer.old" })
-        let successor = try XCTUnwrap(sections.first { $0.properties.operator == "New Operator" })
-        let other = RouteGraph.SectionFeature(
-            properties: .init(
-                lineName: "Other Line", operator: "Other Operator", railwayClassCode: "11"),
-            lines: [[coordinate, Coordinate(lon: 135.2, lat: 35.0)]])
-        let named = namingPredecessor ? predecessor : successor
-        var junctions = [RouteGraph.PhysicalJunction(
-            id: "identity-junction",
-            from: .init(identity: named.physicalTrackIdentity, coordinate: coordinate),
-            to: .init(identity: other.physicalTrackIdentity, coordinate: coordinate),
-            evidence: ["synthetic reviewed boundary"], validFrom: "1950-01-01")]
-        if extraMissingEndpoint {
-            junctions.append(RouteGraph.PhysicalJunction(
-                id: "missing-junction",
-                from: .init(
-                    identity: .init(operatorName: "Nobody", lineName: "Missing Line", railwayClassCode: "12"),
-                    coordinate: coordinate),
-                to: .init(identity: other.physicalTrackIdentity, coordinate: coordinate),
-                evidence: ["synthetic reviewed boundary"]))
-        }
-        let graph = RouteGraph.build(
-            from: sections + [other], junctions: junctions, identityPeriods: overlay.identityPeriods)
-        return (graph, predecessor, successor, other, coordinate)
-    }
-
     func testShouldCanonicalizeDisplayNetworkOnlyForCurrent() {
         XCTAssertTrue(RouteGraph.TemporalKind.shouldCanonicalizeDisplayNetwork(.current))
         XCTAssertFalse(RouteGraph.TemporalKind.shouldCanonicalizeDisplayNetwork(.historical))
@@ -756,7 +517,7 @@ extension RailHistoryTests {
         let package = try DatedServiceRouteFixture.package()
         let history = try DatedServiceRouteFixture.overlay()
         let context = try RailwayRouteChoices.AdmissionContext(history: history, civilDay: "2024-10-04")
-        let proposal = try XCTUnwrap(RecordedRouteAdmission.admission(
+        _ = try XCTUnwrap(RecordedRouteAdmission.admission(
             in: DatedServiceRouteFixture.train(on: "2024-10-04"), package: package,
             admissionContext: context).automaticChoice)
         let points = (0..<3).map { Coordinate(lon: 140.0 + Double($0) * 0.01, lat: 35.0) }
@@ -782,22 +543,12 @@ extension RailHistoryTests {
         XCTAssertEqual(Stations.stationValidTo(stations[1]), "2024-10-05")
         XCTAssertNil(Stations.stationValidTo(stations[3]))
         XCTAssertNil(Stations.stationValidTo(stations[4]))
-        let index = Stations.Index(.init(features: stations))
-        XCTAssertEqual(RouteSolver.filterStationCandidatesByRideDate([1], in: index, rideDate: "2008-08-08"), [])
-        XCTAssertEqual(RouteSolver.filterStationCandidatesByRideDate([1], in: index, rideDate: "2008-08-09"), [1])
-        XCTAssertEqual(RouteSolver.filterStationCandidatesByRideDate([0, 2, 3, 4], in: index, rideDate: "2024-10-05"), [3, 4])
-        let graph = RouteGraph.build(from: sections)
-        // Use the actual dated physical solver, not status resolution, to establish rail availability.
-        func solve(_ day: String?) -> RouteSolver.SolvedSection? {
-            RouteSolver.solveSection(RouteSection(from: "005230", to: "005239", lineNames: proposal.lineNames,
-                operatorNames: proposal.operatorNames), segmentIndex: 0,
-                train: .init(id: "dated-isumi", number: "", trainType: "", company: "", origin: "005230",
-                    destination: "005239", preferredLineNames: [], preferredOperatorNames: [],
-                    allowedInstitutionTypeCodes: nil, institutionFilterMode: "soft", rideDate: day),
-                country: "jp", graph: graph, stations: index)
+        func valid(_ index: Int, on day: String) -> Bool {
+            RouteGraph.RailValidity.isValid(validFrom: Stations.stationValidFrom(stations[index]),
+                                            validTo: Stations.stationValidTo(stations[index]), on: day)
         }
-        XCTAssertNotNil(solve("2024-10-04"))
-        XCTAssertNil(solve("2024-10-05"))
-        XCTAssertNil(solve(nil))
+        XCTAssertFalse(valid(1, on: "2008-08-08"))
+        XCTAssertTrue(valid(1, on: "2008-08-09"))
+        XCTAssertEqual([0, 2, 3, 4].filter { valid($0, on: "2024-10-05") }, [3, 4])
     }
 }

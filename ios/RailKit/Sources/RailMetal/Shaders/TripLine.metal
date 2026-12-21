@@ -15,7 +15,8 @@ struct TripVertex {
     float2 normal;        // offset 8:  GEOM-005/006 unit or mitered normal in MapPoint axes
     float  side;          // offset 16: +1 or -1 across ribbon
     float  distance;      // offset 20: centerline distance in MapPoints
-    float  widthKind;     // offset 24: 0 unselected, 1 selCasing, 2 selCore, 3 arrowOutline, 4 arrowInk
+    ushort widthKind;     // offset 24: TripStyle.WidthKind
+    short  deckOffset;    // offset 26: signed normalized approach weight
     float  dashKind;      // offset 28: 0 solid, 1 crossDay, 2 unproven
     float4 color;         // offset 32: straight linear RGB + base alpha (total 48 bytes)
 };
@@ -82,6 +83,12 @@ vertex TripRibbonOut tripRibbon_vertex(
     float inflatedHwPx = hwPx + aaPadPx;
 
     float2 centerPx = u.originPx + u.colX * v.pos.x + u.colY * v.pos.y;
+    // When ink is wider than the deck spacing, separate the strokes
+    // symmetrically. Bound displacement at regional scales and rotate with the map.
+    if (v.deckOffset != 0 && u.pxPerMp > 0.0) {
+        float extraMp = clamp(2.15 * u.hwUnselectedPx / u.pxPerMp - 128.0, 0.0, 512.0);
+        centerPx += u.colX * (0.5 * extraMp * float(v.deckOffset) / 32767.0);
+    }
     // Rotate MapPoint normal by view axes into screen-pixel space.
     float2 nPx = float2(
         u.axisX.x * v.normal.x - u.axisX.y * v.normal.y,

@@ -127,7 +127,7 @@ struct ServicePatternPickerView: View {
 
     var body: some View {
         let results = searchSnapshot
-        List {
+        RailMenuList {
             Section {
                 Button { RailTrace.mark("Button"); showsDateEditor.toggle() } label: {
                     Label(rideDate.map { pickerText("serviceDateValue", ["date": .string($0)]) }

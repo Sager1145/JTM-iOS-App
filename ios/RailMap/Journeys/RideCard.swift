@@ -95,7 +95,7 @@ private struct TripActionMeasurement: ViewModifier {
 /// route fail" from the train would be the fifth place in the app answering a
 /// question that has one answer.
 struct RideCard: View {
-    let train: Train
+    @RideDetailRecord var train: Train
     /// The resolved surface — see `JourneyPresentationResolver.selected`.
     var presentation: JourneyPresentation
     var dateChipTitle: String?
@@ -198,7 +198,8 @@ struct RideCard: View {
             VStack(alignment: .leading, spacing: RailSpacing.s2) {
                 JourneyServiceFields(train: train)
                 if name.original != nil {
-                    Text(verbatim: name.primary).tripElement(.translation).font(.subheadline)
+                    Text(verbatim: name.primary).tripElement(.translation)
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -445,16 +446,14 @@ struct RideCard: View {
                         .accessibilityHidden(progress < 0.5)
                         // Move the measured chip outside its local clipping frame.
                         .tripElement(.date)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .tripMetadataText(.subheadline)
                 }
             }
 
             VStack(alignment: .leading, spacing: 0) {
                 serviceTitle
                     .accessibilityIdentifier("selectedJourney-\(train.id)")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
+                    .tripMetadataText(.headline)
                     .contentTransition(.identity)
                     .lineLimit(progress > 0.5 ? nil : 1)
                     .fixedSize(horizontal: false, vertical: progress > 0.5)
@@ -526,6 +525,9 @@ struct RideCard: View {
                     action: onClose
                 )
                 .accessibilityIdentifier("journeyBackToList")
+                #if DEBUG
+                .modifier(TripSourceProbe(expansion: tripExpansion))
+                #endif
             }
             .padding(.top, actionsTopInset)
             .tripHeaderActions(tripExpansion)
@@ -845,3 +847,20 @@ private struct TripBodyReveal: ViewModifier {
         }
     }
 }
+
+#if DEBUG
+private struct TripSourceProbe: ViewModifier {
+    let expansion: TripExpansion
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if ProcessInfo.processInfo.arguments.contains("-probeTripSource"),
+           case .card(let motion) = expansion,
+           let row = motion.snapshot.frames[.row], !row.isEmpty {
+            let date = motion.snapshot.frames[.date]
+            content.accessibilityValue(Text(verbatim: "source=card date=\(date.map { row.intersects($0) } == true)"))
+        } else {
+            content
+        }
+    }
+}
+#endif

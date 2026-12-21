@@ -170,7 +170,7 @@ public enum JourneyPresentationResolver {
             subtitle: endpoints,
             status: nil,
             primaryAction: .locate,
-            secondaryActions: [.edit, .duplicate, .hide, .delete])
+            secondaryActions: [.edit, .inspectDetails, .duplicate, .hide, .delete])
     }
 
     private static func selectedRoute(

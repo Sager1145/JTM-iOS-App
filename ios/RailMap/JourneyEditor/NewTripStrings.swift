@@ -115,6 +115,22 @@ enum NewTripStrings {
             .en: "Choose on map", .ja: "地図で経路を選択",
             .zhHans: "在地图上选路", .zhHant: "在地圖上選路",
         ],
+        "ios.newTrip.stationActions": [
+            .en: "Station actions", .ja: "駅の操作", .zhHans: "车站操作", .zhHant: "車站操作",
+        ],
+        "ios.newTrip.beforeStation": [
+            .en: "Add station before", .ja: "前に駅を追加", .zhHans: "在此站前添加", .zhHant: "在此站前新增",
+        ],
+        "ios.newTrip.afterStation": [
+            .en: "Add station after", .ja: "後に駅を追加", .zhHans: "在此站后添加", .zhHant: "在此站後新增",
+        ],
+        "ios.newTrip.removeStation": [
+            .en: "Remove station", .ja: "駅を削除", .zhHans: "删除车站", .zhHant: "刪除車站",
+        ],
+        "ios.newTrip.addStation": [
+            .en: "Add station", .ja: "駅を追加",
+            .zhHans: "添加车站", .zhHant: "新增車站",
+        ],
         "ios.newTrip.insertStation": [
             .en: "Insert station or section", .ja: "駅・区間を追加",
             .zhHans: "插入车站或区间", .zhHant: "插入車站或區間",

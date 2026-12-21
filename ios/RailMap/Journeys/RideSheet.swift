@@ -358,9 +358,7 @@ struct TripRowSnapshot: Sendable {
     let space = UUID()
     let anchor = TripFlightAnchor()
     weak var panel: TripFlightAnchor?
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     var detail: RideDetailContent.RowJob?
-    #endif
     var row = CGRect.zero
     var labels: [TripElement: CGRect] = [:]
 
@@ -422,45 +420,34 @@ private struct TripElementMotion: ViewModifier {
     }
 }
 
-/// Keep both text layouts fixed. Their glyphs travel about the same center
-/// while the spring blends the original weight and color into the detail style.
-nonisolated struct TripLabelFlight: ViewModifier, Animatable {
-    var textScale: CGFloat {
-        sourceRatio + (1 - sourceRatio) * min(1, max(0, progress))
-    }
-
+/// A single glyph run travels in both directions. All styling comes from
+/// the same roles used in the list, never from an opacity handoff.
+nonisolated struct TripLabelFlight: ViewModifier {
     let element: TripElement
     let source: CGRect
     let sourceRatio: CGFloat
     let wraps: Bool
     var progress: CGFloat
 
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
+    var textScale: CGFloat {
+        sourceRatio + (1 - sourceRatio) * min(1, max(0, progress))
     }
 
     @ViewBuilder func body(content: Content) -> some View {
         let t = min(1, max(0, progress))
         switch element {
-        case .title, .service, .translation, .date, .departure, .arrival:
-            let targetScale = textScale
-            content
-                .scaleEffect(targetScale)
-                .opacity(t)
-                .overlay {
-                    rowLabel(content)
-                        .frame(width: source.width, height: source.height)
-                        .scaleEffect(targetScale / sourceRatio)
-                        .opacity(1 - t)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+        case .title, .service, .translation, .date, .departure, .arrival, .origin, .destination:
+            let label = content.scaleEffect(textScale)
+            if wraps {
+                label.modifier(CurvedTravel(source: source, progress: t, service: element == .service))
+            } else {
+                // Date, stations and clocks all use the same spring fraction.
+                // No independent arc or delayed catch-up at either endpoint.
+                label.visualEffect { view, proxy in
+                    let end = proxy.frame(in: .named(TripFlightSpace.panel))
+                    return view.offset(self.translation(to: end))
                 }
-                .modifier(Travel(source: source, date: element == .date, progress: t, wraps: wraps, service: element == .service))
-        case .origin, .destination:
-            // Both endpoint labels already use the same headline style.
-            // Keep the same glyphs rather than dimming identical copies.
-            content.modifier(Travel(source: source, date: false, progress: t))
+            }
         default:
             let start = source
             let rest = 1 - t
@@ -473,44 +460,40 @@ nonisolated struct TripLabelFlight: ViewModifier, Animatable {
         }
     }
 
-    @ViewBuilder private func rowLabel(_ content: Content) -> some View {
-        switch element {
-        case .title, .service, .date:
-            content.font(.footnote).foregroundStyle(RailPalette.detail)
-        case .translation:
-            content.font(.caption).foregroundStyle(.secondary)
-        case .departure, .arrival:
-            content.font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-        default:
-            content.multilineTextAlignment(element == .origin ? .leading : .trailing)
-        }
+    func translation(to target: CGRect) -> CGSize {
+        let rest = 1 - min(1, max(0, progress))
+        return CGSize(width: (source.midX - target.midX) * rest,
+                      height: (source.midY - target.midY) * rest)
     }
 
     // Let a wrapping name clear the service number vertically before
     // sliding underneath it. Both directions follow the same curve.
-    private struct Travel: ViewModifier {
+    private nonisolated struct CurvedTravel: ViewModifier, Animatable {
         let source: CGRect
-        let date: Bool
-        let progress: CGFloat
-        var wraps = false
-        var service = false
+        var progress: CGFloat
+        let service: Bool
+
+        var animatableData: CGFloat {
+            get { progress }
+            set { progress = newValue }
+        }
 
         func body(content: Content) -> some View {
             let start = source
+            let progress = min(1, max(0, self.progress))
             let rest = 1 - progress
             let squared = progress * progress
-            let name = wraps && !service
-            let horizontal = name ? 1 - squared * squared * progress : (date ? 1 - squared : rest)
+            let name = !service
+            let horizontal = name ? 1 - squared * squared * progress : rest
             // Separate the two baselines before their horizontal spans
             // intersect. The clearance vanishes at both endpoints.
             let clearance = 4 * progress * rest
-            let lift = wraps && service ? 0.6 * start.height * clearance : 0
+            let lift = service ? 0.6 * start.height * clearance : 0
             let lead = name ? 0.75 * start.height * clearance : 0
-            let rise = date ? 2 * start.height * progress : 0
             return content.visualEffect { view, proxy in
                 let target = proxy.frame(in: .named(TripFlightSpace.panel))
                 return view.offset(x: (start.midX - target.midX) * horizontal + lead,
-                                   y: (start.midY - target.midY + rise) * rest - lift)
+                                   y: (start.midY - target.midY) * rest - lift)
             }
         }
     }
@@ -518,14 +501,9 @@ nonisolated struct TripLabelFlight: ViewModifier, Animatable {
 
 // Keep the badge just below its traveling time. A separate translation
 // based on the entire row height can carry it through the action buttons.
-private nonisolated struct TripPlatformFlight: ViewModifier, Animatable {
+private nonisolated struct TripPlatformFlight: ViewModifier {
     let timeBottom: CGFloat
     var progress: CGFloat
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
 
     func body(content: Content) -> some View {
         let t = min(1, max(0, progress))
@@ -625,14 +603,18 @@ nonisolated struct TripCardPath: Shape {
     }
 }
 
-/// A visible inline timeline holds the source row until its actual data is
-/// ready. Cards without a timeline (including compact panels) need no wait.
+/// Allow a short preparation window without blocking interaction on a slow load.
 struct TripTimelinePending: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
         let pending = nextValue()
         value = value || pending
     }
+}
+
+private struct TripOpeningKey: Equatable {
+    let motion: ObjectIdentifier
+    let pending: Bool
 }
 
 /// Keep the moving glyphs fully opaque until they align with the source
@@ -679,10 +661,15 @@ private struct TripCardSurface: View {
                     // Scope completion to the moving mask. A native sheet
                     // can keep sibling animations in the parent transaction alive.
                     .transaction(value: progress) { transaction in
-                        guard !inverse, motion.phase == .closing,
-                              transaction.animation != nil else { return }
-                        transaction.addAnimationCompletion(criteria: .removed) {
-                            motion.finishReturn()
+                        guard !inverse, transaction.animation != nil else { return }
+                        if motion.phase == .opening {
+                            transaction.addAnimationCompletion(criteria: .logicallyComplete) {
+                                motion.finishOpening()
+                            }
+                        } else if motion.phase == .closing {
+                            transaction.addAnimationCompletion(criteria: .removed) {
+                                motion.finishReturn()
+                            }
                         }
                     }
             } else {
@@ -708,9 +695,8 @@ private struct TripCardSurface: View {
 
     let id: String
     let measurements: TripRowMeasurements
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     let initialDetail: RideDetailContent.RowJob?
-    #endif
+    let initialTimeline: RideDetailContent.Prepared?
     private(set) var snapshot: TripRowSnapshot
     private(set) var phase = Phase.initial
     private(set) var slidingOut = false
@@ -720,9 +706,8 @@ private struct TripCardSurface: View {
     init(id: String, row: TripRowMeasurements) {
         self.id = id
         measurements = row
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         initialDetail = row.detail
-        #endif
+        initialTimeline = row.detail?.value
         snapshot = row.snapshot()
     }
 
@@ -778,14 +763,18 @@ private struct TripCardSurface: View {
             RailEvents.record(.menu, "opening")
             #endif
         } completion: {
-            guard self.phase == .opening, !self.slidingOut else { return }
-            self.phase = .expanded
-            #if DEBUG
-            self.meter.finish()
-            RailEvents.record(.menu, "expanded")
-            #endif
-            self.detailsReady = true
+            self.finishOpening()
         }
+    }
+
+    fileprivate func finishOpening() {
+        guard phase == .opening, !slidingOut else { return }
+        phase = .expanded
+        #if DEBUG
+        meter.finish()
+        RailEvents.record(.menu, "expanded")
+        #endif
+        detailsReady = true
     }
 
     @ObservationIgnored private var onReturn: (@MainActor () -> Void)?
@@ -941,11 +930,19 @@ struct ExpandingTripCard<Content: View>: View {
             .modifier(TripHitTesting(motion: motion))
             // A constant tier survives direction changes and dismissal.
             .railLevel(.hero)
+            // Same train, new motion: a cached timeline may never change
+            // its pending flag. Always start a new task for the new selection.
             .overlayPreferenceValue(TripTimelinePending.self) { pending in
                 Color.clear
                     .allowsHitTesting(false)
-                    .task(id: pending) {
-                        guard !pending, motion.phase == .initial else { return }
+                    .task(id: TripOpeningKey(motion: ObjectIdentifier(motion), pending: pending)) {
+                        guard motion.phase == .initial else { return }
+                        if pending {
+                            // Give the timeline a chance to arrive before takeoff.
+                            // A stalled lookup must never leave both layers inert.
+                            do { try await Task.sleep(for: .milliseconds(150)) }
+                            catch { return }
+                        }
                         await TripFirstFrame.wait()
                         guard !Task.isCancelled, motion.phase == .initial else { return }
                         motion.expand()

@@ -259,6 +259,7 @@ import RailPresentation
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.1)).tap()
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
         let initial = row.frame
+        XCTAssertTrue(row.label.contains("2026-07-03"), row.label)
         for _ in 0..<5 {
             row.tap()
             let close = app.buttons["journeyBackToList"].firstMatch
@@ -266,6 +267,7 @@ import RailPresentation
             close.tap()
             XCTAssertTrue(close.waitForNonExistence(timeout: 6))
             XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            XCTAssertTrue(row.label.contains("2026-07-03"), row.label)
             XCTAssertEqual(row.frame.minY, initial.minY, accuracy: 0.5)
             XCTAssertEqual(row.frame.height, initial.height, accuracy: 0.5)
             if #available(iOS 26, *), monitor {
@@ -428,12 +430,13 @@ import RailPresentation
         row.tap()
         // The source stays mounted under the reversing mask. Existence
         // alone cannot establish that the visible list owns input again.
+        let close = app.buttons["journeyBackToList"].firstMatch
+        XCTAssertTrue(close.waitForNonExistence(timeout: 2))
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 2))
         row.tap()
         XCTAssertTrue(app.buttons["journeyMenuEdit"].firstMatch.waitForExistence(timeout: 5))
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.035, dy: 0.42))
         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.42)))
-        let close = app.buttons["journeyBackToList"].firstMatch
         XCTAssertTrue(close.isHittable)
         shot("swiped")
         close.tap()
@@ -555,7 +558,13 @@ import RailPresentation
         let ticket = app.descendants(matching: .any)["statisticsTicket"].firstMatch
         XCTAssertTrue(ticket.waitForExistence(timeout: 60))
         recordLayers("statsLoaded", in: app)
-        for _ in 0..<3 { app.swipeUp() }
+        // The iPad application centre is on the map. Keep every swipe in
+        // the stats column even after the ticket has scrolled out of view.
+        let column = ticket.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: column.midX, dy: bar.frame.minY - 60))
+        let end = origin.withOffset(CGVector(dx: column.midX, dy: max(column.minY, 150)))
+        for _ in 0..<3 { start.press(forDuration: 0.05, thenDragTo: end) }
         recordLayers("statsEnd", in: app)
         let years = app.staticTexts["Years"].firstMatch
         XCTAssertTrue(years.exists)

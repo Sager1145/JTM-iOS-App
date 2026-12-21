@@ -26,7 +26,7 @@ struct TimetableTripDetailView: View {
             into: [Int: TrainTimetableDatabase.StopTime]()) { result, stop in
                 if result[stop.sequence] == nil { result[stop.sequence] = stop }
             }
-        List {
+        RailMenuList {
             Section {
                 Text(detailText("serviceDate", ["date": .string(trip.serviceDate)]))
                 LabeledContent(localization.text("ios.ai.researchTrainNumber", fallback: "Operating train number"),

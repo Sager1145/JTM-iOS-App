@@ -29,11 +29,32 @@ private struct DetailActionSizing: ViewModifier {
     }
 }
 
+/// Swift String equality folds canonically equivalent spellings. The archive
+/// matches section endpoints by exact UTF-16 units, so SwiftUI must observe
+/// changed stop and section buffers before it decides to skip a detail body.
+/// Retaining the train keeps both buffers alive for the generation check.
+@propertyWrapper
+struct RideDetailRecord: Equatable, Sendable {
+    let wrappedValue: Train
+
+    init(wrappedValue: Train) {
+        self.wrappedValue = wrappedValue
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        let left = lhs.wrappedValue
+        let right = rhs.wrappedValue
+        return ArrayGeneration.same(left.stops, right.stops)
+            && ArrayGeneration.same(left.routeSections ?? [], right.routeSections ?? [])
+            && left == right
+    }
+}
+
 /// A recorded journey expressed with Flighty's information hierarchy while
 /// remaining a railway screen: service identity first, station pair second,
 /// then the chronological stop timeline and lower-priority metadata.
 struct RideDetailView: View {
-    let train: Train
+    @RideDetailRecord var train: Train
     /// Where the notes read card and form are presented; see `WorkspaceSurfacePolicy`.
     var host: WorkspaceSurfaceHost = .systemSheet
     var onSave: ((Train) -> Bool)?
@@ -159,7 +180,7 @@ struct RideDetailView: View {
 /// train number; the panel version does not, because its header *is* the
 /// identity and is still on screen at every stage.
 struct RideDetailContent: View {
-    let train: Train
+    @RideDetailRecord var train: Train
     var onRebuild: (() -> Int?)?
     var includesIdentity = true
     /// Whether this surface needs its own origin/destination summary card.
@@ -210,14 +231,32 @@ struct RideDetailContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var rebuild: RebuildPhase = .idle
     @State private var result: Prepared?
+    @State private var stagedTimeline: Prepared?
+
+    // A cold lookup can outlive the preparation window. Keep the size
+    // of the scroll content fixed while the card is traveling.
+    private func publish(_ value: Prepared) {
+        if !scrolls, !includesIdentity, case .card(let motion) = tripExpansion {
+            switch motion.phase {
+            case .opening:
+                stagedTimeline = value
+                return
+            case .closing:
+                return
+            case .initial, .expanded:
+                break
+            }
+        }
+        stagedTimeline = nil
+        result = value
+    }
+
     @Environment(\.tripExpansion) private var tripExpansion
 
     private var seed: Prepared? {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         if result == nil, !scrolls, !includesIdentity, case .card(let motion) = tripExpansion {
-            return motion.initialDetail?.value
+            return motion.initialTimeline
         }
-        #endif
         return nil
     }
     @State private var expansionRequest: DetailRequest?
@@ -251,7 +290,6 @@ struct RideDetailContent: View {
         let dark: Bool
     }
 
-    #if os(iOS) && !targetEnvironment(macCatalyst)
     // A row owns only its own preparation. Scrolling away cancels queued work.
     private actor Prefetch {
         static let shared = Prefetch()
@@ -263,7 +301,7 @@ struct RideDetailContent: View {
     @MainActor final class RowJob {
         fileprivate let key: DetailPreparation
         fileprivate let task: Task<Prepared, Error>
-        fileprivate private(set) var value: Prepared?
+        private(set) var value: Prepared?
 
         fileprivate init(_ key: DetailPreparation) {
             self.key = key
@@ -301,7 +339,6 @@ struct RideDetailContent: View {
             }
         }
     }
-    #endif
 
     private enum RebuildPhase: Equatable {
         case idle
@@ -311,22 +348,14 @@ struct RideDetailContent: View {
     @ScaledMetric(relativeTo: .subheadline) private var timeColumnWidth: CGFloat = 52
 
     fileprivate struct DetailRequest: Equatable, Sendable {
-        let train: Train
+        @RideDetailRecord var train: Train
 
         init(train: Train) {
             // Membership is read directly from the live train. A Groups save
             // must not replace the timeline and metadata with a loading view.
             var input = train
             input.journeyGroups = []
-            self.train = input
-        }
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            // Retained COW buffers distinguish exact record edits, including
-            // Unicode spelling changes that Swift String equality folds.
-            lhs.train == rhs.train
-                && ArrayGeneration.same(lhs.train.stops, rhs.train.stops)
-                && ArrayGeneration.same(lhs.train.routeSections ?? [], rhs.train.routeSections ?? [])
+            self._train = RideDetailRecord(wrappedValue: input)
         }
     }
 
@@ -353,24 +382,32 @@ struct RideDetailContent: View {
                 }
             } else {
                 if !scrolls && !includesIdentity, case .card = tripExpansion {
-                    Color.clear.frame(height: 0).preference(key: TripTimelinePending.self, value: true)
+                    if tripExpansion.detailsReady { loadingIndicator }
+                    else {
+                        Color.clear.frame(height: 0)
+                            .preference(key: TripTimelinePending.self, value: true)
+                    }
                 } else {
                     loadingIndicator
                 }
 
             }
         }
+        .onChange(of: stagedTimeline != nil && tripExpansion.detailsReady) { _, ready in
+            guard ready, let stagedTimeline else { return }
+            self.stagedTimeline = nil
+            if stagedTimeline.key == key { result = stagedTimeline }
+        }
         .task(id: key) {
-            #if os(iOS) && !targetEnvironment(macCatalyst)
             if !scrolls, !includesIdentity, case .card(let motion) = tripExpansion,
                let job = motion.initialDetail, job.key == key {
+                if motion.initialTimeline?.key == key { return }
                 if let value = try? await job.task.value {
                     guard !Task.isCancelled else { return }
-                    result = value
+                    publish(value)
                     return
                 }
             }
-            #endif
             guard !Task.isCancelled else { return }
             let worker = Task.detached(priority: .userInitiated) { try Self.prepare(key) }
             do {
@@ -378,7 +415,7 @@ struct RideDetailContent: View {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
-                result = value
+                publish(value)
             } catch { }
         }
     }
@@ -390,13 +427,14 @@ struct RideDetailContent: View {
         try Task.checkCancellation()
         let result = JourneyDetailSnapshot(train: train)
         try Task.checkCancellation()
-        let lines = RailPackStore.shared.riddenLines(for: train, badges: badges)
+        let timelineTrain = result.timelineTrain
+        let lines = RailPackStore.shared.riddenLines(for: timelineTrain, badges: badges)
         try Task.checkCancellation()
-        let summary = showSummary ? JourneyBranding.routeText(of: train, sequence: lines, badges: badges) : ""
+        let summary = showSummary ? JourneyBranding.routeText(of: timelineTrain, sequence: lines, badges: badges) : ""
         // Prepare the recorded timeline once, off the UI thread.
         // Scrolling, closing and other body updates reuse these arrays.
         let region = Region.resolved(train)
-        var record = train
+        var record = timelineTrain
         if pending { record.routeConfirmation = .pending }
         let sequence = pending ? RiddenLineSequence(train: record) : lines
         let visits = train.stops.enumerated().map {
@@ -670,7 +708,7 @@ struct RideDetailContent: View {
             .accessibilityIdentifier("rideDetailAutoPasses")
             .task(id: enabled ? request : nil) {
                 guard enabled, !ready else { return }
-                let train = train, badges = network?.badges
+                let train = detail.timelineTrain, badges = network?.badges
                 let worker = Task.detached(priority: .userInitiated) {
                     RailPackStore.shared.timelineVisits(for: train, badges: badges)
                 }

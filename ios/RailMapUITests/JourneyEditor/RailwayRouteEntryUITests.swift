@@ -8,7 +8,7 @@ final class RailwayRouteEntryUITests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
     }
 
     func testSavedJourneyOpensWithItsRouteAndSavesWithoutReplanning() {
@@ -45,11 +45,14 @@ final class RailwayRouteEntryUITests: XCTestCase {
         let destination = app.buttons["newTripDestination"]
         XCTAssertTrue(EditorUITestSupport.reveal(destination, in: app, unmountedRowIsAbove: true))
         XCTAssertTrue(waitForEnabled(destination, timeout: 20))
-        destination.tap()
+        let previousDestination = destination.label
+        EditorUITestSupport.tap(destination, in: app)
+        #if targetEnvironment(macCatalyst)
+        let search = app.textFields["panelSearchField"].firstMatch
+        #else
         let search = app.searchFields.firstMatch
+        #endif
         XCTAssertTrue(search.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.descendants(matching: .any)["stationPickerMap"].firstMatch.waitForExistence(timeout: 5),
-                      "The one station picker shows the map above its search.")
         search.tap()
         search.typeText("目黒")
         let row = app.buttons["newTripStation-jp-東日本旅客鉄道-山手線-004072"]
@@ -62,10 +65,19 @@ final class RailwayRouteEntryUITests: XCTestCase {
             swipes += 1
         }
         XCTAssertTrue(row.exists, app.debugDescription)
+        #if targetEnvironment(macCatalyst)
+        row.click()
+        #else
+        if app.keyboards.firstMatch.exists {
+            search.typeText("\n")
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
+        }
         row.tap()
-        // A tap while the search keyboard is up may only resign the field.
-        if app.searchFields.firstMatch.exists, row.waitForExistence(timeout: 2) { row.tap() }
-        XCTAssertTrue(app.searchFields.firstMatch.waitForNonExistence(timeout: 8))
+        #endif
+        XCTAssertTrue(search.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(EditorUITestSupport.reveal(destination, in: app, unmountedRowIsAbove: true))
+        XCTAssertNotEqual(destination.label, previousDestination)
+        XCTAssertTrue(destination.label.contains("目黒") || destination.label.contains("Meguro"), destination.label)
         XCTAssertFalse(app.descendants(matching: .any)["newTripSavedRoute"].firstMatch.exists,
                        "A new destination replaces the saved route.")
         // A replan shows a candidate, or says why there is none.
@@ -80,13 +92,22 @@ final class RailwayRouteEntryUITests: XCTestCase {
         XCTAssertTrue(discard.waitForExistence(timeout: 5), "A replanned route is an unsaved change.")
         discard.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+        // The editor uses the shared Metal map. After dismissal the original
+        // route must be back in the host, without the temporary draft.
+        let status = app.staticTexts["railMapRenderStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            status.label.contains(";targetRideReady:1;") && status.label.contains(";tripsSettled:1;")
+        }, object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 30), .completed, status.label)
     }
 
     private func launchSeededEditor() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-interface-language", "en"]
+        let journeyID = "ui-tokyo-shinagawa-\(UUID().uuidString.prefix(8))"
         let journey: [String: Any] = [
-            "id": "ui-tokyo-shinagawa-\(UUID().uuidString.prefix(8))",
+            "id": journeyID,
             "date": "2026-10-12",
             "number": "Route entry",
             "origin": "品川",
@@ -99,7 +120,10 @@ final class RailwayRouteEntryUITests: XCTestCase {
                 EditorLaunchSupport.stop("大崎", code: "004135", type: "destination", arrival: "09:03"),
             ],
         ]
-        EditorLaunchSupport.launchEditing(app, journey: journey)
+        EditorLaunchSupport.launchEditing(app, journey: journey, environment: [
+            UITestLaunchConfiguration.Key.readyRide.rawValue: journeyID,
+            UITestLaunchConfiguration.Key.stage.rawValue: "medium",
+        ])
         return app
     }
 

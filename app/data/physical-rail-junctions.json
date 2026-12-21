@@ -304622,6 +304622,173 @@
       "validFrom": null,
       "validTo": null,
       "temporalEvidence": "Physical connection documented by https://ja.wikipedia.org/wiki/%E8%8A%B8%E5%82%99%E7%B7%9A (芸備線 runs 備中神代–広島 and terminates at the 山陽本線 station 広島). No opening or closing bound is asserted here: every traversed edge keeps its own history validity, so this row does not widen the dates either line is routable."
+    },
+    {
+      "id": "tw-tra-zhunan-mainline",
+      "region": "tw",
+      "station": "竹南",
+      "stationCode": "TRA-1250",
+      "lineIDs": [
+        "tw-tra-western-north",
+        "tw-tra-taichung"
+      ],
+      "from": {
+        "identity": {
+          "operatorName": "國營臺灣鐵路股份有限公司",
+          "lineName": "縱貫線北段",
+          "railwayClassCode": "11"
+        },
+        "coordinate": [
+          120.880647,
+          24.686765
+        ]
+      },
+      "to": {
+        "identity": {
+          "operatorName": "國營臺灣鐵路股份有限公司",
+          "lineName": "臺中線",
+          "railwayClassCode": "11"
+        },
+        "coordinate": [
+          120.880647,
+          24.686765
+        ]
+      },
+      "evidence": [
+        "https://www.openstreetmap.org/node/6627265585/history/4",
+        "https://www.openstreetmap.org/way/1075249266/history/6",
+        "https://www.openstreetmap.org/way/747411508/history/8"
+      ],
+      "geometryEvidence": "Both TRA rows end a surveyed section at [120.880647, 24.686765] in app/data/rail-sections-tw.json (TDX/NLSC, see app/public/rail/tw-2025.sources.md). OpenStreetMap contributors independently map the 竹南 throat with 縱貫線北段 way 1075249266 and 臺中線 way 747411508 sharing railway switch node 6627265585. The switch establishes track continuity. This record uses the package station boundary and adds no new geometry.",
+      "reviewedAt": "2026-12-21",
+      "validFrom": null,
+      "validTo": null,
+      "temporalEvidence": "The linked switch and track versions establish the present connection. No opening or closure date is inferred. Each section retains its own date restrictions."
+    },
+    {
+      "id": "tw-tra-suaoxin-mainline",
+      "region": "tw",
+      "station": "蘇澳新",
+      "stationCode": "TRA-7130",
+      "lineIDs": [
+        "tw-tra-north-link",
+        "tw-tra-yilan"
+      ],
+      "from": {
+        "identity": {
+          "operatorName": "國營臺灣鐵路股份有限公司",
+          "lineName": "北迴線",
+          "railwayClassCode": "11"
+        },
+        "coordinate": [
+          121.827729,
+          24.608778
+        ]
+      },
+      "to": {
+        "identity": {
+          "operatorName": "國營臺灣鐵路股份有限公司",
+          "lineName": "宜蘭線",
+          "railwayClassCode": "11"
+        },
+        "coordinate": [
+          121.827729,
+          24.608778
+        ]
+      },
+      "evidence": [
+        "https://www.openstreetmap.org/node/2074787512/history/4",
+        "https://www.openstreetmap.org/way/197197702/history/12",
+        "https://www.openstreetmap.org/way/1033384958/history/7"
+      ],
+      "geometryEvidence": "Both TRA rows end a surveyed section at [121.827729, 24.608778] in app/data/rail-sections-tw.json (TDX/NLSC, see app/public/rail/tw-2025.sources.md). OpenStreetMap contributors independently map the 蘇澳新 throat with 北迴線 way 197197702 and 宜蘭線 way 1033384958 sharing railway switch node 2074787512. The switch establishes track continuity. This record uses the package station boundary and adds no new geometry.",
+      "reviewedAt": "2026-12-21",
+      "validFrom": null,
+      "validTo": null,
+      "temporalEvidence": "The linked switch and track versions establish the present connection. No opening or closure date is inferred. Each section retains its own date restrictions."
+    },
+    {
+      "id": "tw-tra-badu-mainline",
+      "region": "tw",
+      "station": "八堵",
+      "stationCode": "TRA-0920",
+      "lineIDs": [
+        "tw-tra-yilan",
+        "tw-tra-western-north"
+      ],
+      "from": {
+        "identity": {
+          "operatorName": "國營臺灣鐵路股份有限公司",
+          "lineName": "宜蘭線",
+          "railwayClassCode": "11"
+        },
+        "coordinate": [
+          121.728867,
+          25.108703
+        ]
+      },
+      "to": {
+        "identity": {
+          "operatorName": "國營臺灣鐵路股份有限公司",
+          "lineName": "縱貫線北段",
+          "railwayClassCode": "11"
+        },
+        "coordinate": [
+          121.728867,
+          25.108703
+        ]
+      },
+      "evidence": [
+        "https://www.openstreetmap.org/node/3984192979/history/6",
+        "https://www.openstreetmap.org/way/194097697/history/22",
+        "https://www.openstreetmap.org/way/34618536/history/29"
+      ],
+      "geometryEvidence": "Both TRA rows end a surveyed section at [121.728867, 25.108703] in app/data/rail-sections-tw.json (TDX/NLSC, see app/public/rail/tw-2025.sources.md). OpenStreetMap contributors independently map the 八堵 throat with 宜蘭線 way 194097697 and 縱貫線北段 way 34618536 sharing railway switch node 3984192979. The switch establishes track continuity. This record uses the package station boundary and adds no new geometry.",
+      "reviewedAt": "2026-12-21",
+      "validFrom": null,
+      "validTo": null,
+      "temporalEvidence": "The linked switch and track versions establish the present connection. No opening or closure date is inferred. Each section retains its own date restrictions."
+    },
+    {
+      "id": "yokohama-toyoko-minatomirai",
+      "region": "jp",
+      "station": "横浜",
+      "stationCode": "004633",
+      "lineIDs": [
+        "jp-東急電鉄-東横線",
+        "jp-横浜高速鉄道-みなとみらい21線"
+      ],
+      "from": {
+        "identity": {
+          "operatorName": "東急電鉄",
+          "lineName": "東横線",
+          "railwayClassCode": "12"
+        },
+        "coordinate": [
+          139.62275,
+          35.46687
+        ]
+      },
+      "to": {
+        "identity": {
+          "operatorName": "横浜高速鉄道",
+          "lineName": "みなとみらい21線",
+          "railwayClassCode": "12"
+        },
+        "coordinate": [
+          139.62275,
+          35.46687
+        ]
+      },
+      "evidence": [
+        "https://www.tokyu.co.jp/history/chapter07_2_2/",
+        "https://www.tokyu.co.jp/railway/train-history/ty/"
+      ],
+      "geometryEvidence": "MLIT N02 app/data/rail-sections.json features 12641 (東横線) and 809 (みなとみらい21線) share the entire surveyed section from [139.62275,35.46687] to [139.62195,35.466]. Feature 12639 approaches its north endpoint and 813 continues from its south endpoint. Tokyu corporate history §7-2-2-1 documents the underground construction and track cutover at 横浜. Only the north endpoint joins these two identities. No track is added.",
+      "reviewedAt": "2026-12-21",
+      "validFrom": "2004-02-01",
+      "validTo": null,
+      "temporalEvidence": "Tokyu corporate history §7-2-2-1 documents the underground cutover after the last service on January 30, 2004, service only to Yokohama on January 31 and the start of through operation on February 1. The join is available from February 1, 2004."
     }
   ]
 }

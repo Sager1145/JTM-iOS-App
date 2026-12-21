@@ -7,11 +7,15 @@ final class MapLargeDatasetTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     func testAll286SampleJourneysWithJapanNetworkLoadingPanAndToggle() throws {
-        XCUIDevice.shared.orientation = .portrait
+        // The 75-second residence begins after six imports and three pans.
+        // Keep the entire dwell even when the imports take over 105 seconds.
+        executionTimeAllowance = 480
+        UITestLaunchSupport.orientDevice(.portrait)
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.uiTestLaunch[.tab] = "all"
+        app.uiTestLaunch[.statsRegion] = "all"
         app.uiTestLaunch[.stage] = "medium"
         app.uiTestLaunch[.gestureTarget] = "1"
         app.uiTestLaunch[.journeyInventory] = "1"
@@ -24,36 +28,7 @@ final class MapLargeDatasetTests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         if toggle.isSelected { toggle.tap() }
 
-        app.buttons["utilityMenuButton"].tap()
-        let data = app.buttons["utilityDataButton"]
-        XCTAssertTrue(data.waitForExistence(timeout: 10))
-        data.tap()
-        let samples = [
-            // The data page follows Region.ordered: scroll through it once.
-            "Load Macao Sample Data", "Load Hong Kong Sample Data",
-            "Load Taiwan Sample Data",
-            "Load Full Sample Data", "Load New Year Grand Loop",
-            "Load Tokyo Limited-Express Loop"
-        ]
-        for name in samples {
-            let button = app.buttons[name].firstMatch
-            for _ in 0..<15 {
-                if button.exists && button.isHittable { break }
-                app.collectionViews.firstMatch.swipeUp()
-            }
-            XCTAssertTrue(button.exists, "Missing sample: \(name)")
-            XCTAssertTrue(button.isHittable, "Sample not reachable: \(name)")
-            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                button.exists && button.isEnabled
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 30), .completed)
-            button.tap()
-            let imported = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                button.exists && button.isEnabled
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [imported], timeout: 30), .completed)
-        }
-        app.buttons["utilityCloseButton"].tap()
+        importAllSamples(in: app)
 
         func fields() -> [String: String] {
             Dictionary(status.label.split(separator: ";").compactMap { field in
@@ -72,8 +47,8 @@ final class MapLargeDatasetTests: XCTestCase {
             let rendered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 let state = fields()
                 return state["network"] == "rendered"
-                    && (Int(state["lines"] ?? "") ?? 0) > 0
-                    && (Int(state["overlays"] ?? "") ?? 0) > 0
+                    && (Int(state["railBatches"] ?? "") ?? 0) > 0
+                    && (Int(state["railTiles"] ?? "") ?? 0) > 0
                     && state["covered"] == "1"
             }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [rendered], timeout: 90), .completed)
@@ -91,11 +66,12 @@ final class MapLargeDatasetTests: XCTestCase {
         let allRides = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let state = inventoryFields()
             return state["registered"] == "286" && state["phase"] == "loaded"
-                && state["drawable"] == fields()["rides"]
+                && fields()["tripsSettled"] == "1"
+                && state["drawable"] == fields()["tripInputs"]
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [allRides], timeout: 180), .completed,
                        "All 286 records must finish processing: \(inventory.label); \(status.label)")
-        XCTAssertGreaterThan(Int(fields()["rides"] ?? "") ?? 0, 0)
+        XCTAssertGreaterThan(Int(fields()["tripInputs"] ?? "") ?? 0, 0)
         record("all-286-imported")
         // Imports deliberately focus their region. Relaunch the persisted
         // complete store to apply the Japan camera before testing its network.
@@ -109,7 +85,8 @@ final class MapLargeDatasetTests: XCTestCase {
             return (36...38).contains(lat) && (137...139).contains(lon)
                 && inventoryFields()["registered"] == "286"
                 && inventoryFields()["phase"] == "loaded"
-                && state["rides"] == inventoryFields()["drawable"]
+                && state["tripsSettled"] == "1"
+                && state["tripInputs"] == inventoryFields()["drawable"]
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [japanCamera], timeout: 180), .completed)
         let target = app.otherElements["railMapGestureTarget"]
@@ -165,7 +142,7 @@ final class MapLargeDatasetTests: XCTestCase {
             waitForNetwork()
             record("all-286-toggle-pan-\(index)")
             XCTAssertEqual(inventoryFields()["registered"], "286")
-            XCTAssertEqual(fields()["rides"], inventoryFields()["drawable"])
+            XCTAssertEqual(fields()["tripInputs"], inventoryFields()["drawable"])
             XCTAssertTrue((30...45).contains(Double(fields()["centerLat"] ?? "") ?? 0))
             XCTAssertTrue((125...150).contains(Double(fields()["centerLon"] ?? "") ?? 0))
         }
@@ -180,44 +157,51 @@ final class MapLargeDatasetTests: XCTestCase {
             Thread.sleep(forTimeInterval: 5)
         }
         XCTAssertEqual(inventoryFields()["registered"], "286")
-        XCTAssertEqual(fields()["rides"], inventoryFields()["drawable"])
+        XCTAssertEqual(fields()["tripInputs"], inventoryFields()["drawable"])
         let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screen.name = "all-286-final-japan-network"
         screen.lifetime = .keepAlways
         add(screen)
     }
-}
 
-/// Import through the product controls into each test's isolated store.
-@MainActor
-enum MapSampleUITestSupport {
-    static func importAllSamples(in app: XCUIApplication) {
-        let menu = app.buttons["utilityMenuButton"]
+    private func importAllSamples(in app: XCUIApplication) {
+        func reveal(_ item: XCUIElement) {
+            for _ in 0..<12 {
+                if item.exists && item.isHittable { return }
+                #if targetEnvironment(macCatalyst)
+                app.collectionViews.firstMatch.scroll(byDeltaX: 0, deltaY: -240)
+                #else
+                app.swipeUp()
+                #endif
+            }
+            XCTAssertTrue(item.exists && item.isHittable, "Unreachable sample control: \(item)")
+        }
+
+        let menu = app.descendants(matching: .any)["utilityMenuButton"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 15))
         menu.tap()
         let data = app.buttons["utilityDataButton"]
         XCTAssertTrue(data.waitForExistence(timeout: 10))
         data.tap()
-        for name in ["Load Macao Sample Data", "Load Hong Kong Sample Data",
-                     "Load Taiwan Sample Data",
-                     "Load Full Sample Data", "Load New Year Grand Loop",
-                     "Load Tokyo Limited-Express Loop"] {
-            let button = app.buttons[name].firstMatch
-            for _ in 0..<15 where !button.isHittable {
-                app.collectionViews.firstMatch.swipeUp()
-            }
-            XCTAssertTrue(button.exists, "Missing sample: \(name)")
-            XCTAssertTrue(button.isHittable, "Sample not reachable: \(name)")
-            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                button.exists && button.isEnabled
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 30), .completed)
+        let link = app.descendants(matching: .any)["dataSampleTripsLink"].firstMatch
+        reveal(link)
+        link.tap()
+        // Follow Region.enabledOrdered, then each region's sample order.
+        for resource in ["train-store-mo", "train-store-hk", "train-store-tw",
+                         "train-store", "new-year-grand-loop", "tokyo-limited-express-loop"] {
+            let button = app.buttons["sampleTrips-\(resource)"].firstMatch
+            reveal(button)
+            XCTAssertTrue(button.wait(for: \.isEnabled, toEqual: true, timeout: 30))
             button.tap()
-            let imported = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                button.exists && button.isEnabled
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [imported], timeout: 30), .completed)
+            let confirm = app.buttons["sampleAddConfirm"].firstMatch
+            XCTAssertTrue(confirm.waitForExistence(timeout: 8), resource)
+            confirm.tap()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 10), resource)
+            XCTAssertTrue(button.wait(for: \.isEnabled, toEqual: true, timeout: 30), resource)
         }
-        app.buttons["utilityCloseButton"].tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let close = app.buttons["utilityCloseButton"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.tap()
     }
 }

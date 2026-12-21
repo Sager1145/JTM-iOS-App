@@ -21,3 +21,13 @@ these boundaries; do not remove or weaken them to make a later audit pass.
 - Apple basemap dimming must cover the full viewport above the basemap and
   below railway drawing. Do not reintroduce per-tile dimming or an additional
   dimming animation during route highlighting.
+
+# Simulator usage
+
+- Keep at most two Apple simulators booted at a time across concurrent sessions.
+  Check `xcrun simctl list devices booted` before launching a simulator and
+  reuse a compatible device when available. Disable parallel test clones when
+  they could exceed the limit.
+- Shut down unused simulators promptly, including after testing. Check for
+  active work in other sessions before shutting down a device. Verify the
+  remaining booted devices after cleanup.

@@ -20,12 +20,17 @@ struct JourneySearchField: View {
     @FocusState.Binding var isFocused: Bool
     var prompt: Text? = nil
     var fieldID = "journeySearchField"
+    var isWorkspaceSearch = false
 
     @Environment(AppLocalization.self) private var localization
     @Environment(PanelMorph.self) private var morph: PanelMorph?
 
     var body: some View {
         let shape = Capsule()
+        // A transparent viewport can leave a native editor in the iPad
+        // accessibility tree. Keep the same resting label and row dimensions
+        // but only host the interactive control when the workspace opens.
+        let compact = isWorkspaceSearch && morph?.stage == .compact
         HStack(spacing: RailSpacing.s8) {
             Image(systemName: "magnifyingglass")
                 .railGlyph(.inline)
@@ -33,36 +38,46 @@ struct JourneySearchField: View {
                 .accessibilityHidden(true)
             let hint = prompt ?? Text(localization.countryText(
                 "ph.search", fallback: "Train, station, or identifier"))
-            TextField(text: ($query).railTraced("TextField"), prompt: Text("")) { hint }
-                .textFieldStyle(.plain)
-                // Draw the resting label in the same SwiftUI layout as the
-                // icon. The native editor retains focus and caret handling.
-                .foregroundStyle(isFocused ? Color.primary : Color.clear)
-                .background(alignment: .leading) {
-                    if query.isEmpty || !isFocused {
-                        (query.isEmpty ? hint : Text(verbatim: query))
-                            .foregroundStyle(query.isEmpty ? RailPalette.detail : Color.primary)
-                            .lineLimit(1)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
+            ZStack(alignment: .leading) {
+                (query.isEmpty ? hint : Text(verbatim: query))
+                    .foregroundStyle(query.isEmpty ? RailPalette.detail : Color.primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(query.isEmpty || !isFocused ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                if !compact {
+                    TextField(text: ($query).railTraced("TextField"), prompt: Text("")) { hint }
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(isFocused ? Color.primary : Color.clear)
+                        .focused($isFocused)
+                        .submitLabel(.search)
+                        .onSubmit {
+                            RailTrace.mark("onSubmit")
+                            onSubmit()
+                            isFocused = false
+                        }
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        #if !targetEnvironment(macCatalyst)
+                        .contentShape(.accessibility, Rectangle())
+                        #endif
+                        .accessibilityIdentifier(fieldID)
+                        .transition(.identity)
                 }
-                .focused($isFocused)
-                .submitLabel(.search)
-                .onSubmit {
-                    RailTrace.mark("onSubmit")
-                    onSubmit()
-                    isFocused = false
-                }
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .accessibilityIdentifier(fieldID)
+            }
             if !query.isEmpty {
                 clearButton
+                    .allowsHitTesting(!compact)
+                    .accessibilityHidden(compact)
             }
         }
         .padding(.horizontal, WorkspaceMenuMetrics.fieldHorizontalInset)
         .frame(minHeight: WorkspaceMenuMetrics.touchSide)
+        #if !targetEnvironment(macCatalyst)
+        // Isolate the field and clear button from the list viewport's shape.
+        .accessibilityElement(children: .contain)
+        #endif
         .background(RailPalette.field, in: shape)
         .overlay {
             shape.strokeBorder(RailPalette.accent, lineWidth: 1.5)

@@ -17,11 +17,13 @@ final class RouteStressTests: XCTestCase {
         try assertCompleteImport(imported)
         attach(imported.raw, name: "large-import-metrics")
 
-        // A loaded model count is insufficient: wait until geometry for the
-        // complete large document actually reaches the map coordinator.
+        // The host receives the full inventory. The renderer prepares at most
+        // 500 rides even when the source contains thousands of records.
         let map = app.staticTexts["railMapRenderStatus"]
         let rendered = try wait(map, timeout: 300) {
-            $0.int("rides") == imported.int("expected") && $0.int("rebuilds") > 0
+            $0.int("inventoryCount") == imported.int("expected")
+                && $0.int("preparedRides") == min(500, imported.int("expected")) && $0.int("inputsReady") == 1
+                && $0.int("rebuilds") > 0 && $0.int("meshVertices") > 0
         }
         attach(rendered.raw, name: "large-map-render-metrics")
         app.buttons["routeStressRoundtrip"].tap()
@@ -30,7 +32,8 @@ final class RouteStressTests: XCTestCase {
         XCTAssertEqual(roundtrip.int("stored"), imported.int("expected"))
         XCTAssertEqual(roundtrip.int("loaded"), imported.int("expected"))
         XCTAssertGreaterThan(roundtrip.int("bytes"), 100_000, "The export was unexpectedly small.")
-        XCTAssertEqual(roundtrip.int("countries"), 5)
+        XCTAssertEqual(roundtrip["regionCodes"], "hk,jp,mo,tw")
+        XCTAssertEqual(roundtrip.int("dates"), imported.int("dates"))
         attach(roundtrip.raw, name: "large-roundtrip-metrics")
     }
 
@@ -41,7 +44,11 @@ final class RouteStressTests: XCTestCase {
         let map = app.staticTexts["railMapRenderStatus"]
         let imported = try wait(status, timeout: 300) { $0["phase"] == "ready" }
         try assertCompleteImport(imported)
-        _ = try wait(map, timeout: 300) { $0.int("rides") == imported.int("expected") }
+        _ = try wait(map, timeout: 300) {
+            $0.int("inventoryCount") == imported.int("expected")
+                && $0.int("preparedRides") == min(500, imported.int("expected")) && $0.int("inputsReady") == 1
+                && $0.int("meshVertices") > 0
+        }
 
         app.buttons["routeStressAdd"].tap()
         let added = try wait(status, timeout: 90) {
@@ -70,9 +77,9 @@ final class RouteStressTests: XCTestCase {
         let measuredGap = try XCTUnwrap(Int(finished["maxFrameGapMs"] ?? ""),
                                        "Missing or invalid maxFrameGapMs: \(finished.raw)")
         XCTAssertGreaterThanOrEqual(measuredGap, 0, "A negative gap is missing measurement evidence.")
+        attach(finished.raw + ";settleSeconds:\(settleSeconds)", name: "rapid-switch-responsiveness")
         XCTAssertLessThanOrEqual(measuredGap, maximumGap,
                                  "The main display link stalled during rapid highlight/date changes.")
-        attach(finished.raw + ";settleSeconds:\(settleSeconds)", name: "rapid-switch-responsiveness")
         attach(selected.raw, name: "rapid-switch-installed-selection")
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "stress-final-selected-route"
@@ -103,7 +110,7 @@ final class RouteStressTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(status.int("expected"), 50)
         XCTAssertEqual(status.int("stored"), status.int("expected"))
         XCTAssertEqual(status.int("loaded"), status.int("expected"))
-        XCTAssertEqual(status.int("countries"), 5, "A country was lost during real import.")
+        XCTAssertEqual(status["regionCodes"], "hk,jp,mo,tw", "A country was lost during real import.")
         XCTAssertGreaterThanOrEqual(status.int("dates"), 5, "The dataset did not exercise distinct real sample dates.")
         XCTAssertEqual(status["error"], "none")
     }
@@ -112,10 +119,11 @@ final class RouteStressTests: XCTestCase {
         let settled = try wait(element, timeout: timeout) {
             $0["submittedSelection"] == requested["requested"]
                 && $0["submittedDate"] == requested["date"]
-                && $0.int("selectionExpectedParts") > 0
-                && $0.int("selectionParts") == $0.int("selectionExpectedParts")
-                && $0.int("selectionCasingParts") == $0.int("selectionParts")
-                && $0.int("selectionRenderers") > 0 && $0.int("selectionSettled") == 1
+                && $0.int("inventoryCount") == requested.int("expected")
+                && $0["meshSelection"] == requested["requested"]
+                && $0.int("selectedCompiled") == 1 && $0.int("inputsReady") == 1
+                && $0.int("meshCoreIndices") > 0 && $0.int("meshVertices") > 0
+                && $0.int("meshCasingIndices") == $0.int("meshCoreIndices")
         }
         XCTAssertEqual(settled["submittedSelection"], requested["requested"])
         return settled
@@ -124,14 +132,16 @@ final class RouteStressTests: XCTestCase {
     private func wait(_ element: XCUIElement, timeout: TimeInterval,
                       condition: @escaping (Status) -> Bool) throws -> Status {
         XCTAssertTrue(element.waitForExistence(timeout: min(timeout, 30)), "Missing DEBUG stress/readiness probe.")
+        // A false XCUIElement predicate automatically captures a debug
+        // hierarchy. With 1,100 journeys that blocks the same main thread
+        // whose display link we measure. Read just the probe until settled.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
         var latest = Status(raw: element.label)
-        let predicate = NSPredicate { _, _ in
+        while latest["phase"] != "failed", !condition(latest), ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 0.5)
             latest = Status(raw: element.label)
-            if latest["phase"] == "failed" { return true }
-            return condition(latest)
         }
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout)
-        guard result == .completed, latest["phase"] != "failed", condition(latest) else {
+        guard latest["phase"] != "failed", condition(latest) else {
             attach(latest.raw, name: "stress-readiness-failure")
             XCTFail("Stress readiness did not settle: \(latest.raw)")
             throw ReadinessFailure()

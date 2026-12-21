@@ -92,7 +92,7 @@ private struct CallingPatternChoices: View, JourneyEditorLabelling {
     @State private var conflict = false
 
     var body: some View {
-        List {
+        RailMenuList {
             if conflict {
                 RailStatusLabel(kind: .warning, text: localization.text("ios.newTrip.fillConflict"))
             }

@@ -28,37 +28,29 @@ struct RiddenRouteStoreLandingTests {
             region: "jp")
     }
 
-    private func settle(_ store: RiddenRouteStore, until done: () -> Bool) async {
-        for _ in 0..<600 where !done() { try? await Task.sleep(for: .milliseconds(50)) }
-    }
-
-    @Test func landedResolveSurvivesLaterLoadPublishes() async {
-        let store = RiddenRouteStore()
-        let a = train("a"), b = train("b")
-        store.load(trains: [a, b])
-        store.resolve(a)
-        // Item 3: while the solve is in flight no partial publish may clear it.
-        var sawLanding = false
-        await settle(store) {
-            if store.routeEntries["a"] == nil {
-                #expect(store.resolvingIDs.contains("a"))
-            } else {
-                sawLanding = true
-            }
-            return sawLanding
+    @Test func landedResolveSurvivesLaterLoadPublish() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = UserTripTileStore(url: url)
+        let first = RiddenRouteStore.PackInput(train: train("first"), country: "jp")
+        let second = RiddenRouteStore.PackInput(train: train("second"), country: "jp")
+        let batch = [first, second].map {
+            UserTripTileStore.BatchEntry(
+                kind: .diagnostic, trainID: $0.trainID, fingerprint: $0.fingerprint,
+                country: $0.country, trip: nil, reason: "unavailable")
         }
-        #expect(sawLanding)
-        let landedEntry = store.routeEntries["a"]
-        #expect(!store.resolvingIDs.contains("a"))
-        await settle(store) {
-            if case .loaded = store.state { return true }
-            if case .failed = store.state { return true }
-            return false
-        }
-        // Items 1 and 2: the final (or failure) publish keeps the landing.
-        #expect(store.routeEntries["a"] == landedEntry)
-        #expect(store.routeEntries["a"] != nil)
-        #expect(!store.resolvingIDs.contains("a"))
-        store.clear()
+        // A single resolve completes after the batch took its snapshot.
+        let initial = try store.load()
+        #expect(initial.isEmpty)
+        let landed = try store.append(
+            kind: .diagnostic, trainID: first.trainID, fingerprint: first.fingerprint,
+            country: first.country, reason: "unavailable")
+        let writes = try store.appendBatch(batch, skipUnchanged: true)
+        #expect(writes.map(\.trainID) == [second.trainID])
+        #expect(store.record(for: first.trainID) == landed)
+        let persisted = try UserTripTileStore(url: url).load()
+        #expect(persisted.count == 2)
+        #expect(persisted[first.trainID] == landed)
+        #expect(persisted[second.trainID]?.fingerprint == second.fingerprint)
     }
 }

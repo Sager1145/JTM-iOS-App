@@ -149,12 +149,6 @@ struct TrainServicePatternsTests {
                 let train = TrainServicePatterns.apply(
                     pattern, to: Train(id: "type-check", number: "", origin: "", destination: "", stops: []))
                 #expect(train.trainType == "新幹線", "\(pattern.id)")
-                #expect(RouteGraph.derivedInstitutionTypeCodes(
-                    trainType: train.trainType ?? "", company: train.company ?? "", country: "jp") == ["1"])
-                #expect(RouteSolver.TrainContext(
-                    id: train.id, number: train.number, trainType: train.trainType ?? "",
-                    company: train.company ?? "", origin: train.origin,
-                    destination: train.destination).institutionFilterMode == "soft")
             }
         }
     }

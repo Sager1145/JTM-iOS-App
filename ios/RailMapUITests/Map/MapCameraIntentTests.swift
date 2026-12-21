@@ -8,7 +8,7 @@ final class MapCameraIntentTests: XCTestCase {
     func testSelectedJourneyKeepsWholeRouteWhilePanningAndZoomingAway() throws {
 #if !targetEnvironment(macCatalyst)
         let app = launch(tab: "all", stage: "compact", selected: "journey_A9554752F257CDA52831A6C0EED248AF",
-                         autoFocus: false, layers: "")
+                         autoFocus: false)
         let status = app.staticTexts["railMapRenderStatus"]
         // The selected Japanese route must remain installed even while the
         // camera starts in New York, far outside every route segment.
@@ -39,13 +39,14 @@ final class MapCameraIntentTests: XCTestCase {
     }
 
     func testSelectedJourneyDoesNotReframeAfterLayoutReplacementOrStatistics() throws {
-        XCUIDevice.shared.orientation = .portrait
-        defer { XCUIDevice.shared.orientation = .portrait }
+        UITestLaunchSupport.orientDevice(.portrait)
+        defer { UITestLaunchSupport.orientDevice(.portrait) }
         let app = launch(tab: "all", stage: "compact", selected: "journey_A9554752F257CDA52831A6C0EED248AF", camera: nil)
         let status = app.staticTexts["railMapRenderStatus"]
         try waitFor(status) {
             self.number("targetRideReady", $0) == 1
                 && self.number("focusRevision", $0) == 1
+                && self.number("submittedScale", $0) > 0
                 && (134...137).contains(self.number("centerLon", $0))
                 && (33...36).contains(self.number("centerLat", $0))
         }
@@ -53,14 +54,18 @@ final class MapCameraIntentTests: XCTestCase {
         // that explicit focus through passive layout and destination changes.
         let before = status.label
         assertCameraStays(status, equalTo: before, for: 2)
-        XCUIDevice.shared.orientation = .landscapeLeft
+        UITestLaunchSupport.orientDevice(.landscapeLeft)
         let keepsPortrait = UIDevice.current.userInterfaceIdiom == .phone
         try waitFor(status) {
-            keepsPortrait
+            let oriented = keepsPortrait
                 ? self.number("viewportHeight", $0) > self.number("viewportWidth", $0)
                 : self.number("viewportWidth", $0) > self.number("viewportHeight", $0)
+            return oriented && self.number("submittedScale", $0) > 0
         }
-        assertSameCamera(status.label, before)
+        let rotated = status.label
+        assertSameCamera(rotated, before)
+        let scale = number("submittedScale", before)
+        XCTAssertEqual(number("submittedScale", rotated), scale, accuracy: scale * 0.02)
 
         XCTAssertEqual(number("focusRevision", status.label), number("focusRevision", before))
         // Explicit picking now opens a separate journey menu. Close it before
@@ -91,7 +96,7 @@ final class MapCameraIntentTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         row.tap()
         try waitFor(status) { self.number("centerLon", $0) > 125 }
-        try waitFor(status) { self.number("basemapMuted", $0) == 0 }
+        try waitFor(status) { self.number("basemapMuted", $0) == 1 }
     }
 
     func testUserSelectionZoomsFromNearbyOverviewAndKeepsStationNames() throws {
@@ -106,35 +111,61 @@ final class MapCameraIntentTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         row.tap()
         try waitFor(status) { self.number("distance", $0) < before * 0.5 }
-        let origin = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label BEGINSWITH %@ AND label CONTAINS %@", "Start ", "関西空港")).firstMatch
-        XCTAssertTrue(origin.waitForExistence(timeout: 15), app.debugDescription)
-        try waitFor(status) { self.number("basemapMuted", $0) == 0 }
+        #if targetEnvironment(macCatalyst)
+        // Catalyst draws the trip mesh without the mobile label layer.
+        try waitFor(status) {
+            self.number("targetRouteParts", $0) > 0
+                && self.number("installedTargetRouteParts", $0) == self.number("targetRouteParts", $0)
+                && self.number("railVertices", $0) > 0 && self.number("railErrorPt", $0) < 1
+        }
+        #else
+        try assertHarukaEndpoints(status)
+        #endif
+        try waitFor(status) { self.number("basemapMuted", $0) == 1 }
         // Close the independent menu to restore the source map selection.
         let back = app.buttons["journeyBackToList"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10))
         back.tap()
-        try waitFor(status) { self.number("basemapMuted", $0) == 0 }
+        try waitFor(status) { self.number("basemapMuted", $0) == 1 }
     }
 
+    #if !targetEnvironment(macCatalyst)
+    private func assertHarukaEndpoints(_ status: XCUIElement) throws {
+        // Labels are Metal sprites. The host counts only fully visible frames
+        // from the last submission for the current camera.
+        var snapshot = ""
+        try waitFor(status) {
+            snapshot = $0
+            return self.number("targetRideReady", $0) == 1 && self.number("tripInputs", $0) == 1
+                && self.number("targetRouteParts", $0) > 0
+                && self.number("installedTargetRouteParts", $0) == self.number("targetRouteParts", $0)
+                && self.number("tripEndpoints", $0) == 2
+        }
+        XCTAssertTrue(snapshot.split(separator: ";").contains("network:hidden"), snapshot)
+        XCTAssertEqual(number("tripEndpoints", snapshot), 2, snapshot)
+        XCTAssertEqual(number("labelCollisions", snapshot), 0, snapshot)
+        XCTAssertLessThan(number("railErrorPt", snapshot), 1, snapshot)
+        let field = try XCTUnwrap(snapshot.split(separator: ";").first { $0.hasPrefix("endpointNames:") }, snapshot)
+        let names = field.dropFirst("endpointNames:".count).split(separator: "|").map(String.init)
+        XCTAssertEqual(Set(names), ["Kansai Airport", "Shin-Osaka"], snapshot)
+    }
+    #endif
+
     func testSelectedJourneyEndpointLabelsStaySeparate() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("Selected-trip station labels are exclusive to iPhone and iPad.")
+        #else
         let app = launch(tab: "all", stage: "compact", selected: "journey_A9554752F257CDA52831A6C0EED248AF",
                          autoFocus: false, camera: "34.55,135.4,0.55")
         let status = app.staticTexts["railMapRenderStatus"]
         try waitFor(status) { self.number("targetRideReady", $0) == 1 }
         try waitFor(status) { self.number("centerLon", $0) > 125 }
-        let origin = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label BEGINSWITH %@ AND label CONTAINS %@", "Start ", "関西空港")).firstMatch
-        let destination = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label BEGINSWITH %@ AND label CONTAINS %@", "End ", "新大阪")).firstMatch
-        XCTAssertTrue(origin.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(destination.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertFalse(origin.frame.intersects(destination.frame),
-                       "Endpoint cards must occupy distinct screen space.")
+        try assertHarukaEndpoints(status)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "selected-haruka-role-labels"
         shot.lifetime = .keepAlways
         add(shot)
+        #endif
     }
 
     func testRegionSelectionFramesWholeCountryWithAutoFocusDisabled() throws {
@@ -148,7 +179,10 @@ final class MapCameraIntentTests: XCTestCase {
             self.number("centerLon", $0) > 125 && self.number("distance", $0) > 2_000_000
         }
         // journeyFilterButton's value is "<region>, <date label>".
-        XCTAssertTrue((app.buttons["journeyFilterButton"].firstMatch.value as? String ?? "").hasPrefix("Japan"))
+        let filter = app.buttons["journeyFilterButton"].firstMatch
+        let selected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value BEGINSWITH %@", "Japan,"), object: filter)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 8), .completed, filter.debugDescription)
     }
 
     func testReselectingRegionZoomsFromOverviewEvenWhenCountryIsVisible() throws {
@@ -175,21 +209,22 @@ final class MapCameraIntentTests: XCTestCase {
 
     private func launch(tab: String, stage: String, selected: String? = nil,
                         autoFocus: Bool = true,
-                        camera: String? = "40.735,-74.027,0.016", region: String? = nil,
-                        layers: String = "routes,focus") -> XCUIApplication {
+                        camera: String? = "40.735,-74.027,0.016", region: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                               "-auto-focus-zoom", autoFocus ? "YES" : "NO"]
+                               "-interface-language", "en", "-auto-focus-zoom", autoFocus ? "YES" : "NO"]
         if let region {
-            app.launchArguments += ["-region-scope", region, "-interface-language", "en"]
+            // An argument-domain preference would override subsequent menu selections.
+            app.uiTestLaunch[.statsRegion] = region
         }
         app.uiTestLaunch[.tab] = tab
         app.uiTestLaunch[.stage] = stage
         app.uiTestLaunch[.sample] = "train-store"
         app.uiTestLaunch[.query] = "haruka"
+        // Leave layer overrides unset. "routes" hides the readiness target,
+        // and "focus" overrides the auto-focus preference.
         app.uiTestLaunch[.readyRide] = "journey_A9554752F257CDA52831A6C0EED248AF"
-        app.uiTestLaunch[.layers] = layers
         if let camera {
             app.uiTestLaunch[.camera] = camera
         }
@@ -227,8 +262,12 @@ final class MapCameraIntentTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(observed - baseline), 1_000,
                                      "Before: \(expected)\nAfter: \(actual)")
         }
-        XCTAssertEqual(number("distance", actual), number("distance", expected),
-                       accuracy: max(1, number("distance", expected) * 0.02))
+        // MapKit scales camera distance with viewport height on iPad rotation
+        // even when the geographic center and map points per point stay fixed.
+        let heightRatio = number("viewportHeight", actual) / number("viewportHeight", expected)
+        let expectedDistance = number("distance", expected) * heightRatio
+        XCTAssertEqual(number("distance", actual), expectedDistance,
+                       accuracy: max(1, expectedDistance * 0.02))
     }
 
     private func number(_ key: String, _ status: String) -> Double {

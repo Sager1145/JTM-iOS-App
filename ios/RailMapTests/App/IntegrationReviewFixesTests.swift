@@ -118,6 +118,18 @@ struct IntegrationReviewFixesTests {
             proven: [], proofFailure: nil, removedByDate: false, historicalProbe: probe)
     }
 
+    @Test("An alternate route on today's graph cannot authorize a historical save")
+    func datedAndCurrentAvailability() {
+        typealias Probe = PlannedSection.HistoricalProbe
+        #expect(Probe.classify(dated: true, current: false) == .historicalOnly)
+        #expect(Probe.classify(dated: false, current: true) == .none)
+        #expect(Probe.classify(dated: false, current: false) == .none)
+        let current = Probe.classify(dated: true, current: true)
+        #expect(current == .current)
+        #expect(!JourneyEditorView.routeErrorCoveredByNotice(
+            [Self.section(.disconnected([]), probe: current)]) { _ in nil })
+    }
+
     @Test("a section with a historical notice hides the red no-route error")
     func historicalNoticeHidesRouteError() {
         // Closed line: the notice says the trip works on its date.

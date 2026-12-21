@@ -98,14 +98,30 @@ final class JourneySharingUITests: XCTestCase {
         if !validatesSunrise {
             let network = app.switches["shareNetworkToggle"].firstMatch
             XCTAssertTrue(network.waitForExistence(timeout: 10))
-            let before = network.value as? String
-            network.tap()
-            XCTAssertNotEqual(network.value as? String, before)
-            names.tap()
-            names.tap()
+            flipSwitch(network)
+            flipSwitch(names)
+            flipSwitch(names)
         }
         XCTAssertTrue(exportAndExpectShareSheet(in: app), app.debugDescription)
         dismissShareSheet(in: app)
+    }
+
+    private func flipSwitch(_ control: XCUIElement) {
+        let before = control.value as? String
+        XCTAssertNotNil(before)
+        #if targetEnvironment(macCatalyst)
+        control.tap()
+        #else
+        // A wide iPad row exposes the label and switch as one AX element.
+        // Hit the centre of the trailing switch even when the row spans 400pt.
+        let x = max(0.5, 1 - 26 / max(1, control.frame.width))
+        control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+        #endif
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard control.exists, let value = control.value as? String else { return false }
+            return value != before
+        }, object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
     }
 
     #if targetEnvironment(macCatalyst)

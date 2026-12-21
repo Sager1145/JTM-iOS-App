@@ -20,7 +20,7 @@ final class TrainTimetableUsabilityUITests: XCTestCase {
         XCTAssertTrue(datedSearch.waitForExistence(timeout: 8))
         datedSearch.tap()
         datedSearch.typeText("あずさ\n")
-        let detail = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timetableDetails-jr-east.azusa")).firstMatch
+        let detail = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "timetableDetails-jr-east.azusa.1.base.")).firstMatch
         XCTAssertTrue(detail.waitForExistence(timeout: 10), app.debugDescription)
         // The floating search bar can cover a row while XCTest still reports it hittable.
         for _ in 0..<8 {
@@ -38,15 +38,19 @@ final class TrainTimetableUsabilityUITests: XCTestCase {
             let end = detailList.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52))
             start.press(forDuration: 0.1, thenDragTo: end)
         }
-        XCTAssertTrue(app.staticTexts["運転日: 2026-09-27 · 日本時間"].waitForExistence(timeout: 8), app.debugDescription)
-        let origin = app.descendants(matching: .any).matching(identifier: "timetableStop-1").firstMatch
-        XCTAssertTrue(origin.waitForExistence(timeout: 8))
-        XCTAssertTrue(origin.label.contains("07:00"), origin.label)
-        let last = app.descendants(matching: .any).matching(identifier: "timetableStop-12").firstMatch
-        for _ in 0..<12 where !last.exists { scrollDetailListUp() }
-        XCTAssertTrue(last.waitForExistence(timeout: 8))
-        XCTAssertTrue(last.label.contains("松本"))
-        XCTAssertTrue(last.label.contains("09:38"))
+        XCTAssertTrue(app.staticTexts["Operating date: 2026-09-27 · Japan time"]
+            .waitForExistence(timeout: 8), app.debugDescription)
+        // Check the entire dated pattern, including both missing clock columns.
+        let stations = ["新宿", "立川", "八王子", "大月", "甲府", "韮崎",
+                        "小淵沢", "茅野", "上諏訪", "岡谷", "塩尻", "松本"]
+        for (index, station) in stations.enumerated() {
+            let stop = detailList.descendants(matching: .any)
+                .matching(identifier: "timetableStop-\(index + 1)").firstMatch
+            for _ in 0..<12 where !stop.exists { scrollDetailListUp() }
+            XCTAssertTrue(stop.waitForExistence(timeout: 8), "Missing stop: \(station)")
+            XCTAssertEqual(stop.label, "\(station), Arr. Not listed, Dep. Not listed")
+        }
+        XCTAssertFalse(detailList.descendants(matching: .any)["timetableStop-13"].exists)
         let source = app.links.matching(NSPredicate(format: "label CONTAINS %@", "あずさ")).firstMatch
         for _ in 0..<12 where !source.exists { scrollDetailListUp() }
         XCTAssertTrue(source.waitForExistence(timeout: 8), app.debugDescription)

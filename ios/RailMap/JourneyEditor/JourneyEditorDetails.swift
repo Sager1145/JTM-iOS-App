@@ -100,11 +100,7 @@ struct JourneyEditorDetails: View {
             ForEach(Array(draft.stops.enumerated()), id: \.offset) { index, stop in
                 VStack(spacing: 0) {
                     HStack(spacing: RailSpacing.s8) {
-                        NavigationLink {
-                            StopEditorView(
-                                stop: editableStop(index), journeyDate: $draft.date,
-                                index: index, region: region, selectedLineIDs: routeLineIDs)
-                        } label: {
+                        NavigationLink(value: RecordedStopDestination(index: index)) {
                             VStack(alignment: .leading, spacing: RailSpacing.s4) {
                                 StopEditorLabel(stop: stop, journeyDate: draft.date, index: index + 1)
                                 if stop.routeEditing?.generatedBy != nil {
@@ -112,13 +108,21 @@ struct JourneyEditorDetails: View {
                                         .accessibilityIdentifier("rideEditorAutoFilledStop-\(index)")
                                 }
                             }
-                        }.railTraceTap("NavigationLink")
+                            // Include the gap between the station and ridden
+                            // indicator, without covering the adjacent controls.
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .railTraceTap("NavigationLink")
                         .accessibilityIdentifier("rideEditorStop-\(index)")
                         PlatformEntryBadge(
                             platform: Binding(
                                 get: { draft.stops.indices.contains(index) ? draft.stops[index].platformNumber : nil },
                                 set: { if draft.stops.indices.contains(index) { draft.stops[index].platformNumber = $0 } }),
                             identifier: "rideEditorStopPlatformBadge-\(index)")
+                        if let stationModel {
+                            StationEditMenu(model: stationModel, index: index)
+                        }
                     }
                     issueRows(.stop(index))
                     if let stationModel, index < draft.stops.count - 1 {
@@ -138,45 +142,16 @@ struct JourneyEditorDetails: View {
         }
     }
 
-    private var routeLineIDs: Set<String> {
-        Set((draft.routeSections ?? []).flatMap { $0.lineIDs ?? [] })
-    }
-
-    /// Editing an automatic visit promotes it to an authored visit. A changed
-    /// station means the confirmed route no longer describes these stops.
-    private func editableStop(_ index: Int) -> Binding<Stop> {
-        Binding(get: {
-            draft.stops.indices.contains(index) ? draft.stops[index] : Stop(name: "")
-        }, set: { value in
-            guard draft.stops.indices.contains(index) else { return }
-            var updated = value
-            let previous = draft.stops[index]
-            let identityChanged = updated.stationID != previous.stationID && updated.stationID != nil
-            let stationChanged = updated.name != previous.name
-                || updated.n02StationCode != previous.n02StationCode
-            if !identityChanged, stationChanged {
-                if let code = updated.n02StationCode,
-                   !RegistryStationSelection.apply(sourceCode: code, regionCode: region.code, to: &updated) {
-                    updated.stationID = nil
-                } else if updated.n02StationCode == nil {
-                    updated.stationID = nil
-                }
-            }
-            if updated != previous {
-                if updated.routeEditing == nil { updated.routeEditing = Stop.RouteEditingMetadata() }
-                updated.routeEditing?.generatedBy = nil
-            }
-            draft.stops[index] = updated
-            if updated.n02StationCode != previous.n02StationCode, draft.routeConfirmation == .confirmed {
-                draft.routeConfirmation = nil
-            }
-        })
-    }
-
     // MARK: - details
 
     private var serviceDetailsSection: some View {
-        Section {
+        // The editable header is merged into the saved train only on Save.
+        // Look up the name using that same header, including its service day.
+        let query = OfficialNameQuery(
+            number: stationModel?.resolvedTrainNumber ?? draft.number,
+            date: stationModel.flatMap { $0.dayIsSet ? $0.headerServiceDate() : nil } ?? draft.date,
+            region: region.code)
+        return Section {
             EditorTextField(
                 title: localization.countryText("field.numberEn", fallback: "English name"),
                 text: optionalText(\.numberEn))
@@ -202,11 +177,13 @@ struct JourneyEditorDetails: View {
         } header: {
             Text(localization.text("ios.editor.serviceDetails"))
         }
-        .task(id: OfficialNameQuery(number: draft.number, date: draft.date, region: region.code)) {
+        .task(id: query) {
             officialEnglishName = .loading
             var train = draft
-            train.region = region.code
-            let result = await Task.detached(priority: .userInitiated) { () -> String? in
+            train.number = query.number
+            train.date = query.date
+            train.region = query.region
+            let result = await Task.detached(priority: .userInitiated) { [train] () -> String? in
                 guard TrainTimetableDatabase.accepts(train),
                       let database = try? TrainTimetableDatabase.bundled(country: train.region ?? "jp")
                 else { return nil }
@@ -220,16 +197,12 @@ struct JourneyEditorDetails: View {
     private var serviceSectionsSection: some View {
         Section {
             ForEach(JourneyServiceSections.legs(of: draft)) { leg in
-                NavigationLink {
-                    ServiceRangeEditorView(train: $draft, leg: leg)
-                } label: {
+                NavigationLink(value: RecordedServiceDestination(leg: leg)) {
                     ServiceSectionSummary(leg: leg, train: draft)
                 }.railTraceTap("NavigationLink")
                 .accessibilityIdentifier("rideEditorServiceLeg-\(leg.id)")
             }
-            NavigationLink {
-                ServiceRangeEditorView(train: $draft, leg: nil)
-            } label: {
+            NavigationLink(value: RecordedServiceDestination(leg: nil)) {
                 Label(localization.text("ios.editor.addSectionService"), systemImage: "plus.circle")
             }.railTraceTap("NavigationLink")
             .disabled(draft.stops.count < 2)
@@ -335,5 +308,72 @@ struct JourneyEditorDetails: View {
 
     private func optionalText(_ keyPath: WritableKeyPath<Train, String?>) -> Binding<String> {
         EditorBindings.optionalText($draft, keyPath)
+    }
+}
+
+/// A lazy form row can be recycled while the station is being edited.
+/// Keep the navigation destination on the editor stack for the entire edit.
+struct RecordedStopDestination: Hashable {
+    let index: Int
+}
+
+/// Preserve the originally selected range while Apply updates the draft
+/// and the source row is regrouped, removed, or scrolled out of the form.
+struct RecordedServiceDestination: Hashable {
+    let leg: JourneyServiceSections.Leg?
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(leg?.id)
+    }
+}
+
+struct RecordedStopEditor: View {
+    @Binding var draft: Train
+    let stationModel: TripDraftModel
+    let index: Int
+
+    var body: some View {
+        StopEditorView(
+            stop: editableStop(index), journeyDate: $draft.date,
+            index: index, region: stationModel.region, selectedLineIDs: routeLineIDs)
+    }
+
+    private var routeLineIDs: Set<String> {
+        Set((draft.routeSections ?? []).flatMap { $0.lineIDs ?? [] })
+    }
+
+    /// Editing an automatic visit promotes it to an authored visit. A changed
+    /// station means the confirmed route no longer describes these stops.
+    private func editableStop(_ index: Int) -> Binding<Stop> {
+        Binding(get: {
+            draft.stops.indices.contains(index) ? draft.stops[index] : Stop(name: "")
+        }, set: { value in
+            guard draft.stops.indices.contains(index) else { return }
+            var updated = value
+            let previous = draft.stops[index]
+            let identityChanged = updated.stationID != previous.stationID && updated.stationID != nil
+            let stationChanged = updated.name != previous.name
+                || updated.n02StationCode != previous.n02StationCode
+            if !identityChanged, stationChanged {
+                if let code = updated.n02StationCode,
+                   !RegistryStationSelection.apply(sourceCode: code, regionCode: stationModel.region.code, to: &updated) {
+                    updated.stationID = nil
+                } else if updated.n02StationCode == nil {
+                    updated.stationID = nil
+                }
+            }
+            if updated != previous {
+                if updated.routeEditing == nil { updated.routeEditing = Stop.RouteEditingMetadata() }
+                updated.routeEditing?.generatedBy = nil
+            }
+            if stationChanged || identityChanged {
+                stationModel.updateVisit(updated, at: index)
+                return
+            }
+            draft.stops[index] = updated
+            if updated.n02StationCode != previous.n02StationCode, draft.routeConfirmation == .confirmed {
+                draft.routeConfirmation = nil
+            }
+        })
     }
 }

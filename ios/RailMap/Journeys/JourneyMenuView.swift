@@ -45,9 +45,11 @@ struct WorkspaceJourneyMenu: View {
     @Environment(PresentationHost.self) private var presentationHost
     @Environment(RailNetworkStore.self) private var network
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.railSheetStageAction) private var movePanel
     let presentation: (Train) -> JourneyPresentation
     let onSave: (Train, String) -> JourneyEditing.Replaced
     let onRebuild: (Train) -> Int?
+    let lowerPanelForFocus: (() -> Void)?
     let onPrimary: (JourneyPresentation.PrimaryAction, Train) -> Void
     let onSecondary: (SecondaryAction, Train) -> Void
     let onEditJourney: (Train) -> Void
@@ -57,6 +59,7 @@ struct WorkspaceJourneyMenu: View {
          previewGroup: JourneyGroup?, presentation: @escaping (Train) -> JourneyPresentation,
          onSave: @escaping (Train, String) -> JourneyEditing.Replaced,
          onRebuild: @escaping (Train) -> Int?,
+         lowerPanelForFocus: (() -> Void)? = nil,
          onPrimary: @escaping (JourneyPresentation.PrimaryAction, Train) -> Void,
          onSecondary: @escaping (SecondaryAction, Train) -> Void,
          onEditJourney: @escaping (Train) -> Void) {
@@ -71,6 +74,7 @@ struct WorkspaceJourneyMenu: View {
         self.presentation = presentation
         self.onSave = onSave
         self.onRebuild = onRebuild
+        self.lowerPanelForFocus = lowerPanelForFocus
         self.onPrimary = onPrimary
         self.onSecondary = onSecondary
         self.onEditJourney = onEditJourney
@@ -159,7 +163,8 @@ struct WorkspaceJourneyMenu: View {
         Group {
             if let train {
                 RideCard(
-                    train: train, presentation: presentation(train), dateChipTitle: train.date,
+                    train: train, presentation: presentation(train),
+                    dateChipTitle: TripCardDate.text(train.date, localization: localization),
                     onClose: onClose,
                     onPrimary: { action in
                         if action == .save { onEditJourney(train) }
@@ -169,6 +174,8 @@ struct WorkspaceJourneyMenu: View {
                                 withAnimation(RailMotion.animation(RailMotion.gesture, reduceMotion: reduceMotion)) {
                                     fullHeight = false
                                 }
+                            } else {
+                                lowerPanelForFocus?()
                             }
                             focusIfReady()
                         } else { onPrimary(action, train) }
@@ -241,7 +248,10 @@ struct WorkspaceJourneyMenu: View {
         #endif
         .coordinateSpace(name: "tripMenuTop")
         .onPreferenceChange(TripActionHeightKey.self) { height in
-            if height > 0 { actionHeight = height }
+            if height > 0 {
+                actionHeight = height
+                focusIfReady()
+            }
         }
         #if targetEnvironment(macCatalyst)
         // A compact Catalyst trip can also own Settings and Map Layers.
@@ -261,6 +271,12 @@ struct WorkspaceJourneyMenu: View {
                 controller.journeyMenuBottomObstruction = measurements.height + measurements.bottomInset
             }
             focusIfReady()
+        }
+        .onChange(of: tripNoteFlow.screen) { _, screen in
+            // Tapping a marker after Locate opens over the four-action
+            // stop. Give the reader and editor room for the whole form.
+            // The workspace owns lowering and restoring during a map pick.
+            if screen != nil, host == .panel, panelAtMinimum { movePanel?(.expanded) }
         }
         .onAppear {
             installTripNoteHooks()
@@ -356,9 +372,9 @@ struct WorkspaceJourneyMenu: View {
     /// Fit only after the sheet reports its lowest available visible edge.
     private func focusIfReady() {
         guard focusRequested, menuMeasurements.height > 0, let train else { return }
-        // The panel fits at once: it sits beside the map and has no compact
-        // height to wait for. A sheet waits until it has lowered.
-        if host == .systemSheet {
+        // A phone panel also covers the map. Wait for the actual lower
+        // geometry before consuming focus. Side-by-side docks fit immediately.
+        if host == .systemSheet || lowerPanelForFocus != nil {
             guard menuMeasurements.height <= actionHeight + 1 else { return }
             controller.journeyMenuBottomObstruction =
                 menuMeasurements.height + menuMeasurements.bottomInset

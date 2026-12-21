@@ -32,8 +32,9 @@ final class RouteStressHarness {
 
     func status(_ store: ItineraryStore) -> String {
         let loaded = store.loaded
+        let codes = loaded?.regions.map(\.code).sorted().joined(separator: ",") ?? ""
         return "phase:\(phase);expected:\(expectedCount);stored:\(store.store?.trains.count ?? -1)"
-            + ";loaded:\(loaded?.trains.count ?? -1);countries:\(loaded?.regions.count ?? 0)"
+            + ";loaded:\(loaded?.trains.count ?? -1);countries:\(loaded?.regions.count ?? 0);regionCodes:\(codes)"
             + ";dates:\(loaded?.days.count ?? 0);selected:\(store.selectedTrainID ?? "none")"
             + ";requested:\(requestedID);date:\(requestedDate);switches:\(completedSwitches)"
             + ";roundtrip:\(roundtrip ? 1 : 0);bytes:\(exportBytes);elapsedMs:\(elapsedMilliseconds)"
@@ -186,14 +187,16 @@ final class RouteStressHarness {
             try require(phase == "ready", "initial import failed: \(error)")
             try require(store.store?.trains.count == count && store.loaded?.trains.count == count,
                         "initial store/group count mismatch")
-            try require(store.loaded?.regions.count == 5 && (store.loaded?.days.count ?? 0) >= 5,
+            try require(store.loaded?.regions == Region.ordered && (store.loaded?.days.count ?? 0) >= 5,
                         "initial import lost countries or dates")
             observations.append(observation("importCommitted", store: store, map: [:], started: started))
             await writeAutorunReport(store: store, observations: observations, passed: false, complete: false)
             let importedMap = try await waitForMap(controller, seconds: 300, label: "all imported geometry") {
-                Int($0["rides"] ?? "") == self.count && (Int($0["rebuilds"] ?? "") ?? 0) > 0
-                    && (Int($0["nonemptyRides"] ?? "") ?? 0) > 0
-                    && (Int($0["installedRideOverlays"] ?? "") ?? 0) > 0
+                Int($0["inventoryCount"] ?? "") == self.count
+                    && Int($0["preparedRides"] ?? "") == min(self.count, MapTripCap.limit)
+                    && $0["inputsReady"] == "1"
+                    && (Int($0["meshVertices"] ?? "") ?? 0) > 0
+                    && (Int($0["rebuilds"] ?? "") ?? 0) > 0
             }
             observations.append(observation("import", store: store, map: importedMap, started: started))
             await writeAutorunReport(store: store, observations: observations, passed: false, complete: false)
@@ -223,7 +226,7 @@ final class RouteStressHarness {
             try require(phase == "roundtripped" && roundtrip && exportBytes > 100_000,
                         "canonical export/reimport failed: \(error)")
             try require(store.store?.trains.count == expectedCount && store.loaded?.trains.count == expectedCount
-                        && store.loaded?.regions.count == 5, "roundtrip store/group mismatch")
+                        && store.loaded?.regions == Region.ordered, "roundtrip store/group mismatch")
             observations.append(observation("roundtrip", store: store, map: switchedMap, started: started))
             phase = "autorunPassed"
             passed = true
@@ -233,11 +236,11 @@ final class RouteStressHarness {
     }
 
     private func selectionIsSettled(_ fields: [String: String]) -> Bool {
-        let expected = Int(fields["selectionExpectedParts"] ?? "") ?? 0
+        let core = Int(fields["meshCoreIndices"] ?? "") ?? 0
         return fields["submittedSelection"] == requestedID && fields["submittedDate"] == requestedDate
-            && expected > 0 && Int(fields["selectionParts"] ?? "") == expected
-            && Int(fields["selectionCasingParts"] ?? "") == expected
-            && (Int(fields["selectionRenderers"] ?? "") ?? 0) > 0 && fields["selectionSettled"] == "1"
+            && fields["meshSelection"] == requestedID && fields["selectedCompiled"] == "1"
+            && fields["inputsReady"] == "1" && core > 0 && Int(fields["meshCasingIndices"] ?? "") == core
+            && (Int(fields["meshVertices"] ?? "") ?? 0) > 0
     }
 
     private func waitForMap(_ controller: RailMapController, seconds: Int, label: String,

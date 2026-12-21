@@ -367,6 +367,7 @@ struct StationPickerView: View {
                     filterLineID = nil
                     filterList = nil
                 }
+                .listRowBackground(RailPalette.panel)
             }
         case .line:
             List(filterLines, id: \.id) { line in
@@ -374,6 +375,7 @@ struct StationPickerView: View {
                     filterLineID = line.id
                     filterList = nil
                 }
+                .listRowBackground(RailPalette.panel)
             }
         case nil:
             list
@@ -382,7 +384,7 @@ struct StationPickerView: View {
 
     private var list: some View {
             let retiredStations = self.retiredStations
-            return List {
+            return RailMenuList {
                 if let line = filterLineID.flatMap({ catalog?.line(id: $0, regionCode: regionCode) }), !isSearching {
                     Section(displayLine(line)) {
                         ForEach(lineRows) { row in stationButton(row, line: line) }
@@ -1063,6 +1065,7 @@ private struct StationLinePickerView: View {
             }
             .buttonStyle(RailRowPressStyle(cornerRadius: 0))
             .accessibilityIdentifier("\(accessibilityPrefix)-\(row.station.key.sourceCode)")
+            .listRowBackground(RailPalette.panel)
         }
         .navigationTitle(title)
         .railInlineNavigation()

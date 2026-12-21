@@ -84,9 +84,6 @@ struct BottomChromeMetrics: Equatable {
     /// How much of ``compactFallback`` is the tab bar's own band — the part
     /// that does not scale with text. The rest is the title row.
     static let compactTabBand: CGFloat = 88
-    #if os(iOS) && !targetEnvironment(macCatalyst)
-    static let fixedTabHeight: CGFloat = 62
-    #endif
     /// §9.5.2's Medium. The `+ 8` is §9.5.5's: it keeps the stop clear of the
     /// rounding the system applies when a detent lands within a point or two
     /// of another one.
@@ -620,6 +617,18 @@ private struct ResidentBottomSheetModifier<SheetContent: View>: ViewModifier {
                     guard !isSuspended else { return }
                     settle(reporting: height.rounded())
                 }
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                // UIKit can temporarily expand a medium sheet for the keyboard
+                // and restore its frame without another TabView height report.
+                // The bound stop is authoritative once the keyboard is gone.
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                    guard !isSuspended, metrics.tripMinimum == nil,
+                          detent == metrics.mediumDetent, liveHeight > metrics.medium + 1
+                    else { return }
+                    restedAt = .distantPast
+                    settle(reporting: metrics.medium)
+                }
+                #endif
         }
         .onAppear {
             guard !isPresented else { return }

@@ -39,6 +39,12 @@ struct LongJourneyDetailTestView: View {
         }
     }
 
+    private var spellingRevision: String {
+        let current = editedTrain ?? train
+        let units = current.stops[0].name.utf16.map { String($0) }.joined(separator: ",")
+        return "\(current.id):\(units)"
+    }
+
     var body: some View {
         if closed {
             Text("Journey closed").accessibilityIdentifier("longJourneyClosed")
@@ -62,6 +68,7 @@ struct LongJourneyDetailTestView: View {
                                     editedTrain = updated
                                 }
                                 .accessibilityIdentifier("longJourneyUpdate")
+                                .accessibilityValue(Text(verbatim: spellingRevision))
                             }
                         }
                     }

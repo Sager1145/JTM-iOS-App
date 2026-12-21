@@ -86,6 +86,11 @@ final class UserTripTileStore: Observable, @unchecked Sendable {
     private nonisolated static let fingerprintCache = OSAllocatedUnfairLock<[String: CachedFingerprint]>(initialState: [:])
 
     nonisolated static func stableFingerprint(train: Train, routeDigest: String) -> String {
+        // Notes are rendered from the live journey and never enter PackTripSolver.
+        // Keep both the in-memory key and persisted digest stable across note edits.
+        var input = train
+        input.tripNotes = nil
+        let train = input
         if let hit = fingerprintCache.withLock({ $0[train.id] }),
            hit.routeDigest == routeDigest, hit.train == train {
             return hit.fingerprint

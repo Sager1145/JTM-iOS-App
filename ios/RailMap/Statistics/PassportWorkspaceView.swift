@@ -18,7 +18,7 @@ struct PassportWorkspaceView: View {
     /// `ItineraryStore.Loaded` on every body evaluation.
     var derived: WorkspaceDerived
     var selectGroup: (String?) -> Void
-    var openJourney: (Train) -> Void
+    var openJourney: (Train, TripRowMeasurements?) -> Void
     /// A12: the unconfirmed-trips note's "Show trips" action. `nil` hides the
     /// button until `RailWorkspaceView` supplies it.
     var showUnconfirmed: (() -> Void)?

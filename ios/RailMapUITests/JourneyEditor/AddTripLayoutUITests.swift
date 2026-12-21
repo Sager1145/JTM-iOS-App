@@ -8,7 +8,7 @@ final class AddTripLayoutUITests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
     }
 
     func testFirstStepExplainsMissingInputAndPreventsSkippingAhead() {
@@ -30,9 +30,16 @@ final class AddTripLayoutUITests: XCTestCase {
         let origin = app.buttons["newTripOrigin"]
         XCTAssertTrue(origin.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(waitHittable(origin))
-        origin.tap()
+        activate(origin)
+        #if targetEnvironment(macCatalyst)
+        let search = app.textFields["panelSearchField"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        app.typeText("Tokyo")
+        XCTAssertEqual(search.value as? String, "Tokyo", "The picker should already have keyboard focus.")
+        #else
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8),
                       "An empty station field opens its picker ready to type.")
+        #endif
     }
 
     func testQuickFillLeadsTheFormAndScanOpensCameraOrPhotos() {
@@ -69,7 +76,14 @@ final class AddTripLayoutUITests: XCTestCase {
 
     func testVehicleAndTicketFieldsTakeTypedValues() {
         let app = XCUIApplication()
-        EditorLaunchSupport.launchNewTrip(app)
+        // A ticket with no car, seat or fare fills the required first step
+        // while leaving the fields under test empty.
+        EditorLaunchSupport.launchNewTrip(app, environment: [
+            UITestLaunchConfiguration.Key.ticket.rawValue:
+                "東京 → 新大阪|乗車券・新幹線特急券(指定席)|のぞみ 25号|2026年11月6日(金)|10:30発 12:55着",
+        ])
+        XCTAssertTrue(app.descendants(matching: .any)["newTripTicketFilled"].firstMatch.waitForExistence(timeout: 30))
+        advanceToReview(in: app)
         XCTAssertTrue(app.buttons["newTripSave"].waitForExistence(timeout: 20))
 
         // Each value is read while its row is on screen: the Form unmounts rows it scrolls past.
@@ -78,10 +92,12 @@ final class AddTripLayoutUITests: XCTestCase {
         type("16", into: app.textFields["newTripCarCount"], in: app, returns: false)
         XCTAssertEqual(app.textFields["newTripCarCount"].value as? String, "16")
         type("7", into: app.textFields["newTripRiddenCar"], in: app, returns: false)
+        XCTAssertEqual(app.textFields["newTripRiddenCar"].value as? String, "7")
+        type("12A", into: app.textFields["newTripSeat"], in: app)
+        XCTAssertEqual(app.textFields["newTripSeat"].value as? String, "12A")
         type("14720", into: app.textFields["newTripFare"], in: app, returns: false)
         XCTAssertEqual(app.textFields["newTripFare"].value as? String, "14720")
         XCTAssertTrue(app.staticTexts["JPY"].exists, "A Japanese fare is in yen.")
-        type("12A", into: app.textFields["newTripSeat"], in: app)
 
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "add-trip-vehicle-and-ticket"
@@ -92,10 +108,10 @@ final class AddTripLayoutUITests: XCTestCase {
         let cars = app.descendants(matching: .any)["newTripCarNumbers"].firstMatch
         // Car numbers are in the section above the ticket fields just typed.
         XCTAssertTrue(EditorUITestSupport.reveal(cars, in: app, unmountedRowIsAbove: true))
-        cars.tap()
+        activate(cars)
         let first = app.textFields["newTripCarNumber-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 8), app.debugDescription)
-        first.tap()
+        activate(first)
         first.typeText("783-2001\n")
         XCTAssertEqual(first.value as? String, "783-2001")
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -125,11 +141,11 @@ final class AddTripLayoutUITests: XCTestCase {
         // An actual departure is the reader's own, shown against the ticket's 10:30.
         let addActual = app.buttons["newTripAddActualTimes"]
         XCTAssertTrue(EditorUITestSupport.reveal(addActual, in: app, unmountedRowIsAbove: false))
-        addActual.tap()
+        activate(addActual)
         let actual = app.textFields["newTripActualDeparture"]
         XCTAssertTrue(actual.waitForExistence(timeout: 5))
         XCTAssertTrue(EditorUITestSupport.reveal(actual, in: app, unmountedRowIsAbove: false))
-        actual.tap()
+        activate(actual)
         actual.typeText("10:35\n")
         let status = app.staticTexts["newTripActualDepartureStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
@@ -147,15 +163,7 @@ final class AddTripLayoutUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
 
-        let next = app.buttons["newTripNext"]
-        XCTAssertTrue(waitEnabled(next, timeout: 15))
-        next.tap()
-        let find = app.buttons["newTripFindRoutes"]
-        if find.waitForExistence(timeout: 3) { find.tap() }
-        XCTAssertTrue(app.buttons["newTripFillCalls"].waitForExistence(timeout: 15))
-        XCTAssertTrue(waitEnabled(next, timeout: 15))
-        next.tap()
-        XCTAssertTrue(app.buttons["newTripSave"].waitForExistence(timeout: 10))
+        advanceToReview(in: app)
         let seat = app.textFields["newTripSeat"]
         XCTAssertTrue(EditorUITestSupport.reveal(seat, in: app, maxDrags: 14, unmountedRowIsAbove: false))
         XCTAssertEqual(seat.value as? String, "12A")
@@ -183,11 +191,11 @@ final class AddTripLayoutUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["newTripTicketFilled"].firstMatch.waitForExistence(timeout: 30))
         let addActual = app.buttons["newTripAddActualTimes"]
         XCTAssertTrue(EditorUITestSupport.reveal(addActual, in: app, unmountedRowIsAbove: false))
-        addActual.tap()
+        activate(addActual)
         let plus5 = app.buttons["newTripActualDeparturePlus5"]
-        XCTAssertTrue(plus5.waitForExistence(timeout: 5))
         XCTAssertTrue(EditorUITestSupport.reveal(plus5, in: app, unmountedRowIsAbove: false))
-        plus5.tap()
+        XCTAssertTrue(plus5.waitForExistence(timeout: 5))
+        activate(plus5)
         let departure = app.textFields["newTripActualDeparture"]
         XCTAssertTrue(departure.waitForExistence(timeout: 5))
         XCTAssertEqual(departure.value as? String, "10:35")
@@ -197,44 +205,86 @@ final class AddTripLayoutUITests: XCTestCase {
 
         let arrival = app.textFields["newTripActualArrival"]
         XCTAssertTrue(EditorUITestSupport.reveal(arrival, in: app, unmountedRowIsAbove: false))
-        arrival.tap()
+        activate(arrival)
         arrival.typeText("12:50\n")
         let early = app.staticTexts["newTripActualArrivalStatus"]
         XCTAssertTrue(early.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(early.label.contains("5 min early"), early.label)
     }
 
-    /// Only the date is required: a trip with no time, or only an actual
-    /// time, saves. With no scheduled time there is nothing to be late against.
-    func testDateOnlyAndActualOnlyTripsSave() {
+    func testNewDraftCannotSkipScheduledTimes() {
         let app = XCUIApplication()
         EditorLaunchSupport.launchNewTrip(app)
         pickShinagawaToOsaki(in: app)
+        let date = app.buttons["newTripSaveStatus"]
+        XCTAssertTrue(date.waitForExistence(timeout: 8))
+        XCTAssertTrue(date.label.contains("Use selected date"), date.label)
+        activate(date)
+        let next = app.buttons["newTripNext"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertFalse(next.isEnabled)
+        XCTAssertFalse(app.buttons["newTripSave"].exists)
+    }
+
+    /// Saved journeys can be untimed. An actual time alone has no delay.
+    func testDateOnlyAndActualOnlyTripsSave() {
+        let app = XCUIApplication()
+        openUntimedJourney(in: app)
         let save = app.buttons["newTripSave"]
         XCTAssertTrue(waitEnabled(save, timeout: 60), "A date-only trip must be savable. \(app.debugDescription)")
-        save.tap()
+        activate(save)
         XCTAssertTrue(save.waitForNonExistence(timeout: 20), "Save must close the editor.")
 
         app.terminate()
-        EditorLaunchSupport.launchNewTrip(app)
-        pickShinagawaToOsaki(in: app)
+        openUntimedJourney(in: app)
         let addActual = app.buttons["newTripAddActualTimes"]
         XCTAssertTrue(EditorUITestSupport.reveal(addActual, in: app, unmountedRowIsAbove: false))
-        addActual.tap()
+        activate(addActual)
         let departure = app.textFields["newTripActualDeparture"]
         XCTAssertTrue(departure.waitForExistence(timeout: 5))
         XCTAssertTrue(EditorUITestSupport.reveal(departure, in: app, unmountedRowIsAbove: false))
-        departure.tap()
+        activate(departure)
         departure.typeText("10:07\n")
         XCTAssertFalse(app.staticTexts["newTripActualDepartureStatus"].waitForExistence(timeout: 2),
                        "No scheduled time, so no delay is shown.")
         let saveActual = app.buttons["newTripSave"]
         XCTAssertTrue(waitEnabled(saveActual, timeout: 60), app.debugDescription)
-        saveActual.tap()
+        activate(saveActual)
         XCTAssertTrue(saveActual.waitForNonExistence(timeout: 20), "Save must close the editor.")
     }
 
     // MARK: - helpers
+
+    private func activate(_ element: XCUIElement) {
+        #if targetEnvironment(macCatalyst)
+        element.click()
+        #else
+        element.tap()
+        #endif
+    }
+
+    private func openUntimedJourney(in app: XCUIApplication) {
+        EditorLaunchSupport.launchEditing(app, journey: [
+            "id": "uitest_untimed", "date": "2026-01-01", "number": "Local",
+            "origin": "品川", "destination": "大崎", "region": "jp",
+            "stops": [
+                EditorLaunchSupport.stop("品川", code: "004095", type: "origin"),
+                EditorLaunchSupport.stop("大崎", code: "004135", type: "destination", ridden: false),
+            ],
+        ])
+    }
+
+    private func advanceToReview(in app: XCUIApplication) {
+        let next = app.buttons["newTripNext"]
+        XCTAssertTrue(waitEnabled(next, timeout: 15))
+        activate(next)
+        let find = app.buttons["newTripFindRoutes"]
+        if find.waitForExistence(timeout: 3) { activate(find) }
+        XCTAssertTrue(app.buttons["newTripFillCalls"].waitForExistence(timeout: 15))
+        XCTAssertTrue(waitEnabled(next, timeout: 15))
+        activate(next)
+        XCTAssertTrue(app.buttons["newTripSave"].waitForExistence(timeout: 10))
+    }
 
     private func pickShinagawaToOsaki(in app: XCUIApplication) {
         pickStation(field: "newTripOrigin", query: "品川", code: "004095",
@@ -256,10 +306,14 @@ final class AddTripLayoutUITests: XCTestCase {
                       app.debugDescription)
         XCTAssertTrue(waitEnabled(button, timeout: 40), "\(field) stays disabled until the catalog loads.")
         let previous = button.label
-        button.tap()
+        activate(button)
+        #if targetEnvironment(macCatalyst)
+        let search = app.textFields["panelSearchField"].firstMatch
+        #else
         let search = app.searchFields.firstMatch
+        #endif
         XCTAssertTrue(search.waitForExistence(timeout: 20))
-        search.tap()
+        activate(search)
         search.typeText(query)
         let row = app.buttons["newTripStation-\(lineID)-\(code)"]
         var swipes = 0
@@ -270,12 +324,14 @@ final class AddTripLayoutUITests: XCTestCase {
         }
         XCTAssertTrue(row.exists, "No station row \(lineID)-\(code) for \(query).")
         // A tap while the search keyboard is up only resigns the field.
+        #if !targetEnvironment(macCatalyst)
         if app.keyboards.firstMatch.exists {
             search.typeText("\n")
             _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 2)
         }
-        row.tap()
-        XCTAssertTrue(app.searchFields.firstMatch.waitForNonExistence(timeout: 8),
+        #endif
+        activate(row)
+        XCTAssertTrue(search.waitForNonExistence(timeout: 8),
                       "Choosing \(query) must close station search.")
         let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", previous), object: button)
         XCTAssertEqual(XCTWaiter.wait(for: [chosen], timeout: 8), .completed, button.label)
@@ -285,7 +341,10 @@ final class AddTripLayoutUITests: XCTestCase {
     private func type(_ value: String, into field: XCUIElement, in app: XCUIApplication, returns: Bool = true) {
         XCTAssertTrue(EditorUITestSupport.reveal(field, in: app, maxDrags: 12, unmountedRowIsAbove: false),
                       "\(field) must scroll into the form")
-        field.tap()
+        activate(field)
+        #if targetEnvironment(macCatalyst)
+        field.typeText(value + "\n")
+        #else
         if returns {
             field.typeText(value + "\n")
         } else {
@@ -295,6 +354,7 @@ final class AddTripLayoutUITests: XCTestCase {
             done.tap()
         }
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        #endif
     }
 
     private func waitHittable(_ element: XCUIElement) -> Bool {

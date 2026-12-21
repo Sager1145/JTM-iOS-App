@@ -58,7 +58,7 @@ struct JourneyGroupsPanel: View {
     let itineraries: ItineraryStore
     @Binding var page: Page
     let didAdd: (JourneyGroup, Train) -> Void
-    let openTrip: (Train) -> Void
+    let openTrip: (Train, TripRowMeasurements?) -> Void
     let openStatistics: (JourneyGroup) -> Void
     let onDelete: (String) -> Void
 
@@ -130,9 +130,17 @@ struct JourneyGroupsPanel: View {
                 } else {
                     Button {
                         RailTrace.mark("Button")
-                        expandedGroup = nil
-                        page = .naming
-                        naming = true
+                        // Let the List finish replacing the button before UIKit
+                        // expands the resident sheet for the keyboard.
+                        var transaction = Transaction()
+                        transaction.addAnimationCompletion(criteria: .removed) {
+                            guard page == .naming else { return }
+                            naming = true
+                        }
+                        withTransaction(transaction) {
+                            expandedGroup = nil
+                            page = .naming
+                        }
                     } label: {
                         Label(text("create"), systemImage: "folder.badge.plus")
                     }
@@ -204,7 +212,11 @@ struct JourneyGroupsPanel: View {
                             in: RoundedRectangle(cornerRadius: RailRadius.control, style: .continuous))
                 .frame(minHeight: RailSize.touch)
                 .onChange(of: name) { _, input in name = String(input.prefix(JourneyGroup.maxNameLength)) }
-                .onSubmit { RailTrace.mark("onSubmit"); if !duplicate && !clean.isEmpty { create() } }
+                .onSubmit {
+                    RailTrace.mark("onSubmit")
+                    naming = false
+                    if !duplicate && !clean.isEmpty { create() }
+                }
                 .accessibilityIdentifier("groupNewName")
             Button(text("createShort")) { RailTrace.mark("Button"); create() }
                 .buttonStyle(.railPrimary)
@@ -212,6 +224,7 @@ struct JourneyGroupsPanel: View {
                 .saturation(clean.isEmpty || duplicate ? 0 : 1)
                 .accessibilityIdentifier("groupNewSave")
             SheetCloseButton(accessibilityLabel: Text(localization.text("ios.cancel", fallback: "Cancel"))) {
+                naming = false
                 name = ""
                 page = .library
             }
@@ -438,15 +451,13 @@ struct JourneyGroupsPanel: View {
                     .accessibilityLabel(text(member ? "remove" : "addTrip") + " · " + trip.origin + " → " + trip.destination)
                     .accessibilityAddTraits(member ? .isSelected : [])
                 }
-                Button {
-                    RailTrace.mark("Button")
+                TripSourceButton { source in
+                    openTrip(trip, source)
                     focus = false
-                    openTrip(trip)
                 } label: {
                     JourneySummaryRow(train: trip, isSelected: false, showsDate: true,
                                       previewsGroup: adding)
                 }
-                .buttonStyle(RailRowPressStyle())
                 .accessibilityIdentifier("groupTrip-" + trip.id)
                 if !adding {
                     Button {

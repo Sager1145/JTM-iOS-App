@@ -15,6 +15,57 @@ struct TripDraftAutofillTests {
         return TripDraftModel(train: train, isNew: true)
     }
 
+    private func station(_ key: String) -> CatalogStation {
+        CatalogStation(key: StationKey(regionCode: "jp", sourceCode: key),
+                       name: key, longitude: 139, latitude: 35)
+    }
+
+    @Test func stationActionsInPlannedAndRecordedTrips() throws {
+        let planned = newDraft()
+        planned.origin = station("A")
+        planned.destination = station("B")
+        planned.selectStation(station("C"), id: nil, for: .insert(1))
+        planned.selectStation(station("D"), id: nil, for: .replace(1))
+        #expect(planned.orderedWaypoints == ["A", "D", "B"])
+        planned.removeStation(at: 1)
+        #expect(planned.orderedWaypoints == ["A", "B"])
+
+        var train = StoreOperations.createBlankTrain(country: "jp")
+        train.region = "jp"
+        train.date = "2026-01-01"
+        train.stops = [
+            Stop(name: "A", n02StationCode: "A", stopType: "origin"),
+            Stop(name: "B", n02StationCode: "B", stopType: "destination")
+        ]
+        train.stops[0].departure = "08:00"
+        train.stops[1].arrival = "09:00"
+        train.routeConfirmation = .confirmed
+        let saved = TripDraftModel(train: train, isNew: false)
+        saved.selectStation(station("C"), id: nil, for: .insert(1))
+        saved.selectStation(station("D"), id: nil, for: .replace(1))
+        #expect(saved.draft.stops.map(\.name) == ["A", "D", "B"])
+        #expect(saved.draft.routeConfirmation == nil)
+        saved.selectStation(station("E"), id: nil, for: .insert(0))
+        saved.selectStation(station("F"), id: nil, for: .insert(4))
+        let extended = try #require(saved.currentResult(original: train))
+        #expect(extended.stops.map(\.name) == ["E", "A", "D", "B", "F"])
+        #expect(extended.stops.first?.departure == nil)
+        #expect(extended.stops.last?.arrival == nil)
+        #expect(extended.stops[1].departure == "08:00")
+        #expect(extended.stops[3].arrival == "09:00")
+        saved.removeStation(at: 4)
+        saved.removeStation(at: 0)
+        saved.removeStation(at: 1)
+        saved.removeStation(at: 0)
+        saved.selectStation(station("G"), id: nil, for: .replace(1))
+        let result = try #require(saved.currentResult(original: train))
+        #expect(result.stops.map(\.name) == ["A", "G"])
+        #expect(result.stops.map(\.stopType) == ["origin", "destination"])
+        #expect(result.origin == "A")
+        #expect(result.destination == "G")
+        #expect(result.stops.last?.arrival == "09:00")
+    }
+
     private func nozomi() -> TicketReadingResult {
         TicketParser.parse(lines: [
             "東京 → 新大阪", "乗車券・新幹線特急券(指定席)", "のぞみ 25号", "2026年11月6日(金)",

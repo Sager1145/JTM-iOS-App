@@ -21,7 +21,7 @@ final class MenuStressUITests: XCTestCase {
     override func tearDown() async throws {
         await MainActor.run {
             app?.terminate()
-            XCUIDevice.shared.orientation = .portrait
+            UITestLaunchSupport.orientDevice(.portrait)
         }
         try await super.tearDown()
     }
@@ -64,7 +64,7 @@ final class MenuStressUITests: XCTestCase {
                 choose(destination, in: app)
                 for orientation in orientations {
                     context = "initial=\(stage), tab=\(tabs[destination]), request=\(orientation.rawValue)"
-                    XCUIDevice.shared.orientation = orientation
+                    UITestLaunchSupport.orientDevice(orientation)
                     XCTAssertEqual(XCUIDevice.shared.orientation, orientation, context)
                     if !duo {
                         let landscape = UIDevice.current.userInterfaceIdiom == .pad && orientation.isLandscape
@@ -115,7 +115,7 @@ final class MenuStressUITests: XCTestCase {
 
     private func launch(stage: String, tab: String) -> XCUIApplication {
         app?.terminate()
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         context = "launch initial=\(stage), tab=\(tab)"
         let launched = XCUIApplication()
         app = launched

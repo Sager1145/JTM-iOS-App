@@ -225,18 +225,6 @@ struct ShareComposer: View {
     var body: some View {
         NavigationStack {
             imageComposer
-                .background {
-                    ZStack {
-                        if let mapImage {
-                            Image(uiImage: mapImage).resizable().scaledToFill()
-                                .containerRelativeFrame([.horizontal, .vertical])
-                                .clipped()
-                        }
-                        Rectangle().fill(.regularMaterial)
-                    }
-                    .railPassThrough()
-                    .ignoresSafeArea()
-                }
             .navigationTitle(localization.text("ios.share.title", fallback: "Share"))
             .railInlineNavigation()
             .toolbar {
@@ -533,7 +521,7 @@ struct ShareComposer: View {
             options(compact: !wide || scope == .list)
                 .padding(.horizontal, ShareTheme.padding)
                 .padding(.vertical, wide ? ShareTheme.padding : 9)
-                .railGlass(in: RoundedRectangle(cornerRadius: ShareTheme.radius))
+                .background(RailPalette.panel, in: RoundedRectangle(cornerRadius: ShareTheme.radius))
         }
         .frame(maxWidth: 480, alignment: .leading)
     }
@@ -709,7 +697,7 @@ struct ShareComposer: View {
             .font(.body)
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(.background, in: RoundedRectangle(cornerRadius: 12))
+            .background(RailPalette.field, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
     }
 

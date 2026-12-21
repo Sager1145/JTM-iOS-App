@@ -6,7 +6,7 @@ final class NewTripUITests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
     }
 
     func testQuickFillAndProgressControlsKeepSeparateTouchTargets() {
@@ -32,10 +32,12 @@ final class NewTripUITests: XCTestCase {
         let app = NewTripTimetableTestSupport.launch()
         defer { app.terminate() }
         NewTripTimetableTestSupport.setDeparture(month: "January", day: 1, year: 2024, in: app)
-        pickStation(field: "newTripOrigin", query: "003700", code: "003700",
+        pickStation(field: "newTripOrigin", query: "新宿", code: "003700",
                     lineID: "jp-小田急電鉄-小田原線", in: app)
-        pickStation(field: "newTripDestination", query: "005115", code: "005115",
-                    lineID: "jp-東海旅客鉄道-御殿場線", in: app)
+        pickStation(field: "newTripDestination", query: "御殿場", code: "005115",
+                    lineID: "jp-東海旅客鉄道-御殿場線", allNetworks: true, in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app, dateEntered: true)
+        openRoutes(in: app)
         let historicalSavable = waitUntilSavable(app)
         let historicalState = XCTAttachment(string: app.debugDescription)
         historicalState.name = "fujisan-2024-native-state"
@@ -49,8 +51,8 @@ final class NewTripUITests: XCTestCase {
         let corridor = app.buttons["newTripCorridor-0"]
         if historicalSavable {
             XCTAssertTrue(reveal(corridor, in: app))
-            XCTAssertTrue(corridor.label.contains("小田原線"), corridor.label)
-            XCTAssertTrue(corridor.label.contains("御殿場線"), corridor.label)
+            XCTAssertTrue(corridor.label.contains("小田原線") || corridor.label.contains("Odawara Line"), corridor.label)
+            XCTAssertTrue(corridor.label.contains("御殿場線") || corridor.label.contains("Gotemba Line"), corridor.label)
             XCTAssertTrue(corridor.label.contains("Through service"), corridor.label)
         }
         let current = XCTAttachment(screenshot: app.screenshot())
@@ -60,9 +62,11 @@ final class NewTripUITests: XCTestCase {
 
         // A date beyond the current surveyed network does not acquire a
         // resolver proof merely because the operational corridor is listed.
+        returnToBasics(in: app)
         NewTripTimetableTestSupport.setDeparture(month: "January", day: 1, year: 2030, in: app)
-        XCTAssertTrue(waitUntilSavable(app), routeState(app))
         typeNumber("FujisanPending", in: app)
+        NewTripTimetableTestSupport.advanceToReview(in: app)
+        XCTAssertTrue(app.buttons["newTripSave"].isEnabled, routeState(app))
         app.buttons["newTripSave"].tap()
         XCTAssertTrue(app.buttons["newTripSave"].waitForNonExistence(timeout: 20))
         // Reuse the existing save/relaunch test's asynchronous write window.
@@ -103,7 +107,9 @@ final class NewTripUITests: XCTestCase {
         pickStation(field: "newTripOrigin", query: "仙台", code: "001177",
                     lineID: "jp-東日本旅客鉄道-東北線", in: app)
         pickStation(field: "newTripDestination", query: "石巻", code: "001083",
-                    lineID: "jp-東日本旅客鉄道-仙石線", in: app)
+                    lineID: "jp-東日本旅客鉄道-仙石線", allNetworks: true, in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app, dateEntered: true)
+        openRoutes(in: app)
         let historicalSavable = waitUntilSavable(app)
         let historicalState = XCTAttachment(string: app.debugDescription)
         historicalState.name = "senseki-tohoku-2016-native-state"
@@ -116,8 +122,8 @@ final class NewTripUITests: XCTestCase {
         let corridor = app.buttons["newTripCorridor-0"]
         if historicalSavable {
             XCTAssertTrue(reveal(corridor, in: app))
-            XCTAssertTrue(corridor.label.contains("東北線"), corridor.label)
-            XCTAssertTrue(corridor.label.contains("仙石線"), corridor.label)
+            XCTAssertTrue(corridor.label.contains("東北線") || corridor.label.contains("Tohoku Line"), corridor.label)
+            XCTAssertTrue(corridor.label.contains("仙石線") || corridor.label.contains("Senseki Line"), corridor.label)
             XCTAssertTrue(corridor.label.contains("Through service"), corridor.label)
         }
         let active = XCTAttachment(screenshot: app.screenshot())
@@ -125,7 +131,9 @@ final class NewTripUITests: XCTestCase {
         active.lifetime = .keepAlways
         add(active)
 
+        returnToBasics(in: app)
         NewTripTimetableTestSupport.setDeparture(month: "May", day: 29, year: 2015, in: app)
+        openRoutes(in: app)
         // The red route error is hidden under the historical notice (599139d54).
         let notice = app.descendants(matching: .any)["newTripHistoricalNotice-0"].firstMatch
         let noticeShown = reveal(notice, in: app, timeout: 40)
@@ -138,7 +146,7 @@ final class NewTripUITests: XCTestCase {
         XCTAssertTrue(noticeShown, routeState(app) + "\n" + app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["newTripRouteError"].firstMatch.exists,
                        "The route error must stay hidden under the historical notice.")
-        XCTAssertFalse(app.buttons["newTripSave"].isEnabled)
+        XCTAssertFalse(app.buttons["newTripNext"].isEnabled)
         XCTAssertFalse(app.buttons["newTripCorridor-0"].exists)
         let unopened = XCTAttachment(screenshot: app.screenshot())
         unopened.name = "senseki-tohoku-2015-05-29-disconnected"
@@ -149,14 +157,15 @@ final class NewTripUITests: XCTestCase {
     func testNewTripStartsEmptyAndSaveRequiresRoute() {
         let app = XCUIApplication()
         EditorLaunchSupport.launchNewTrip(app)
-        let save = app.buttons["newTripSave"]
-        XCTAssertTrue(save.waitForExistence(timeout: 20))
-        XCTAssertFalse(save.isEnabled, "Save starts disabled before either station is chosen.")
+        let next = app.buttons["newTripNext"]
+        XCTAssertFalse(app.buttons["newTripSave"].exists)
+        XCTAssertTrue(next.waitForExistence(timeout: 20))
+        XCTAssertFalse(next.isEnabled, "Next starts disabled before either station is chosen.")
 
         // 003768 is not in the package. 品川 on 山手線 is 004095 and sorts to the top of a name search.
         pickStation(field: "newTripOrigin", query: "品川", code: "004095",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
-        XCTAssertFalse(save.isEnabled, "One station is not a route, so Save stays disabled.")
+        XCTAssertFalse(next.isEnabled, "One station is not a route, so Next stays disabled.")
         XCTAssertFalse(app.descendants(matching: .any)["newTripCorridor-0"].exists)
     }
 
@@ -167,7 +176,7 @@ final class NewTripUITests: XCTestCase {
         XCTAssertTrue(waitForEnabled(origin, timeout: 20))
         origin.tap()
 
-        let search = app.searchFields.firstMatch
+        let search = stationSearch(in: app)
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         replaceSearch(search, with: "渋谷", in: app)
         let shibuya = stationRows(in: app).matching(NSPredicate(
@@ -191,27 +200,27 @@ final class NewTripUITests: XCTestCase {
         // swipe the station list, not the form, until a Tokyo Metro row mounts.
         let metroRow = stationRows(in: app).matching(NSPredicate(
             format: "identifier BEGINSWITH %@", "newTripStation-jp-東京地下鉄-")).firstMatch
-        var swipes = 0
-        while !metroRow.waitForExistence(timeout: 2), swipes < 6 {
-            let anchorRow = stationRows(in: app).firstMatch
-            let from = anchorRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -300)))
-            swipes += 1
-        }
-        XCTAssertTrue(metroRow.exists,
+        XCTAssertTrue(revealPickerRow(metroRow, in: app),
                       "A company query must list stations of that company (identifier names 東京地下鉄).")
 
         replaceSearch(search, with: "Ginza", in: app)
-        let ginzaShibuya = stationRows(in: app).matching(NSPredicate(
-            format: "identifier ENDSWITH %@", "-003922")).firstMatch
-        XCTAssertTrue(ginzaShibuya.waitForExistence(timeout: 20))
+        let ginzaShibuya = app.buttons["newTripStation-jp-東京地下鉄-3号線銀座線-003922"].firstMatch
+        XCTAssertTrue(revealPickerRow(ginzaShibuya, in: app))
         ginzaShibuya.tap()
 
-        // The origin's accessibility label is the spoken station form
-        // ("From，渋谷，… 3号線銀座線", StationQualifierCopy.spoken); the " · "
-        // line·operator text exists only in the picker's visible detail line.
+        // Basics shows only the station. Check the selected line on Route
+        // before running a search that could automatically infer the line.
+        XCTAssertTrue(origin.waitForExistence(timeout: 10))
+        XCTAssertTrue(origin.label.contains("渋谷"), origin.label)
+        pickStation(field: "newTripDestination", query: "表参道", code: "003883",
+                    lineID: "jp-東京地下鉄-3号線銀座線", in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
+        let next = app.buttons["newTripNext"]
+        XCTAssertTrue(waitForEnabled(next, timeout: 15))
+        next.tap()
+        XCTAssertTrue(app.buttons["newTripFindRoutes"].waitForExistence(timeout: 10))
         let shown = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS '渋谷' AND label CONTAINS '銀座線'"),
+            predicate: NSPredicate(format: "label CONTAINS '渋谷' AND (label CONTAINS '銀座線' OR label CONTAINS 'Ginza Line')"),
             object: origin)
         XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 8), .completed,
                        "Picking a row must show the station and its line on the origin. \(origin.label)")
@@ -220,22 +229,38 @@ final class NewTripUITests: XCTestCase {
     func testDisconnectedLinesShowError() {
         let app = XCUIApplication()
         EditorLaunchSupport.launchNewTrip(app)
-        pickStation(field: "newTripOrigin", query: "銀座", code: "003922", in: app)
-        pickStation(field: "newTripDestination", query: "丸ノ内", code: "003390", in: app)
+        pickStation(field: "newTripOrigin", query: "渋谷", code: "003922",
+                    lineID: "jp-東京地下鉄-3号線銀座線", in: app)
+        pickStation(field: "newTripDestination", query: "池袋", code: "003390",
+                    lineID: "jp-東京地下鉄-4号線丸ノ内線", allNetworks: true, in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
+        openRoutes(in: app)
 
         let error = app.descendants(matching: .any)["newTripRouteError"]
-        XCTAssertTrue(reveal(error, in: app, timeout: 90))
-        XCTAssertTrue(error.label.contains("赤坂見附"), error.label)
-        XCTAssertFalse(app.buttons["newTripSave"].isEnabled,
+        let notice = app.descendants(matching: .any)["newTripHistoricalNotice-0"].firstMatch
+        let result = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            error.exists || notice.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [result], timeout: 90), .completed, routeState(app))
+        XCTAssertFalse(notice.exists, "A transfer between active lines must not be presented as a closed line.")
+        XCTAssertTrue(reveal(error, in: app, timeout: 10), app.debugDescription)
+        XCTAssertTrue(error.label.contains("赤坂見附") || error.label.contains("Akasaka-mitsuke"), error.label)
+        XCTAssertFalse(app.buttons["newTripNext"].isEnabled,
                        "A disconnected pair must not be savable.")
     }
 
     func testThroughServiceCorridorSavesWithPassStations() {
         let number = "Through \(UUID().uuidString.prefix(8))"
         let app = XCUIApplication()
-        EditorLaunchSupport.launchNewTrip(app, environment: [UITestLaunchConfiguration.Key.tab.rawValue: "upcoming"])
-        pickStation(field: "newTripOrigin", query: "東横", code: "003922", in: app)
-        pickStation(field: "newTripDestination", query: "みなとみらい", code: "004704", in: app)
+        EditorLaunchSupport.launchNewTrip(app, environment: [UITestLaunchConfiguration.Key.tab.rawValue: "history"])
+        NewTripTimetableTestSupport.setDeparture(month: "January", day: 1, year: 2024, in: app)
+        pickStation(field: "newTripOrigin", query: "渋谷", code: "003922",
+                    lineID: "jp-東急電鉄-東横線", in: app)
+        pickStation(field: "newTripDestination", query: "元町・中華街", code: "004704",
+                    lineID: "jp-横浜高速鉄道-みなとみらい21線", allNetworks: true, in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app, dateEntered: true)
+        typeNumber(number, in: app)
+        openRoutes(in: app)
 
         let corridor = app.buttons["newTripCorridor-0"]
         XCTAssertTrue(reveal(corridor, in: app, timeout: 20))
@@ -245,15 +270,15 @@ final class NewTripUITests: XCTestCase {
         passes.tap()
         // The disclosure group's aggregate label also contains 横浜. Target
         // the station itself, which is near the end of the long through route.
-        let yokohama = app.staticTexts.matching(NSPredicate(
-            format: "label == %@", "横浜")).firstMatch
+        let yokohama = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@", "横浜，Japan")).firstMatch
         XCTAssertTrue(reveal(yokohama, in: app, timeout: 30),
                       "The through-service corridor must list 横浜.")
-        // Collapse the long pass list so the number field, above the route, can be reached.
+        // Collapse the pass list before entering review.
         XCTAssertTrue(reveal(passes, in: app, timeout: 30, upward: true))
         passes.tap()
 
-        typeNumber(number, in: app)
+        proceedToReview(in: app)
         let save = app.buttons["newTripSave"]
         XCTAssertTrue(waitForEnabled(save, timeout: 20))
         save.tap()
@@ -273,11 +298,16 @@ final class NewTripUITests: XCTestCase {
         let number = "Long \(UUID().uuidString.prefix(8))"
         let app = XCUIApplication()
         EditorLaunchSupport.launchNewTrip(app)
-        pickStation(field: "newTripOrigin", query: "東横", code: "003922", in: app)
-        pickStation(field: "newTripDestination", query: "みなとみらい", code: "004704", in: app)
-        XCTAssertTrue(reveal(app.buttons["newTripCorridor-0"], in: app, timeout: 30), routeState(app))
+        pickStation(field: "newTripOrigin", query: "渋谷", code: "003922",
+                    lineID: "jp-東急電鉄-東横線", in: app)
+        pickStation(field: "newTripDestination", query: "元町・中華街", code: "004704",
+                    lineID: "jp-横浜高速鉄道-みなとみらい21線", allNetworks: true, in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
         typeNumber(number, in: app)
-        XCTAssertTrue(waitUntilSavable(app), routeState(app))
+        openRoutes(in: app)
+        XCTAssertTrue(reveal(app.buttons["newTripCorridor-0"], in: app, timeout: 30), routeState(app))
+        proceedToReview(in: app)
+        XCTAssertTrue(app.buttons["newTripSave"].isEnabled, routeState(app))
         app.buttons["newTripSave"].tap()
         XCTAssertTrue(app.buttons["newTripSave"].waitForNonExistence(timeout: 20))
         attachScreenshot("long-1-saved", app)
@@ -341,27 +371,17 @@ final class NewTripUITests: XCTestCase {
         XCTAssertTrue(jrEast.exists, app.debugDescription)
         jrEast.tap()
         let line = app.buttons["stationPickerFilterLine-jp-東日本旅客鉄道-山手線"]
-        var swipes = 0
-        while !line.waitForExistence(timeout: swipes == 0 ? 3 : 0.5), swipes < 30 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-            swipes += 1
-        }
-        XCTAssertTrue(line.exists, app.debugDescription)
+        XCTAssertTrue(revealPickerRow(line, prefix: "stationPickerFilterLine-", in: app),
+                      app.debugDescription)
         line.tap()
         XCTAssertTrue(app.buttons["stationPickerLineFilter"].waitForExistence(timeout: 5))
         attachScreenshot("filter-line-stations", app)
         let osaki = app.buttons["newTripStation-jp-東日本旅客鉄道-山手線-004135"]
-        swipes = 0
-        while !osaki.waitForExistence(timeout: swipes == 0 ? 3 : 0.5), swipes < 30 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-            swipes += 1
-        }
-        XCTAssertTrue(osaki.exists, "The line's stations must be listed without typing. \(app.debugDescription)")
+        XCTAssertTrue(revealPickerRow(osaki, in: app),
+                      "The line's stations must be listed without typing. \(app.debugDescription)")
         osaki.tap()
         let chosen = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", previousLabel), object: origin)
+            predicate: NSPredicate(format: "exists == true AND label != %@", previousLabel), object: origin)
         XCTAssertEqual(XCTWaiter.wait(for: [chosen], timeout: 8), .completed, origin.label)
     }
 
@@ -376,10 +396,12 @@ final class NewTripUITests: XCTestCase {
                     lineID: "jp-西日本旅客鉄道-大阪環状線", in: app)
         pickStation(field: "newTripDestination", query: "天王寺", code: "007439",
                     lineID: "jp-西日本旅客鉄道-大阪環状線", in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
+        openRoutes(in: app)
 
         XCTAssertTrue(reveal(app.buttons["newTripCorridor-1"], in: app, timeout: 40))
         let waiting = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let save = app.buttons["newTripSave"]
+            let save = app.buttons["newTripNext"]
             return app.buttons["newTripCorridor-1"].exists && save.exists && !save.isEnabled
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [waiting], timeout: 20), .completed,
@@ -387,8 +409,9 @@ final class NewTripUITests: XCTestCase {
 
         XCTAssertTrue(reveal(app.buttons["newTripCorridor-1"], in: app))
         app.buttons["newTripCorridor-1"].tap()
-        XCTAssertTrue(waitForEnabled(app.buttons["newTripSave"], timeout: 8),
-                      "Choosing a corridor must enable Save.")
+        XCTAssertTrue(waitForEnabled(app.buttons["newTripNext"], timeout: 8),
+                      "Choosing a corridor must enable review.")
+        proceedToReview(in: app)
     }
 
     func testViaStopFromSearchNarrowsMultipleCorridors() {
@@ -397,17 +420,22 @@ final class NewTripUITests: XCTestCase {
         let loop = "jp-西日本旅客鉄道-大阪環状線"
         pickStation(field: "newTripOrigin", query: "大阪", code: "007068", lineID: loop, in: app)
         pickStation(field: "newTripDestination", query: "天王寺", code: "007439", lineID: loop, in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
+        openRoutes(in: app)
         XCTAssertTrue(reveal(app.buttons["newTripCorridor-1"], in: app, timeout: 40),
                       "Both directions of the loop must be offered first.")
-        XCTAssertTrue(app.otherElements["newTripMap"].exists || app.maps["newTripMap"].exists,
-                      "The trip map must be on screen above the form.")
+        // The editor previews its alternatives on the workspace's shared map.
+        let map = app.descendants(matching: .any)["railwayMap"].firstMatch
+        XCTAssertTrue(map.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.frame.intersects(map.frame), "The trip map must be on screen.")
         attachScreenshot("alternatives", app)
 
         pickStation(field: "newTripAddVia", query: "鶴橋", code: "007330", lineID: loop,
                     expectsLabelChange: false, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["newTripVia-0"].waitForExistence(timeout: 10),
                       "The chosen stop must be listed between From and To.")
-        XCTAssertTrue(waitForEnabled(app.buttons["newTripSave"], timeout: 40),
+        requestRoutesIfNeeded(in: app)
+        XCTAssertTrue(waitForEnabled(app.buttons["newTripNext"], timeout: 40),
                       "A via on one side of the loop leaves one corridor, chosen automatically.")
         XCTAssertFalse(app.buttons["newTripCorridor-1"].exists)
         attachScreenshot("via-search", app)
@@ -415,43 +443,101 @@ final class NewTripUITests: XCTestCase {
         let remove = app.buttons["newTripRemoveVia-0"]
         XCTAssertTrue(reveal(remove, in: app, upward: true))
         remove.tap()
+        requestRoutesIfNeeded(in: app)
         XCTAssertTrue(reveal(app.buttons["newTripCorridor-1"], in: app, timeout: 40),
                       "Removing the stop must bring both directions back.")
     }
 
     func testMapStationTapSetsEndpointsAndVia() {
         let app = XCUIApplication()
-        EditorLaunchSupport.launchNewTrip(app)
-        let loop = "jp-西日本旅客鉄道-大阪環状線"
-        pickStation(field: "newTripOrigin", query: "大阪", code: "007068", lineID: loop, in: app)
-        pickStation(field: "newTripDestination", query: "天王寺", code: "007439", lineID: loop, in: app)
-        XCTAssertTrue(reveal(app.buttons["newTripCorridor-1"], in: app, timeout: 40))
-
-        // The camera frames the loop, close enough for its stations to be dots.
-        let dot = app.descendants(matching: .any)["newTripMapStation-007285"]
-        XCTAssertTrue(dot.waitForExistence(timeout: 20), "弁天町 must be a tappable dot on the map.")
+        // The editor starts with All Routes off. Enable it, then tap the
+        // actual Bentencho station record before endpoint autofocus moves us.
+        EditorLaunchSupport.launchNewTrip(app, environment: [
+            UITestLaunchConfiguration.Key.stage.rawValue: "compact",
+            UITestLaunchConfiguration.Key.camera.rawValue: "34.670060,135.461947,0.008",
+            UITestLaunchConfiguration.Key.gestureTarget.rawValue: "1",
+            UITestLaunchConfiguration.Key.centeredGestureTarget.rawValue: "1"
+        ])
+        let network = app.buttons["mapNetworkToggle"]
+        XCTAssertTrue(network.waitForExistence(timeout: 20))
+        if !network.isSelected { network.tap() }
+        let status = app.staticTexts["railMapRenderStatus"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard status.exists else { return false }
+            let label = status.label
+            func coordinate(_ key: String) -> Double {
+                guard let field = label.split(separator: ";").first(where: { $0.hasPrefix(key) }) else { return .nan }
+                return Double(field.dropFirst(key.count)) ?? .nan
+            }
+            return label.contains("network:rendered")
+                && abs(coordinate("centerLat:") - 34.670060) < 0.0001
+                && abs(coordinate("centerLon:") - 135.461947) < 0.0001
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 40), .completed)
+        let target = app.otherElements["railMapGestureTarget"]
+        XCTAssertTrue(target.waitForExistence(timeout: 8))
+        let dot = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        #if targetEnvironment(macCatalyst)
+        dot.click()
+        #else
         dot.tap()
-        let addVia = app.buttons["newTripMapAddVia"]
+        #endif
+        // UIKit can expose both the confirmation row and its inner
+        // button with the same identifier. Tap that row once.
+        let addVia = app.buttons["newTripMapAddVia"].firstMatch
         XCTAssertTrue(addVia.waitForExistence(timeout: 5), "Tapping a station must offer From / Via / To.")
+        XCTAssertTrue(app.buttons["newTripMapFrom"].exists)
+        XCTAssertTrue(app.buttons["newTripMapTo"].exists)
         attachScreenshot("station-card", app)
         addVia.tap()
         XCTAssertTrue(addVia.waitForNonExistence(timeout: 5))
-        // The form may be scrolled to the route rows; the stop is listed above them.
+        let dock = app.buttons["dockPanelToggle"].firstMatch
+        if dock.exists, dock.value as? String == "compact" {
+            for stage in ["compact", "medium"] where dock.value as? String == stage {
+                dock.tap()
+                let moved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", stage),
+                                                      object: dock)
+                XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 5), .completed)
+            }
+            XCTAssertEqual(dock.value as? String, "expanded")
+        }
+        #if !targetEnvironment(macCatalyst)
+        if app.frame.width < 600 { expandSheetIfNeeded(in: app) }
+        #endif
+        let loop = "jp-西日本旅客鉄道-大阪環状線"
+        pickStation(field: "newTripOrigin", query: "大阪", code: "007068", lineID: loop, in: app)
+        pickStation(field: "newTripDestination", query: "天王寺", code: "007439", lineID: loop, in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
+        openRoutes(in: app)
         XCTAssertTrue(reveal(app.descendants(matching: .any)["newTripVia-0"], in: app, upward: true),
                       "The tapped stop must be listed between From and To.")
-        XCTAssertTrue(waitForEnabled(app.buttons["newTripSave"], timeout: 40),
+        requestRoutesIfNeeded(in: app)
+        XCTAssertTrue(waitForEnabled(app.buttons["newTripNext"], timeout: 40),
                       "The west-side stop must leave exactly one corridor.")
+        XCTAssertFalse(app.buttons["newTripCorridor-1"].exists)
         attachScreenshot("via-map", app)
 
         // Tapping the destination mark offers removal instead of a role.
-        let mark = app.descendants(matching: .any)["newTripMapMark-007439"]
-        XCTAssertTrue(mark.waitForExistence(timeout: 5))
+        #if !targetEnvironment(macCatalyst)
+        if app.frame.width < 600 {
+            let next = app.buttons["newTripNext"]
+            let handle = app.coordinate(withNormalizedOffset: CGVector(
+                dx: 0.5, dy: (next.frame.minY - 4) / app.frame.height))
+            handle.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        }
+        #endif
+        let mark = app.descendants(matching: .any)["draftPin-destination-3"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 10))
+        #if targetEnvironment(macCatalyst)
+        mark.click()
+        #else
         mark.tap()
-        let removeButton = app.buttons["newTripMapRemove"]
+        #endif
+        let removeButton = app.buttons["newTripMapRemove"].firstMatch
         XCTAssertTrue(removeButton.waitForExistence(timeout: 5))
         removeButton.tap()
         let disabled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "enabled == false"), object: app.buttons["newTripSave"])
+            predicate: NSPredicate(format: "enabled == false"), object: app.buttons["newTripNext"])
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 10), .completed,
                        "Removing the destination must leave nothing savable.")
     }
@@ -470,6 +556,8 @@ final class NewTripUITests: XCTestCase {
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         pickStation(field: "newTripDestination", query: "大崎", code: "004135",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
+        openRoutes(in: app)
         XCTAssertTrue(waitUntilSavable(app), "The first route must become savable. \(routeState(app))")
         XCTAssertTrue(reveal(app.buttons["newTripCorridor-0"], in: app, timeout: 15))
 
@@ -491,6 +579,7 @@ final class NewTripUITests: XCTestCase {
         XCTAssertEqual(station(origin.label), station(destinationBefore))
         XCTAssertEqual(station(destination.label), station(originBefore))
 
+        requestRoutesIfNeeded(in: app)
         XCTAssertTrue(waitUntilSavable(app), "Swapping the endpoints must plan the reversed route. \(routeState(app))")
         XCTAssertTrue(reveal(app.buttons["newTripCorridor-0"], in: app, timeout: 15))
     }
@@ -502,15 +591,15 @@ final class NewTripUITests: XCTestCase {
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         pickStation(field: "newTripDestination", query: "大崎", code: "004135",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
-        let save = app.buttons["newTripSave"]
-        XCTAssertTrue(waitUntilSavable(app), "Save must enable once the route is planned. \(routeState(app))")
+        let next = app.buttons["newTripNext"]
+        app.buttons["newTripSaveStatus"].tap()
 
-        // Only the date is required: an arrival set against a departure nobody
+        // An arrival set against a departure nobody
         // set is not a conflict, because the departure is not recorded.
         moveArrivalToPreviousDay(in: app)
         let error = app.staticTexts["Arrival is before departure."]
         XCTAssertFalse(error.waitForExistence(timeout: 2), "An unset departure cannot conflict.")
-        XCTAssertTrue(save.isEnabled, "An arrival alone must not block Save.")
+        XCTAssertFalse(next.isEnabled, "An unset departure still prevents advancing.")
 
         // Once the departure is really set, an earlier arrival blocks Save.
         // Setting the departure carries the arrival along (never before it),
@@ -521,12 +610,15 @@ final class NewTripUITests: XCTestCase {
         // so give the earlier arrival a clock of its own.
         NewTripTimetableTestSupport.setTime(hour: 9, minute: 0, field: "newTripArrival", in: app)
         XCTAssertTrue(reveal(error, in: app, timeout: 8))
-        XCTAssertFalse(save.isEnabled, "An arrival before a set departure must block Save.")
+        XCTAssertFalse(next.isEnabled, "An arrival before a set departure must block Save.")
     }
 
     func testSaveWithoutNumberUsesLineName() {
         let app = XCUIApplication()
-        EditorLaunchSupport.launchNewTrip(app, environment: [UITestLaunchConfiguration.Key.tab.rawValue: "upcoming"])
+        EditorLaunchSupport.launchNewTrip(app, environment: [UITestLaunchConfiguration.Key.tab.rawValue: "history"])
+        // A departure "today at 21:30" may already be past in Japan, even
+        // when it is still morning on the test host. Pin both day and list.
+        NewTripTimetableTestSupport.setDeparture(month: "January", day: 1, year: 2024, in: app)
         pickStation(field: "newTripOrigin", query: "品川", code: "004095",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         pickStation(field: "newTripDestination", query: "大崎", code: "004135",
@@ -537,22 +629,24 @@ final class NewTripUITests: XCTestCase {
         XCTAssertTrue(typed.isEmpty || typed == number.placeholderValue,
                       "The train number starts empty.")
 
+        NewTripTimetableTestSupport.completeBasics(in: app, dateEntered: true)
+        NewTripTimetableTestSupport.advanceToReview(in: app)
         let save = app.buttons["newTripSave"]
-        XCTAssertTrue(waitUntilSavable(app), "Save must enable once the route is planned. \(routeState(app))")
+        XCTAssertTrue(save.isEnabled, "Save must enable once the route is planned. \(routeState(app))")
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 20))
 
         let row = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
-            "journeyRow-", "山手")).firstMatch
+            format: "identifier BEGINSWITH %@ AND (label CONTAINS %@ OR label CONTAINS %@)",
+            "journeyRow-", "山手線", "Yamanote Line")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20),
                       "An empty number must be saved as the corridor's line name.")
     }
 
     func testDraftSurvivesPhoneRotation() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        XCUIDevice.shared.orientation = .portrait
-        defer { XCUIDevice.shared.orientation = .portrait }
+        UITestLaunchSupport.orientDevice(.portrait)
+        defer { UITestLaunchSupport.orientDevice(.portrait) }
 
         let app = XCUIApplication()
         EditorLaunchSupport.launchNewTrip(app)
@@ -562,7 +656,7 @@ final class NewTripUITests: XCTestCase {
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         typeNumber("Rotate 42", in: app)
 
-        XCUIDevice.shared.orientation = .landscapeLeft
+        UITestLaunchSupport.orientDevice(.landscapeLeft)
         let portraitLock = XCTNSPredicateExpectation(
             predicate: NSPredicate { object, _ in
                 guard let window = object as? XCUIElement else { return false }
@@ -597,6 +691,8 @@ final class NewTripUITests: XCTestCase {
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         pickStation(field: "newTripDestination", query: "大崎", code: "004135",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
+        NewTripTimetableTestSupport.advanceToReview(in: app)
 
         let cancel = app.buttons["newTripCancel"]
         let save = app.buttons["newTripSave"]
@@ -626,7 +722,9 @@ final class NewTripUITests: XCTestCase {
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         pickStation(field: "newTripDestination", query: "大崎", code: "004135",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
-        XCTAssertTrue(waitUntilSavable(app), routeState(app))
+        NewTripTimetableTestSupport.completeBasics(in: app, dateEntered: true)
+        NewTripTimetableTestSupport.advanceToReview(in: app)
+        XCTAssertTrue(app.buttons["newTripSave"].isEnabled, routeState(app))
         app.buttons["newTripSave"].tap()
         XCTAssertTrue(app.buttons["newTripSave"].waitForNonExistence(timeout: 20))
         assertSavedPassportCount(0, in: app)
@@ -639,7 +737,7 @@ final class NewTripUITests: XCTestCase {
         XCTAssertTrue(reveal(ridden, in: app, timeout: 30))
         XCTAssertEqual(ridden.value as? String, "0", "The saved future plan must reload unridden.")
         // The row's middle is its label; only the switch itself toggles.
-        ridden.switches.firstMatch.tap()
+        toggleSwitch(ridden, expecting: "1", in: app)
         app.buttons["newTripSave"].tap()
         XCTAssertTrue(app.buttons["newTripSave"].waitForNonExistence(timeout: 20))
         assertSavedPassportCount(1, in: app)
@@ -652,22 +750,34 @@ final class NewTripUITests: XCTestCase {
         UITestLaunchSupport.launch(app)
         let debug = app.descendants(matching: .any)["statisticsDebug"].firstMatch
         XCTAssertTrue(debug.waitForExistence(timeout: 30))
-        XCTAssertTrue((debug.value as? String ?? "").hasPrefix("journeys=\(count);"), debug.debugDescription)
+        let restored = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value BEGINSWITH %@", "journeys=\(count);"), object: debug)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 30), .completed, debug.debugDescription)
     }
 
     func testFuturePlanRiderChoiceFollowsDateUntilReaderOverridesIt() {
         let app = NewTripTimetableTestSupport.launch()
         NewTripTimetableTestSupport.setDeparture(month: "September", day: 30, year: 2027, in: app)
+        pickStation(field: "newTripOrigin", query: "品川", code: "004095",
+                    lineID: "jp-東日本旅客鉄道-山手線", in: app)
+        pickStation(field: "newTripDestination", query: "大崎", code: "004135",
+                    lineID: "jp-東日本旅客鉄道-山手線", in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app, dateEntered: true)
         let ridden = app.switches["newTripRidden"]
+        NewTripTimetableTestSupport.advanceToReview(in: app)
         XCTAssertTrue(reveal(ridden, in: app, timeout: 8))
         XCTAssertEqual(ridden.value as? String, "0", "An untouched future plan starts unridden.")
         // The row's middle is its label; only the switch itself toggles.
-        ridden.switches.firstMatch.tap()
+        toggleSwitch(ridden, expecting: "1", in: app)
+        returnToBasics(in: app)
         NewTripTimetableTestSupport.setDeparture(month: "October", day: 1, year: 2027, in: app)
+        NewTripTimetableTestSupport.advanceToReview(in: app)
         XCTAssertTrue(reveal(ridden, in: app, timeout: 8))
         XCTAssertEqual(ridden.value as? String, "1", "A reader-confirmed future ride stays confirmed after a date change.")
-        ridden.switches.firstMatch.tap()
+        toggleSwitch(ridden, expecting: "0", in: app)
+        returnToBasics(in: app)
         NewTripTimetableTestSupport.setDeparture(month: "September", day: 30, year: 2026, in: app)
+        NewTripTimetableTestSupport.advanceToReview(in: app)
         XCTAssertTrue(reveal(ridden, in: app, timeout: 8))
         XCTAssertEqual(ridden.value as? String, "0", "The reader's unridden choice also survives a past-date change.")
     }
@@ -676,12 +786,15 @@ final class NewTripUITests: XCTestCase {
         let number = "Cancel \(UUID().uuidString.prefix(8))"
         let app = XCUIApplication()
         EditorLaunchSupport.launchNewTrip(app)
+        NewTripTimetableTestSupport.setDeparture(month: "January", day: 1, year: 2024, in: app)
         pickStation(field: "newTripOrigin", query: "品川", code: "004095",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         pickStation(field: "newTripDestination", query: "大崎", code: "004135",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app, dateEntered: true)
         typeNumber(number, in: app)
-        XCTAssertTrue(waitUntilSavable(app),
+        NewTripTimetableTestSupport.advanceToReview(in: app)
+        XCTAssertTrue(app.buttons["newTripSave"].isEnabled,
                       "The draft must be saveable before Cancel is meaningful. \(routeState(app))")
 
         let cancel = app.buttons["newTripCancel"]
@@ -694,8 +807,8 @@ final class NewTripUITests: XCTestCase {
 
         app.terminate()
         app.uiTestLaunch[.sheet] = ""
-        // Today-dated trips list under Upcoming (pass 3), so absence there proves something.
-        app.uiTestLaunch[.tab] = "upcoming"
+        // The explicitly dated draft would have appeared under History.
+        app.uiTestLaunch[.tab] = "history"
         app.uiTestLaunch[.query] = number
         UITestLaunchSupport.launch(app)
         let search = app.textFields["journeySearchField"]
@@ -716,26 +829,92 @@ final class NewTripUITests: XCTestCase {
                        "Cancel must close the new trip without writing a journey.")
     }
 
+    private func toggleSwitch(_ control: XCUIElement, expecting value: String, in app: XCUIApplication) {
+        // The iPad picker initially consumes a tap to dismiss search, shifting
+        // the switch down by the navigation bar height. Only retry when the
+        // keyboard actually disappeared and the switch stayed unchanged.
+        let keyboard = app.keyboards.firstMatch
+        let dismissingSearch = control.identifier == "newTripShowAllLines" && keyboard.exists
+        let before = control.value as? String
+        func activate() {
+            let position = control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                .withOffset(CGVector(dx: -min(28, control.frame.width / 2), dy: 0))
+            #if targetEnvironment(macCatalyst)
+            position.click()
+            #else
+            position.tap()
+            #endif
+        }
+        activate()
+        if dismissingSearch, keyboard.waitForNonExistence(timeout: 2),
+           control.exists, control.isHittable, control.value as? String == before {
+            activate()
+        }
+        let changed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND value == %@", value), object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 15), .completed)
+    }
+
+    /// The picker is a lazy collection under filter chips. Its frame extends
+    /// behind the keyboard, so screen-relative drags can type instead of scroll.
+    private func revealPickerRow(
+        _ row: XCUIElement, prefix: String = "newTripStation-", in app: XCUIApplication
+    ) -> Bool {
+        if row.waitForExistence(timeout: 3), row.isHittable { return true }
+        let list = app.collectionViews.containing(
+            NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+        guard list.waitForExistence(timeout: 10) else { return false }
+        let keyboard = app.keyboards.firstMatch
+        for _ in 0..<40 {
+            if row.exists && row.isHittable { return true }
+            guard list.exists else { return false }
+            let frame = list.frame.intersection(app.frame)
+            let bottom = keyboard.exists ? min(frame.maxY, keyboard.frame.minY) : frame.maxY
+            let height = bottom - frame.minY
+            guard height > 80 else { return false }
+            let above = row.exists && row.frame.midY < frame.minY
+            let start = list.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - list.frame.minX,
+                                     dy: frame.minY - list.frame.minY + height * (above ? 0.14 : 0.86)))
+            start.press(forDuration: 0.05,
+                        thenDragTo: start.withOffset(CGVector(dx: 0, dy: height * (above ? 0.72 : -0.72))))
+        }
+        return row.exists && row.isHittable
+    }
+
     private func stationRows(in app: XCUIApplication) -> XCUIElementQuery {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'newTripStation-'"))
     }
 
     private func pickStation(
         field: String, query: String, code: String, lineID: String? = nil,
-        expectsLabelChange: Bool = true, in app: XCUIApplication
+        allNetworks: Bool = false, expectsLabelChange: Bool = true, in app: XCUIApplication
     ) {
         let button = app.buttons[field]
         // To sits below From: at large text sizes it starts below the fold.
         XCTAssertTrue(reveal(button, in: app, timeout: 40, upward: true), app.debugDescription)
         XCTAssertTrue(waitForEnabled(button, timeout: 20), "\(field) stays disabled until the catalog loads.")
+        let previousLabel = button.label
         button.tap()
         if field == "newTripAddVia" {
             let single = app.buttons["newTripSearchInsert"]
             XCTAssertTrue(single.waitForExistence(timeout: 10))
+            XCTAssertTrue(waitForEnabled(single, timeout: 20))
             single.tap()
         }
-        let search = app.searchFields.firstMatch
+        let search = stationSearch(in: app)
         XCTAssertTrue(search.waitForExistence(timeout: 20))
+        // Destination search defaults to the origin's reachable lines.
+        // Crossing networks (including an intentionally disconnected pair)
+        // needs the picker's own opt-out before it rebuilds the search index.
+        if allNetworks {
+            let toggle = app.switches["newTripShowAllLines"].firstMatch
+            if toggle.waitForExistence(timeout: 8) {
+                if toggle.value as? String != "1" {
+                    toggleSwitch(toggle, expecting: "1", in: app)
+                }
+            }
+        }
         replaceSearch(search, with: query, in: app)
         // A name query keeps that station's rows near the top. The line id
         // distinguishes shared station codes (山手線 vs 神戸市-山手線, 東北線 vs 東北新幹線).
@@ -744,38 +923,32 @@ final class NewTripUITests: XCTestCase {
             lineID.map { "newTripStation-\($0)-\(code)" } ?? "-\(code)")).firstMatch
         XCTAssertTrue(stationRows(in: app).firstMatch.waitForExistence(timeout: 20),
                       "\(query) must list station rows.")
-        // Results are a lazy list in line order: a station deep in a long line
-        // only gets an accessibility element once it is scrolled on screen.
-        var swipes = 0
-        while !row.waitForExistence(timeout: swipes == 0 ? 3 : 0.5), swipes < 40 {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-            start.press(forDuration: 0.05,
-                        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
-            swipes += 1
-        }
-        XCTAssertTrue(row.exists, "No newTripStation row ending in \(code) for \(query).")
-        let previousLabel = button.label
-        // A tap while the search keyboard is up resigns the field and leaves the
-        // sheet open, so the station is never chosen. Resign first, then tap.
+        // Exact station names remain station queries when submitted.
         dismissSearchKeyboard(in: app)
-        if row.exists, !row.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-                .press(forDuration: 0.05,
-                       thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
-        }
+        XCTAssertTrue(revealPickerRow(row, in: app),
+                      "No selectable station row ending in \(code) for \(query). \(app.debugDescription)")
         row.tap()
-        if app.searchFields.firstMatch.exists {
+        if stationSearch(in: app).exists {
             dismissSearchKeyboard(in: app)
             if row.waitForExistence(timeout: 2) { row.tap() }
         }
         XCTAssertTrue(
-            app.searchFields.firstMatch.waitForNonExistence(timeout: 5),
+            stationSearch(in: app).waitForNonExistence(timeout: 5),
             "Choosing \(query) must close station search.")
         guard expectsLabelChange else { return }
         let chosen = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", previousLabel),
+            predicate: NSPredicate(format: "exists == true AND label != %@", previousLabel),
             object: button)
         XCTAssertEqual(XCTWaiter.wait(for: [chosen], timeout: 8), .completed, button.label)
+    }
+
+    // The underlying editor also exposes a timetable search bar. Wait
+    // for the station-specific prompt to arrive after pushing Insert.
+    private func stationSearch(in app: XCUIApplication) -> XCUIElement {
+        let prompts = ["Search by station, line or company", "駅、路線、会社で検索",
+                       "按车站、线路或公司搜索", "按車站、路線或公司搜尋"]
+        return app.searchFields.matching(NSPredicate(
+            format: "label IN %@ OR placeholderValue IN %@", prompts, prompts)).firstMatch
     }
 
     private func replaceSearch(_ search: XCUIElement, with text: String, in app: XCUIApplication) {
@@ -844,13 +1017,13 @@ final class NewTripUITests: XCTestCase {
     private func dismissSearchKeyboard(in app: XCUIApplication) {
         let keyboard = app.keyboards.firstMatch
         guard keyboard.exists else { return }
-        app.searchFields.firstMatch.typeText("\n")
+        stationSearch(in: app).typeText("\n")
         _ = keyboard.waitForNonExistence(timeout: 2)
     }
 
     /// The station sheet is already closed. A leftover keyboard still covers the form.
     private func closeStationSearch(in app: XCUIApplication) {
-        guard !app.searchFields.firstMatch.exists else { return }
+        guard !stationSearch(in: app).exists else { return }
         let keyboard = app.keyboards.firstMatch
         guard keyboard.exists else { return }
         for label in ["Return", "Done", "Search", "検索"] {
@@ -897,31 +1070,65 @@ final class NewTripUITests: XCTestCase {
         arrival.typeText(String(format: "%04d-%02d-%02d\n", parts.year!, parts.month!, parts.day!))
     }
 
-    /// A loop such as 山手線 keeps both directions, so Save stays disabled until
+    private func returnToBasics(in app: XCUIApplication) {
+        app.buttons["newTripStep-0"].tap()
+        XCTAssertTrue(app.buttons["newTripOrigin"].waitForExistence(timeout: 10))
+    }
+
+    private func openRoutes(in app: XCUIApplication) {
+        let next = app.buttons["newTripNext"]
+        XCTAssertTrue(waitForEnabled(next, timeout: 15))
+        next.tap()
+        let route = app.buttons["newTripStep-1"]
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: route)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed)
+        requestRoutesIfNeeded(in: app)
+    }
+
+    // Changing waypoints invalidates the last search, including on the route step.
+    private func requestRoutesIfNeeded(in app: XCUIApplication) {
+        let find = app.buttons["newTripFindRoutes"]
+        if find.waitForExistence(timeout: 5) {
+            XCTAssertTrue(reveal(find, in: app))
+            XCTAssertTrue(waitForEnabled(find, timeout: 20))
+            find.tap()
+        }
+    }
+
+    private func proceedToReview(in app: XCUIApplication) {
+        XCTAssertTrue(waitUntilSavable(app), routeState(app))
+        app.buttons["newTripNext"].tap()
+        let save = app.buttons["newTripSave"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForEnabled(save, timeout: 20))
+    }
+
+    /// A loop such as 山手線 keeps both directions, so Next stays disabled until
     /// one corridor is tapped. Those rows are lazy and sit under the service
     /// fields. A single corridor is selected by the form itself.
     private func waitUntilSavable(_ app: XCUIApplication, timeout: TimeInterval = 50) -> Bool {
-        let save = app.buttons["newTripSave"]
-        if waitForEnabled(save, timeout: 5) { return true }
+        let next = app.buttons["newTripNext"]
+        if waitForEnabled(next, timeout: 5) { return true }
         let first = app.buttons["newTripCorridor-0"]
         let deadline = Date().addingTimeInterval(min(35, timeout))
         while Date() < deadline {
-            if save.isEnabled { return true }
+            if next.isEnabled { return true }
             if app.descendants(matching: .any)["newTripRouteError"].exists { return false }
             if first.exists, first.isHittable {
-                // Two corridors leave Save disabled. One that is already
+                // Two corridors leave Next disabled. One that is already
                 // selected enables it before this tap.
-                if !save.isEnabled { first.tap() }
-                if waitForEnabled(save, timeout: 6) { return true }
+                if !next.isEnabled { first.tap() }
+                if waitForEnabled(next, timeout: 6) { return true }
             }
             nudgeForm(in: app, up: false)
         }
-        return save.isEnabled
+        return next.isEnabled
     }
 
     private func routeState(_ app: XCUIApplication) -> String {
         let error = app.descendants(matching: .any)["newTripRouteError"]
-        return "saveEnabled=\(app.buttons["newTripSave"].isEnabled) "
+        let next = app.buttons["newTripNext"]
+        return "nextEnabled=\(next.exists && next.isEnabled) "
             + "corridor0=\(app.buttons["newTripCorridor-0"].exists) "
             + "corridor1=\(app.buttons["newTripCorridor-1"].exists) "
             + "error=\(error.exists ? error.label : "-") "
@@ -939,7 +1146,8 @@ final class NewTripUITests: XCTestCase {
 
     /// A downward swipe from the sheet edge collapses New Trip to a bottom detent.
     private func expandSheetIfNeeded(in app: XCUIApplication) {
-        let save = app.buttons["newTripSave"]
+        let next = app.buttons["newTripNext"]
+        let save = next.exists ? next : app.buttons["newTripSave"]
         guard save.exists, save.frame.minY > 180 else { return }
         let handle = app.coordinate(withNormalizedOffset: CGVector(
             dx: 0.5, dy: max(0.1, (save.frame.midY - 8) / app.frame.height)))

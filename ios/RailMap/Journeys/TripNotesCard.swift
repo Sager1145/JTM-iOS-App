@@ -446,7 +446,7 @@ private struct TripNoteFormSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            RailMenuForm {
                 categorySection
                 Section {
                     TextEditor(text: (draft.text).railTraced("TextEditor"))

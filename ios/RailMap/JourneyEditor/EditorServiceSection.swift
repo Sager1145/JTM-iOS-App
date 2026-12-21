@@ -144,7 +144,7 @@ private struct ServiceNameChoices: View, JourneyEditorLabelling {
 
     var body: some View {
         let options = query.isEmpty ? model.serviceGuidance.options : matches
-        List {
+        RailMenuList {
             if model.serviceGuidance.key != model.guidanceKey || (!query.isEmpty && finished != query) {
                 ProgressView()
             } else {

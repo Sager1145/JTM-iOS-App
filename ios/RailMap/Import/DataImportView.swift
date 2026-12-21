@@ -31,7 +31,7 @@ struct DataImportView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            RailMenuForm {
                 if flow.phaseKind != .finished {
                     sourceSection
                     if !flow.isRunning { modeSection }

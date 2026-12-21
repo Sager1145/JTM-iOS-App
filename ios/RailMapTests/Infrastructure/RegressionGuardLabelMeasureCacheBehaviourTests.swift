@@ -1,33 +1,21 @@
-import CoreGraphics
+import RailMetal
 import Testing
-@testable import RailMap
+import TransitCore
 
-@Suite("RegressionGuardLabelMeasureCacheBehaviour")
+/// CoreText caches nominal metrics at 18 pt, then scales and tracks the result.
 struct RegressionGuardLabelMeasureCacheBehaviourTests {
-    private func key(text: String? = "Tokyo", size: CGFloat = 11,
-                     category: String = "large") -> LabelMeasureCache.Key {
-        .init(text: text, pointSize: size, contentSizeCategory: category,
-              bound: CGSize(width: 180, height: 24))
-    }
-
-    @Test func unchangedKeySkipsMeasure() {
-        var cache = LabelMeasureCache()
-        var calls = 0
-        let first = cache.size(for: key()) { calls += 1; return CGSize(width: 40, height: 14) }
-        let second = cache.size(for: key()) { calls += 1; return CGSize(width: 99, height: 99) }
-        #expect(calls == 1)
-        #expect(first == second)
-        #expect(cache.measureCount == 1)
-    }
-
-    @Test func anyChangedInputRemeasures() {
-        var cache = LabelMeasureCache()
-        var calls = 0
-        let measure: () -> CGSize = { calls += 1; return CGSize(width: CGFloat(calls), height: 14) }
-        _ = cache.size(for: key(), measure: measure)
-        _ = cache.size(for: key(size: 12), measure: measure)
-        _ = cache.size(for: key(text: "Osaka", size: 12), measure: measure)
-        _ = cache.size(for: key(text: "Osaka", size: 12, category: "extraLarge"), measure: measure)
-        #expect(calls == 4)
+    @Test func measurementIsStableAcrossReuseAndStyleChanges() throws {
+        let cache = CoreTextMeasurer()
+        let key = try #require(FontKey("Helvetica"))
+        let font = TextFont(key: key, size: 18)
+        let first = cache.line("Osaka", font: font, trackingPt: 0)
+        #expect(first.width > 0)
+        #expect(cache.line("Osaka", font: font, trackingPt: 0) == first)
+        #expect(cache.line("Osaka", font: TextFont(key: key, size: 36), trackingPt: 0).width == first.width * 2)
+        #expect(cache.line("Osaka", font: font, trackingPt: 1).width == first.width + 4)
+        #expect(cache.line("Osaka Station", font: font, trackingPt: 0).width > first.width)
+        let bold = TextFont(key: try #require(FontKey("Helvetica-Bold")), size: 18)
+        #expect(cache.line("Osaka", font: bold, trackingPt: 0) != first)
+        #expect(cache.line("Osaka", font: font, trackingPt: 0) == first)
     }
 }

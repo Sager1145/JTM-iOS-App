@@ -243,7 +243,13 @@ public final class TripTrackBridge: @unchecked Sendable {
         } else {
             return nil
         }
-        append(pB)
+        // Deduplicate near-coincident projections without losing the exact
+        // section endpoint. The reverse traversal already starts at pB.
+        if simd_distance_squared(pB, out.last!) <= 0.25 {
+            out[out.count - 1] = pB
+        } else {
+            out.append(pB)
+        }
         return out.count >= 2 ? out : nil
     }
 }
@@ -367,6 +373,10 @@ public final class TripScene: @unchecked Sendable {
         // next trip. Removing a covered trunk first leaves a detached branch.
         var selectedIndexRange = 0..<0
         let selectedCasingColor = straight(TripStyle.linear(hex: TripStyle.casingHex(dark: dark)), TripStyle.casingAlpha)
+        // Record only vertices actually drawn on the two decks. A single
+        // route stays on its physical alignment, including in isolation mode.
+        var deckVertices: [(Int, Int16)] = []
+        var eastDrawn = false, westDrawn = false
         for t in visible {
             let trip = trips[t]
             let isSelected = t == selected
@@ -391,11 +401,23 @@ public final class TripScene: @unchecked Sendable {
             let dashed = dashedRefs[Int(trip.tripId)]
             var stroke = TripStyle.Kind.solid
             var chain: [P] = []
+            var deckWeights: [P: Int16] = [:]
             func emit(_ points: [P], _ style: TripStyle.Kind) {
                 guard points.count > 1 else { return }
                 inspectCenterline?(points.map { originMp + Vec2($0) })
+                let firstVertex = out.count
                 TripTess.ribbon(points, widthKind: isSelected ? .selectedCore : .unselectedCore,
                                 dashKind: style, color: color, into: &out, indices: &outIndices)
+                if !deckWeights.isEmpty {
+                    for index in firstVertex..<out.count {
+                        let v = out[index]
+                        if let weight = deckWeights[P(v.x, v.y)] {
+                            deckVertices.append((index, weight))
+                            if weight > 0 { eastDrawn = true } else { westDrawn = true }
+                        }
+                    }
+                    deckWeights.removeAll(keepingCapacity: true)
+                }
             }
             func flush() {
                 emit(chain, stroke)
@@ -458,11 +480,20 @@ public final class TripScene: @unchecked Sendable {
                     flush()
                     stroke = next
                 }
+                if (ref.sec == 8965 || ref.sec == 21867) && pack.separatesYodoDecks {
+                    for p in points {
+                        let weight = Int16((TripPack.yodoWeight(p.y) * 32767).rounded())
+                        if weight > 0 { deckWeights[rel(p)] = ref.sec == 8965 ? weight : -weight }
+                    }
+                }
                 for p in points { append(p) }
             }
             flush()
             for gap in gapLines(trip) { emit(gap, .unproven) }
             if isSelected { selectedIndexRange = start..<outIndices.count }
+        }
+        if eastDrawn && westDrawn {
+            for (index, weight) in deckVertices { out[index].deckOffset = weight }
         }
 
         // GPU-instanced station markers (TransitNode.metal model) with fixed, zoom-invariant

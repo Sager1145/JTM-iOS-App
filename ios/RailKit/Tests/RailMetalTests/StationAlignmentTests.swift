@@ -1,4 +1,6 @@
 import Foundation
+import Metal
+import RailMetal
 import simd
 import Testing
 @testable import TransitCore
@@ -33,6 +35,23 @@ struct StationAlignmentTests {
         #expect(incomplete.isEmpty, "Missing geometry for \(incomplete.count) intervals, including \(incomplete.prefix(3))")
     }
 
+    @Test func tokyoStationRecordUsesItsOwnLevelAndRegion() throws {
+        let tiles = try TilePack(url: directory.appendingPathComponent("japan.railpack"))
+        let trips = try TripPack(url: directory.appendingPathComponent("japan.trippack"))
+        let tokyo = try #require(trips.stationSlot(forN02Code: "003766"))
+        let osaka = try #require(trips.stationSlot(forN02Code: "007068"))
+        func ids(_ slot: Int32) -> Set<String> {
+            Set(trips.stationRecords(Int(slot)).compactMap {
+                tiles.stationRecordID(zoom: 15, ordinal: Int($0.stationOrd))
+            })
+        }
+        #expect(!ids(tokyo).isEmpty)
+        #expect(!ids(osaka).isEmpty)
+        #expect(ids(tokyo).isDisjoint(with: ids(osaka)))
+        #expect(tiles.stationRecordID(zoom: 15, ordinal: -1) == nil)
+        #expect(tiles.stationRecordID(zoom: -1, ordinal: 0) == nil)
+    }
+
     @Test func osakaBayStaysClearOfNankaiTracks() throws {
         let pack = try TripPack(url: directory.appendingPathComponent("japan.trippack"))
         let water = Geo.mapPoint(lon: 135.25, lat: 34.55)
@@ -50,6 +69,119 @@ struct StationAlignmentTests {
                     #expect(simd_distance(a + t * v, water) > coast.x - water.x, "Offshore track in \(code)")
                 }
             }
+        }
+    }
+
+    @Test func yodoBridgeRendersBothColoursAtFractionalZoom() throws {
+        struct Pair: TripDataSource {
+            let tables: TripPack
+            let trips: UnsafeBufferPointer<TripPack.Trip>
+            let refs: UnsafeBufferPointer<TripPack.Ref>
+            func refs(of t: TripPack.Trip) -> UnsafeBufferPointer<TripPack.Ref> {
+                let i = Int(t.refsStart)
+                return UnsafeBufferPointer(rebasing: refs[i...i])
+            }
+            func stops(of t: TripPack.Trip) -> UnsafeBufferPointer<TripPack.Stop> { .init(start: nil, count: 0) }
+            func passes(of t: TripPack.Trip) -> UnsafeBufferPointer<TripPack.Pass> { .init(start: nil, count: 0) }
+            func gaps(of t: TripPack.Trip) -> UnsafeBufferPointer<TripPack.Gap> { .init(start: nil, count: 0) }
+        }
+        let pack = try TripPack(url: directory.appendingPathComponent("japan.trippack"))
+        let center = pack.alignedPoint(sec: 8965, cm: 142100) - Vec2(64, 0)
+        let rect = Rect2(minX: center.x, minY: center.y, maxX: center.x, maxY: center.y).insetBy(-35000)
+        let trips = [0, 1].map { i in
+            TripPack.Trip(tripId: Int32(i), kind: 0, r: i == 0 ? 0 : 255, g: 0, b: i == 0 ? 255 : 0,
+                          minX: Float(rect.minX), minY: Float(rect.minY), maxX: Float(rect.maxX), maxY: Float(rect.maxY),
+                          refsStart: UInt32(i), refsCount: 1, gapsCount: 0, gapsStart: 0,
+                          stopsStart: 0, stopsCount: 0, passesCount: 0, passesStart: 0)
+        }
+        let refs = [Int32(8965), 21867].map {
+            TripPack.Ref(sec: $0, startCm: 0, endCm: pack.sectionLengthCm($0), n02Line: 0,
+                         startStation: -1, endStation: -1)
+        }
+        let camera = CameraState(center: center, mapPointsPerPoint: 64, viewportPt: Vec2(96, 96), contentScale: 1)
+        let mesh = trips.withUnsafeBufferPointer { t in
+            refs.withUnsafeBufferPointer { r in
+                let scene = TripScene(pack: Pair(tables: pack, trips: t, refs: r))
+                let solo = scene.buildMesh(buildRect: rect, camera: camera, dark: true, selected: 1, included: [1])
+                #expect(!solo.vertices.isEmpty && solo.vertices.allSatisfy { $0.deckOffset == 0 })
+                return scene.buildMesh(buildRect: rect, camera: camera, dark: true, selected: nil)
+            }
+        }
+        #expect(mesh.vertices.contains { $0.deckOffset == 32767 })
+        #expect(mesh.vertices.contains { $0.deckOffset == -32767 })
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let renderer = try MetalRailRenderer(device: device, pixelFormat: .bgra8Unorm)
+        renderer.tripMesh = mesh
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: renderer.pixelFormat,
+                                                                  width: 96, height: 96, mipmapped: false)
+        descriptor.usage = .renderTarget
+        descriptor.storageMode = .shared
+        let target = try #require(device.makeTexture(descriptor: descriptor))
+        for zoom in [12.0, 13.5, 14.0, 15.5, 17.0] {
+            let live = CameraState(center: center, mapPointsPerPoint: Geo.worldMapPoints / (512 * pow(2, zoom)),
+                                   viewportPt: Vec2(96, 96), contentScale: 1)
+            let cb = try #require(renderer.commandQueue.makeCommandBuffer())
+            let encoded = renderer.encodeOverDrawable(target, commandBuffer: cb, frame: nil, camera: live,
+                                                      markerAlpha: { _ in 1 }, filter: DrawFilter())
+            try #require(encoded)
+            cb.commit()
+            cb.waitUntilCompleted()
+            try #require(cb.status == .completed)
+            var row = [UInt8](repeating: 0, count: 96 * 4)
+            target.getBytes(&row, bytesPerRow: row.count, from: MTLRegionMake2D(0, 48, 96, 1), mipmapLevel: 0)
+            #expect((0..<48).contains { Int(row[4 * $0 + 2]) - Int(row[4 * $0]) > 100 })
+            #expect((48..<96).contains { Int(row[4 * $0]) - Int(row[4 * $0 + 2]) > 100 })
+        }
+    }
+
+    @Test func yodoBridgeKeepsUmekitaWestOfMainLine() throws {
+        let pack = try TripPack(url: directory.appendingPathComponent("japan.trippack"))
+        #expect(MemoryLayout<TripVertex>.stride == 48)
+        #expect(MemoryLayout<TripVertex>.offset(of: \.deckOffset) == 26)
+        for lod in 0...TripPack.lodCount {
+            func deck(_ sec: Int) -> [Vec2] {
+                let end = Int(pack.sectionLengthCm(Int32(sec)))
+                let points = pack.alignedSubPolyline(sec: sec, loCm: 0, hiCm: end, reversed: false, lod: lod)
+                let back = pack.alignedSubPolyline(sec: sec, loCm: 0, hiCm: end, reversed: true, lod: lod)
+                #expect(points == Array(back.reversed()))
+                #expect(Polyline.distance(from: pack.alignedPoint(sec: sec, cm: 120000), to: points) < 0.01)
+                return points
+            }
+            let east = deck(8965), west = deck(21867)
+            for step in 0...12 {
+                let y = Geo.mapPoint(lon: 135.5034, lat: 34.7175 + Double(step) * 0.0005).y
+                func x(_ line: [Vec2]) throws -> Double {
+                    let (a, b) = try #require(zip(line, line.dropFirst()).first { $0.0.y <= y && y < $0.1.y })
+                    return a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)
+                }
+                let distance = try x(east) - x(west)
+                #expect(abs(distance - 128) < 2)
+            }
+        }
+    }
+
+    @Test func osakaFukushimaUsesConnectedTracksInBothDirections() throws {
+        let pack = try TripPack(url: directory.appendingPathComponent("japan.trippack"))
+        let store = PackTileStore(pack: try TilePack(url: directory.appendingPathComponent("japan.railpack")))
+        let bridge = TripTrackBridge(store: store)
+        for code in ["東海道線-2@007068:007091", "大阪環状線@007068:007091"] {
+            let pieces = pack.intervalChain(forCode: "jp-西日本旅客鉄道-" + code)
+            let refs = pieces.dropFirst(code.hasPrefix("大阪環状線") ? 1 : 0).prefix(2).map {
+                TripPack.Ref(sec: $0.slot, startCm: $0.startCm, endCm: $0.endCm, n02Line: $0.line,
+                             startStation: -1, endStation: -1)
+            }
+            try #require(refs.count == 2)
+            let path = try #require(bridge.join(refs[0], refs[1], source: pack))
+            #expect(path.count >= 3)
+            #expect(path.first == pack.alignedPoint(sec: Int(refs[0].sec), cm: Int(refs[0].endCm)))
+            #expect(path.last == pack.alignedPoint(sec: Int(refs[1].sec), cm: Int(refs[1].startCm)))
+            var reverse = refs
+            for i in refs.indices {
+                reverse[i].startCm = refs[i].endCm
+                reverse[i].endCm = refs[i].startCm
+            }
+            let back = try #require(bridge.join(reverse[1], reverse[0], source: pack))
+            #expect(path == Array(back.reversed()))
         }
     }
 

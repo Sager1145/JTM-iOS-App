@@ -1,39 +1,31 @@
-import MapKit
-import RailCore
+import Foundation
 import Testing
+import TransitCore
 @testable import RailMap
 
-@MainActor
+/// The Metal path caches decoded geometry by pack and tile, including zoom.
 struct MapWithheldPolylineCacheTests {
-    private let run = [Coordinate(lon: 139.0, lat: 35.0), Coordinate(lon: 139.1, lat: 35.1)]
-
-    @Test func sameFrameAndRunReturnsTheIdenticalPolyline() throws {
-        let cache = MapNetworkGeometryCache()
-        cache.beginFrame(key: "a", isOverview: false)
-        let first = try #require(cache.withheldPolyline(lineID: "L", runIndex: 0, coordinates: run))
-        let second = try #require(cache.withheldPolyline(lineID: "L", runIndex: 0, coordinates: run))
-        #expect(first === second)
-    }
-
-    @Test func frameChangeBuildsANewPolylineAndReturningReusesTheOldOne() throws {
-        let cache = MapNetworkGeometryCache()
-        cache.beginFrame(key: "a", isOverview: false)
-        let a = try #require(cache.withheldPolyline(lineID: "L", runIndex: 0, coordinates: run))
-        cache.beginFrame(key: "b", isOverview: false)
-        let b = try #require(cache.withheldPolyline(lineID: "L", runIndex: 0, coordinates: run))
-        #expect(a !== b)
-        cache.beginFrame(key: "a", isOverview: false)
-        #expect(try #require(cache.withheldPolyline(lineID: "L", runIndex: 0, coordinates: run)) === a)
-    }
-
-    @Test func changedContentOrDroppedLineBuildsANewPolyline() throws {
-        let cache = MapNetworkGeometryCache()
-        cache.beginFrame(key: "a", isOverview: false)
-        let original = try #require(cache.withheldPolyline(lineID: "L", runIndex: 0, coordinates: run))
-        let longer = run + [Coordinate(lon: 139.2, lat: 35.2)]
-        let changed = try #require(cache.withheldPolyline(lineID: "L", runIndex: 0, coordinates: longer))
-        #expect(changed !== original)
-        cache.retainLineBuilds(withIDs: [])
-        #expect(try #require(cache.withheldPolyline(lineID: "L", runIndex: 0, coordinates: longer)) !== changed)
+    @Test func reuseAcrossFramesAndInvalidateDroppedGeometry() throws {
+        let url = try #require(Bundle.main.url(forResource: "japan", withExtension: "railpack"))
+        let pack = try TilePack(url: url)
+        let store = PackTileStore(pack: pack)
+        let zoom = try #require(pack.offered.last)
+        let keys = pack.entries(zoom: zoom).filter { $0.pieces > 0 }.map(\.key)
+        let a = try #require(keys.first)
+        let b = try #require(keys.dropFirst().first)
+        let first = try #require(try store.tile(a))
+        let repeated = try #require(try store.tile(a))
+        #expect(first === repeated)
+        #expect(store.decoded.stats.hits == 1)
+        let next = try #require(try store.tile(b))
+        #expect(first !== next)
+        let returning = try #require(try store.tile(a))
+        #expect(first === returning)
+        store.decoded.remove(a)
+        let rebuilt = try #require(try store.tile(a))
+        #expect(first !== rebuilt)
+        #expect(rebuilt.graph.links.map(\.id) == first.graph.links.map(\.id))
+        let other = try #require(try PackTileStore(pack: pack).tile(a))
+        #expect(other !== rebuilt)
     }
 }

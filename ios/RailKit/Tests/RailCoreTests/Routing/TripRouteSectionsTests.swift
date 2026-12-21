@@ -155,38 +155,6 @@ struct TripRouteSectionsTests {
         }
     }
 
-    @Test("Geometry follows interval track in travel direction and merges one line")
-    func geometryFollowsTrack() throws {
-        let package = try fixture([bent("one", ["A", "M", "B"])])
-        let forward = try corridors(package, from: "A", to: "B", via: [])[0]
-        let cache = TripRouteGeometry.Cache(package: package)
-        let pieces = TripRouteGeometry.pieces(for: forward.choice, cache: cache)
-        #expect(pieces.count == 1)
-        #expect(pieces[0].isConnector == false)
-        #expect(pieces[0].lineID == "one")
-        // Two intervals with a bend vertex each, sharing the M vertex once.
-        #expect(pieces[0].coordinates.map(\.lon) == [0, 0.5, 1, 1.5, 2])
-        #expect(pieces[0].coordinates.map(\.lat) == [0, 1, 0, 1, 0])
-
-        let backward = try corridors(package, from: "B", to: "A", via: [])[0]
-        let reversed = TripRouteGeometry.pieces(for: backward.choice, cache: cache)
-        #expect(reversed.first?.coordinates.map(\.lon) == [2, 1.5, 1, 0.5, 0])
-        let stations = TripRouteGeometry.stationCoordinates(for: backward.choice, cache: cache)
-        #expect(stations.map { $0?.lon } == [2, 1, 0])
-    }
-
-    @Test("Each line of a joined route is its own geometry piece")
-    func geometryPerLine() throws {
-        let package = try fixture([line("first", ["A", "J"]), line("second", ["J", "C"])])
-        let sections = try TripRoutePlanner.sectionRequests(
-            .init(originCode: "A", destinationCode: "C"), viaCodes: ["J"]).map { try corridors(package, $0)[0] }
-        guard case .corridors(let found) = TripRoutePlanner.joining(
-            sections, allowUnverifiedConnections: true, lineName: { $0 }) else { Issue.record("join"); return }
-        let pieces = TripRouteGeometry.pieces(for: found[0].choice, cache: .init(package: package))
-        #expect(pieces.map(\.lineID) == ["first", "second"])
-        #expect(pieces.allSatisfy { !$0.isConnector })
-    }
-
     @Test("A via on one side of the Osaka Loop leaves only that direction")
     func osakaLoopVia() throws {
         let package = try PortFixtures.package(country: "jp")
@@ -217,9 +185,8 @@ struct TripRouteSectionsTests {
         #expect(narrowed.count == 1)
         #expect(narrowed[0].choice.stations == both[1].choice.stations)
         #expect(narrowed[0].choice.routeSections == both[1].choice.routeSections)
-        let pieces = TripRouteGeometry.pieces(for: narrowed[0].choice, cache: .init(package: package))
-        #expect(pieces.count == 1)
-        #expect((pieces.first?.coordinates.count ?? 0) > narrowed[0].choice.stations.count)
+        #expect(narrowed[0].choice.sectionCodes == both[1].choice.sectionCodes)
+        #expect(Set(narrowed[0].choice.lineIDs) == [loop])
     }
 
     private func corridors(_ package: CompactPackage, from: String, to: String, via: [String],
@@ -244,15 +211,6 @@ struct TripRouteSectionsTests {
          "stations": codes.enumerated().map { [$0.element, $0.element, Double($0.offset), 0] as [Any] },
          "segments": (0..<(codes.count - 1)).map {
              [distance, 0, [[Double($0), 0], [Double($0 + 1), 0]]] as [Any]
-         }]
-    }
-
-    /// Each interval has a bend vertex half way, one degree north.
-    private func bent(_ id: String, _ codes: [String]) -> [String: Any] {
-        ["id": id, "name": id, "operator": "Operator", "rank": 3, "kind": "jr_conventional",
-         "stations": codes.enumerated().map { [$0.element, $0.element, Double($0.offset), 0] as [Any] },
-         "segments": (0..<(codes.count - 1)).map {
-             [1, 0, [[Double($0), 0], [Double($0) + 0.5, 1], [Double($0 + 1), 0]]] as [Any]
          }]
     }
 

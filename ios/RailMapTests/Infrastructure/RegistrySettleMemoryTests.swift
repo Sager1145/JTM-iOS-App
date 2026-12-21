@@ -7,6 +7,7 @@ import Testing
 /// A stored ride has no station ids until its region settles. The in-memory
 /// working set and a save of a stale snapshot both keep the ids after that.
 @MainActor
+@Suite(.serialized)
 struct RegistrySettleMemoryTests {
     private func bundle() -> RegistryBundle {
         RegistryBundle(
@@ -55,66 +56,58 @@ struct RegistrySettleMemoryTests {
         }
         let box = PhaseBox()
         let original = ride()
-        try await RegistryIdentityLookup.withTestPhase({ _ in box.phase }) {
-            _ = try await storage.writeStore(
-                TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [original]))
-            let before = try await storage.decodeStore()
-            #expect(before.trains[0].stops[0].stationID == nil)
-            #expect(before.trains[0].operatorID == nil)
+        let task = RegistryIdentityLookup.withTestPhase({ _ in box.phase }) {
+            Task { @MainActor in
+                _ = try await storage.writeStore(
+                    TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [original]))
+                let before = try await storage.decodeStore()
+                #expect(before.trains[0].stops[0].stationID == nil)
+                #expect(before.trains[0].operatorID == nil)
 
-            let library = RideLibrary(storage: storage, preferences: defaults)
-            let itineraries = ItineraryStore(preferences: defaults)
-            itineraries.attach(library)
-            itineraries.load(from: library)
-            for _ in 0..<100 {
-                if case .loaded = itineraries.state { break }
-                if case .failed = itineraries.state { break }
-                try await Task.sleep(nanoseconds: 20_000_000)
+                let library = RideLibrary(storage: storage, preferences: defaults)
+                let itineraries = ItineraryStore(preferences: defaults)
+                itineraries.attach(library)
+                itineraries.load(from: library)
+                for _ in 0..<100 {
+                    if case .loaded = itineraries.state { break }
+                    if case .failed = itineraries.state { break }
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                }
+                guard case .loaded = itineraries.state else {
+                    Issue.record("load did not finish: \(String(describing: itineraries.state))")
+                    return
+                }
+                #expect(itineraries.store?.trains.first?.stops.first?.stationID == nil)
+
+                let generation = itineraries.storeGeneration
+                itineraries.applySettledIdentity(region: "jp")
+                #expect(itineraries.storeGeneration == generation)
+                box.phase = .ready(identity)
+                itineraries.applySettledIdentity(region: "tw")
+                #expect(itineraries.storeGeneration == generation)
+                itineraries.applySettledIdentity(region: "jp")
+                #expect(itineraries.storeGeneration == generation + 1)
+                // A second registry notification must not replay a completed update.
+                itineraries.applySettledIdentity(region: "jp")
+                #expect(itineraries.storeGeneration == generation + 1)
+                let memory = try #require(itineraries.store?.trains.first)
+                #expect(memory.stops[0].stationID == "st:jp:1")
+                #expect(memory.operatorID == "op:jp:1")
+                #expect(memory.routeSections?.first?.fromStationID == "st:jp:1")
+
+                let solved = BundledRegistry.upgradeIfReady(original)
+                #expect(solved.stops[0].stationID == "st:jp:1")
+                #expect(solved.routeSections?.first?.fromStationID == "st:jp:1")
+
+                _ = try await storage.writeStore(
+                    TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [original]))
+                let after = try await storage.decodeStore()
+                #expect(after.trains[0].stops[0].stationID == "st:jp:1")
+                #expect(after.trains[0].operatorID == "op:jp:1")
+                #expect(after.trains[0].routeSections?.first?.fromStationID == "st:jp:1")
             }
-            guard case .loaded = itineraries.state else {
-                Issue.record("load did not finish: \(String(describing: itineraries.state))")
-                return
-            }
-            #expect(itineraries.store?.trains.first?.stops.first?.stationID == nil)
-
-            box.phase = .ready(identity)
-            itineraries.applySettledIdentity(region: "jp")
-            let memory = try #require(itineraries.store?.trains.first)
-            #expect(memory.stops[0].stationID == "st:jp:1")
-            #expect(memory.operatorID == "op:jp:1")
-            #expect(memory.routeSections?.first?.fromStationID == "st:jp:1")
-
-            let solved = RiddenRouteStore.upgradedSolveTrain(original)
-            #expect(solved.stops[0].stationID == "st:jp:1")
-            #expect(solved.routeSections?.first?.fromStationID == "st:jp:1")
-
-            _ = try await storage.writeStore(
-                TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [original]))
-            let after = try await storage.decodeStore()
-            #expect(after.trains[0].stops[0].stationID == "st:jp:1")
-            #expect(after.trains[0].operatorID == "op:jp:1")
-            #expect(after.trains[0].routeSections?.first?.fromStationID == "st:jp:1")
         }
-    }
-
-    @Test func replayNeverClaimsAWaitingSolveAndReplaysCompletedOnesOnce() {
-        let owner = PendingSolveOwner()
-        // Cold launch: the preferred ride's solve waits; another ride already
-        // solved without the registry.
-        owner.noteAwaiting(id: "preferred", regions: ["jp"])
-        owner.noteSolvedUnavailable(id: "batched", regions: ["jp"])
-        owner.noteSolvedUnavailable(id: "tw-ride", regions: ["tw"])
-
-        // Settle fires before the waiting solver resumes: it must not be claimed.
-        #expect(owner.claimForReplay(region: "jp") == ["batched"])
-        #expect(owner.claimForReplay(region: "jp").isEmpty)
-        #expect(owner.isAwaiting(id: "preferred"))
-
-        // The solver resumes, solves itself, and leaves nothing to replay.
-        owner.finishAwaiting(id: "preferred")
-        #expect(!owner.isAwaiting(id: "preferred"))
-        #expect(owner.claimForReplay(region: "jp").isEmpty)
-        #expect(owner.claimForReplay(region: "tw") == ["tw-ride"])
+        try await task.value
     }
 
     @Test func settledRegistrationRemovesItsHandlerWhenReleased() {
@@ -136,18 +129,21 @@ struct RegistrySettleMemoryTests {
         RegistryIdentityUpgrade.installBundleProvider { region in
             region.lowercased() == "jp" ? decoded : nil
         }
-        try await RegistryIdentityLookup.withTestPhase({ _ in .ready(identity) }) {
-            let upgraded = await storage.upgradeOnce(ride())
-            #expect(upgraded.stops[0].stationID == "st:jp:1")
-            let again = await storage.upgradeOnce(upgraded)
-            #expect(again == upgraded)
-            let url = await storage.storeURL()
-            _ = try await storage.writeStore(
-                TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [upgraded]))
-            let first = try Data(contentsOf: url)
-            _ = try await storage.writeStore(
-                TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [upgraded]))
-            #expect(try Data(contentsOf: url) == first)
+        let task = RegistryIdentityLookup.withTestPhase({ _ in .ready(identity) }) {
+            Task { @MainActor in
+                let upgraded = await storage.upgradeOnce(ride())
+                #expect(upgraded.stops[0].stationID == "st:jp:1")
+                let again = await storage.upgradeOnce(upgraded)
+                #expect(again == upgraded)
+                let url = await storage.storeURL()
+                _ = try await storage.writeStore(
+                    TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [upgraded]))
+                let first = try Data(contentsOf: url)
+                _ = try await storage.writeStore(
+                    TrainStore(schemaVersion: TrainValidation.schemaVersion, trains: [upgraded]))
+                #expect(try Data(contentsOf: url) == first)
+            }
         }
+        try await task.value
     }
 }

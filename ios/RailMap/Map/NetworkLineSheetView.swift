@@ -131,6 +131,7 @@ struct NetworkLineChooserView: View {
                             StationCardLineRow(row: target.row)
                         }
                         .buttonStyle(RailRowPressStyle())
+                        .listRowBackground(Color.clear)
                         .accessibilityIdentifier("lineChooser.\(target.row.lineID)")
                     }
                 }

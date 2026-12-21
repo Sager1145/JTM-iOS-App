@@ -18,7 +18,7 @@
       "app/data/stations-tw.json": "21e6b9be6fce9b5c1060cbecb41cdffb960961aaa0f138ae150d0fcd44f6a60a",
       "app/data/stations.json": "42ee2b75cde8449a881bfe699768d01da9fe5a12388556736d78c032e179a97f",
       "app/data/train-store-tw.json": "e4e4fbdf21e9f9c70b91606265f6cf9ba5da72bc379cf31fc719ae5b3537c29b",
-      "app/data/train-store.json": "7b49846a43523fed13db600958ed730c749c12e02977dc29e0d57d28aff06f14"
+      "app/data/train-store.json": "5a4441804addb2bae5e7978473d2524bb0ebcf397ef5ce7b765ed4f4e21ee602"
     }
   },
   "describes": "app-stats.js §23a — section classification, the N02 edge index, and mileage aggregation (the per-category breakdown, ride time, service tiers and 最常乘坐區間). Everything app-stats-render.js does with the result — formatting, Intl collation, DOM — is out of scope.",

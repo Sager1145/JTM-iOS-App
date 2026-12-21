@@ -7,23 +7,10 @@ final class StationPresentationTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     func testStationCardOpensAndDismisses() {
-        let app = XCUIApplication()
-        app.uiTestLaunch[.storageId] = UUID().uuidString
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                               "-interface-language", "en"]
-        app.uiTestLaunch[.tab] = "all"
-        app.uiTestLaunch[.stage] = "compact"
-        app.uiTestLaunch[.camera] = "35.6812,139.7671,0.008"
-        app.uiTestLaunch[.layers] = "network"
-        UITestLaunchSupport.launch(app)
+        let app = launchTokyo()
         let openInMaps = app.buttons["stationOpenInMaps"]
-        // Wait for a real, loaded annotation. The automatic DEBUG sheet hook
-        // runs before cold network loading finishes and may select no station.
-        let station = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "東京")).firstMatch
-        XCTAssertTrue(station.waitForExistence(timeout: 45))
         for attempt in 0..<2 {
-            activate(station)
+            tapTokyo(in: app)
             XCTAssertTrue(openInMaps.waitForExistence(timeout: 12),
                           "The station sheet must mount with its required environment objects.")
             XCTAssertEqual(app.state, .runningForeground)
@@ -41,20 +28,8 @@ final class StationPresentationTests: XCTestCase {
     }
 
     func testStationCardShowsCompleteNamesAndInformation() {
-        let app = XCUIApplication()
-        app.uiTestLaunch[.storageId] = UUID().uuidString
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                               "-interface-language", "en"]
-        app.uiTestLaunch[.tab] = "all"
-        app.uiTestLaunch[.stage] = "compact"
-        app.uiTestLaunch[.camera] = "35.6812,139.7671,0.008"
-        app.uiTestLaunch[.layers] = "network"
-        UITestLaunchSupport.launch(app)
-
-        let station = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "東京")).firstMatch
-        XCTAssertTrue(station.waitForExistence(timeout: 45))
-        activate(station)
+        let app = launchTokyo()
+        tapTokyo(in: app)
         XCTAssertTrue(app.buttons["stationOpenInMaps"].waitForExistence(timeout: 12))
         expandStationCard(app)
 
@@ -90,19 +65,8 @@ final class StationPresentationTests: XCTestCase {
     }
 
     func testStationLineOpensPreviewAndReturnsToStation() {
-        let app = XCUIApplication()
-        app.uiTestLaunch[.storageId] = UUID().uuidString
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                               "-interface-language", "en"]
-        app.uiTestLaunch[.tab] = "all"
-        app.uiTestLaunch[.stage] = "compact"
-        app.uiTestLaunch[.camera] = "35.6812,139.7671,0.008"
-        app.uiTestLaunch[.layers] = "network"
-        UITestLaunchSupport.launch(app)
-        let station = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "東京")).firstMatch
-        XCTAssertTrue(station.waitForExistence(timeout: 45))
-        activate(station)
+        let app = launchTokyo()
+        tapTokyo(in: app)
         XCTAssertTrue(app.buttons["stationOpenInMaps"].waitForExistence(timeout: 12))
         expandStationCard(app)
         let line = app.buttons.matching(
@@ -111,6 +75,8 @@ final class StationPresentationTests: XCTestCase {
         XCTAssertTrue(line.isHittable)
         activate(line)
         let locate = app.buttons["railwayLineLocate"]
+        XCTAssertTrue(app.buttons["railwayLineClose"].waitForExistence(timeout: 8),
+                      "Tapping the station line must push its navigation destination.")
         XCTAssertTrue(locate.waitForExistence(timeout: 20), "Full railway geometry must load.")
         XCTAssertTrue(locate.isEnabled)
         let close = app.buttons["railwayLineClose"]
@@ -147,19 +113,8 @@ final class StationPresentationTests: XCTestCase {
     }
 
     func testStationShareOpensAndReturnsToCard() {
-        let app = XCUIApplication()
-        app.uiTestLaunch[.storageId] = UUID().uuidString
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                               "-interface-language", "en"]
-        app.uiTestLaunch[.tab] = "all"
-        app.uiTestLaunch[.stage] = "compact"
-        app.uiTestLaunch[.camera] = "35.6812,139.7671,0.008"
-        app.uiTestLaunch[.layers] = "network"
-        UITestLaunchSupport.launch(app)
-        let station = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "東京")).firstMatch
-        XCTAssertTrue(station.waitForExistence(timeout: 45))
-        activate(station)
+        let app = launchTokyo()
+        tapTokyo(in: app)
         let share = app.buttons["stationCardShare"]
         XCTAssertTrue(share.waitForExistence(timeout: 12))
         XCTAssertTrue(share.isHittable)
@@ -180,6 +135,48 @@ final class StationPresentationTests: XCTestCase {
         XCTAssertTrue(share.isHittable)
         activate(app.buttons["stationCardClose"])
         XCTAssertTrue(share.waitForNonExistence(timeout: 8))
+    }
+
+    private func launchTokyo() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.uiTestLaunch[.storageId] = UUID().uuidString
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                               "-interface-language", "en"]
+        app.uiTestLaunch[.tab] = "all"
+        app.uiTestLaunch[.stage] = "compact"
+        app.uiTestLaunch[.camera] = "35.68113,139.767579,0.008"
+        app.uiTestLaunch[.layers] = "network"
+        app.uiTestLaunch[.gestureTarget] = "1"
+        app.uiTestLaunch[.centeredGestureTarget] = "1"
+        UITestLaunchSupport.launch(app)
+        return app
+    }
+
+    // Metal draws station dots without MKAnnotation accessibility elements.
+    // Wait for both the test camera and network before hitting the real map.
+    private func tapTokyo(in app: XCUIApplication) {
+        let status = app.staticTexts["railMapRenderStatus"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard status.exists else { return false }
+            let label = status.label
+            func coordinate(_ key: String) -> Double {
+                guard let field = label.split(separator: ";").first(where: { $0.hasPrefix(key) })
+                else { return .nan }
+                return Double(field.dropFirst(key.count)) ?? .nan
+            }
+            return label.contains("network:rendered")
+                && abs(coordinate("centerLat:") - 35.68113) < 0.0001
+                && abs(coordinate("centerLon:") - 139.767579) < 0.0001
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 45), .completed, "Tokyo map did not render.")
+        let map = app.otherElements["railMapGestureTarget"]
+        XCTAssertTrue(map.waitForExistence(timeout: 8))
+        let point = map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+#if targetEnvironment(macCatalyst)
+        point.click()
+#else
+        point.tap()
+#endif
     }
 
     private func expandStationCard(_ app: XCUIApplication) {
@@ -209,8 +206,12 @@ final class StationPresentationTests: XCTestCase {
 
     private func assertMenuCommandSize(_ element: XCUIElement,
                                        file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(element.frame.width, 40, accuracy: 0.5, file: file, line: line)
-        XCTAssertEqual(element.frame.height, 40, accuracy: 0.5, file: file, line: line)
+        // The compact glyph is 36 pt. Both the station and its pushed line
+        // must expose the full RailSize.touch hit area, including in a toolbar.
+        let side: CGFloat = 44
+        XCTAssertTrue(element.isHittable, file: file, line: line)
+        XCTAssertEqual(element.frame.width, side, accuracy: 0.5, file: file, line: line)
+        XCTAssertEqual(element.frame.height, side, accuracy: 0.5, file: file, line: line)
     }
 
     private func activate(_ element: XCUIElement) {

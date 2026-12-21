@@ -18,6 +18,48 @@ final class MapZoomPerformanceTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testYodoBridgeViewportTracksMapKit() throws {
+        let app = XCUIApplication()
+        app.uiTestLaunch[.storageId] = UUID().uuidString
+        app.uiTestLaunch[.tab] = "history"
+        app.uiTestLaunch[.stage] = "compact"
+        app.uiTestLaunch[.sample] = "train-store"
+        app.uiTestLaunch[.gestureTarget] = "1"
+        app.launchArguments.append("-measureYodoDecks")
+        app.uiTestLaunch[.camera] = "34.72009,135.5034,0.035"
+        UITestLaunchSupport.launch(app)
+        let status = app.descendants(matching: .any)["railMapRenderStatus"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 30))
+        let ready = NSPredicate { _, _ in
+            let sample = RenderSnapshot(status.label)
+            return sample.integerIfPresent("tripsSettled") == 1
+                && sample.integerIfPresent("yodoDecks") == 3
+                && sample.doubleIfPresent("railErrorPt") != nil
+        }
+        expectation(for: ready, evaluatedWith: status)
+        waitForExpectations(timeout: 90)
+        let sample = RenderSnapshot(status.label)
+        attach(sample.raw, named: "yodo-bridge-metrics")
+        XCTAssertEqual(try sample.integer("yodoDecks"), 3, sample.raw)
+        #if targetEnvironment(macCatalyst)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        // On a Mac with a second display to the left, app.screenshot()
+        // returns the main display even when the test window is on the other one.
+        let screens = XCUIScreen.screens
+        if screens.count == 2 && app.windows.firstMatch.frame.maxX <= 0 {
+            attach(screens[1].screenshot(), named: "yodo-bridge")
+        } else if screens.count == 1 {
+            attach(app.screenshot(), named: "yodo-bridge")
+        }
+        #else
+        attach(app.screenshot(), named: "yodo-bridge")
+        #endif
+        XCTAssertEqual(try sample.double("centerLat"), 34.72009, accuracy: 0.01)
+        XCTAssertEqual(try sample.double("centerLon"), 135.5034, accuracy: 0.01)
+        XCTAssertLessThan(try sample.double("railErrorPt"), 1)
+    }
+
     #if targetEnvironment(macCatalyst)
     func testOsakaBayAfterMacTabChanges() throws {
         let app = XCUIApplication()
@@ -92,11 +134,19 @@ final class MapZoomPerformanceTests: XCTestCase {
                 XCTAssertGreaterThan(scale > 1 ? delta : -delta, 0.25, "Camera zoom moved in the wrong direction")
                 XCTAssertGreaterThan(try after.integer("gestureFrames"), try before.integer("gestureFrames"))
                 XCTAssertGreaterThan(try after.integer("pinchSamples"), 3)
+                // A responsive display link alone can mask a stalled Metal layer.
+                // Require multiple camera submissions during each pinch, before
+                // the settled frame can repair the alignment.
+                XCTAssertGreaterThan(try after.integer("railSubmissions"), 1, after.raw)
                 let gap = try after.double("pinchGapMs")
                 XCTAssertGreaterThan(gap, 0)
                 let late = try after.integer("pinchOverBudget")
                 XCTAssertEqual(late > 0, gap > 1_000.0 / 60, "Per-gesture budget counters disagree")
                 XCTAssertLessThan(late, try after.integer("pinchSamples"), "No frame reached 60 Hz during the pinch")
+                // Raw submission intervals include time with no camera updates.
+                // Bound the delay from the first changed projection instead.
+                XCTAssertGreaterThan(try after.double("railSubmissionGapMs"), 0)
+                gaps.append(("\(mode) pending camera \(index)", try after.double("railCameraWaitMs")))
                 gaps.append(("\(mode) pinch \(index)", gap))
                 before = after
             }
@@ -170,9 +220,8 @@ final class MapZoomPerformanceTests: XCTestCase {
 #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = launch(camera: camera)
+        let app = launch(camera: camera, loadSamples: requiredRecords != nil)
         if requiredRecords != nil {
-            MapSampleUITestSupport.importAllSamples(in: app)
             // Warm the route cache in this session so the relaunch measures zoom, not a cold solve.
             let warmupInventory = app.staticTexts["journeyLoadInventory"]
             XCTAssertTrue(warmupInventory.waitForExistence(timeout: 10))
@@ -184,6 +233,7 @@ final class MapZoomPerformanceTests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [warmed], timeout: 900), .completed,
                            "The route cache must be warm before relaunch: \(warmupInventory.label)")
             app.terminate()
+            app.uiTestLaunch[.sample] = nil
             UITestLaunchSupport.launch(app)
         }
         let status = app.staticTexts["railMapRenderStatus"]
@@ -200,7 +250,8 @@ final class MapZoomPerformanceTests: XCTestCase {
                 let loaded = RenderSnapshot(inventory.label)
                 return loaded.integerIfPresent("registered") == requiredRecords
                     && loaded.fields["phase"] == "loaded"
-                    && loaded.fields["drawable"] == RenderSnapshot(status.label).fields["rides"]
+                    && RenderSnapshot(status.label).integerIfPresent("tripsSettled") == 1
+                    && loaded.fields["drawable"] == RenderSnapshot(status.label).fields["tripInputs"]
             }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 180), .completed,
                            "Every record must finish processing: \(inventory.label); \(status.label)")
@@ -208,8 +259,8 @@ final class MapZoomPerformanceTests: XCTestCase {
                                                 minimumCamera: camera == .japan ? nil : 11, timeout: 30)
             let loaded = RenderSnapshot(inventory.label)
             XCTAssertEqual(try loaded.integer("registered"), requiredRecords)
-            XCTAssertEqual(try initial.integer("rides"), try loaded.integer("drawable"))
-            XCTAssertGreaterThan(try initial.integer("rides"), 0)
+            XCTAssertEqual(try initial.integer("tripInputs"), try loaded.integer("drawable"))
+            XCTAssertGreaterThan(try initial.integer("tripInputs"), 0)
         }
         if rotateBeforeZoom {
             let width = try initial.double("viewportWidth")
@@ -237,7 +288,7 @@ final class MapZoomPerformanceTests: XCTestCase {
         var previous = initial
         if rotateMapBeforeZoom {
             gestureTarget.rotate(.pi / 3, withVelocity: 0.6)
-            previous = try waitForRenderedNetwork(status, afterRebuild: initial.integer("rebuilds"),
+            previous = try waitForRenderedNetwork(status, afterSubmission: initial.integer("networkSubmissions"),
                                                  afterHeading: initial.double("heading"), timeout: 15)
         }
         let zoomStartCamera = try previous.double("camera")
@@ -246,14 +297,14 @@ final class MapZoomPerformanceTests: XCTestCase {
         // bottom panel, including the contracting pinch's wider start points.
         for (index, scale) in [2.0, 0.5, 2.0, 0.5, 2.0].enumerated() {
             gestureTarget.pinch(withScale: scale, velocity: scale > 1 ? 1 : -1)
-            let previousRebuilds = try previous.integer("rebuilds")
+            let previousSubmissions = try previous.integer("networkSubmissions")
             let previousCamera = try previous.double("camera")
             let settled = try waitForRenderedNetwork(
-                status, afterRebuild: previousRebuilds,
+                status, afterSubmission: previousSubmissions,
                 afterCamera: previousCamera, timeout: 15)
             XCTAssertGreaterThan(
-                try settled.integer("rebuilds"), previousRebuilds,
-                "The pinch finished without publishing its settled network rebuild.")
+                try settled.integer("networkSubmissions"), previousSubmissions,
+                "No new Metal network frame was submitted for the changed camera.")
             XCTAssertGreaterThan(
                 abs(try settled.double("camera") - previousCamera), 0.3,
                 "The synthetic pinch did not change the map camera enough to exercise zoom.")
@@ -268,7 +319,7 @@ final class MapZoomPerformanceTests: XCTestCase {
         let settled = previous
         XCTAssertGreaterThan(
             abs(try settled.double("camera") - zoomStartCamera), 0.3,
-            "The final assertion read an earlier published build instead of the last pinch.")
+            "The final assertion read an earlier camera instead of the last pinch.")
 
         let callbackDelta = try settled.integer("panCallbacks")
             - initial.integer("panCallbacks")
@@ -293,11 +344,11 @@ final class MapZoomPerformanceTests: XCTestCase {
 
         XCTAssertEqual(settled.fields["network"], "rendered")
         XCTAssertGreaterThan(
-            try settled.integer("lines"), 0,
+            try settled.integer("railBatches"), 0,
             "The complete network became empty after zoom settled.")
         XCTAssertGreaterThan(
-            try settled.integer("overlays"), 0,
-            "No railway overlay remained after zoom settled.")
+            try settled.integer("railTiles"), 0,
+            "No submitted railway tiles remained after zoom settled.")
         XCTAssertEqual(
             try settled.integer("covered"), 1,
             "The installed network geometry did not cover the settled viewport.")
@@ -307,7 +358,7 @@ final class MapZoomPerformanceTests: XCTestCase {
 #endif
     }
 
-    private func launch(camera: Camera) -> XCUIApplication {
+    private func launch(camera: Camera, loadSamples: Bool) -> XCUIApplication {
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
@@ -318,6 +369,14 @@ final class MapZoomPerformanceTests: XCTestCase {
         app.uiTestLaunch[.layers] = "network"
         app.uiTestLaunch[.gestureTarget] = "1"
         app.uiTestLaunch[.journeyInventory] = "1"
+        if loadSamples {
+            // Import controls have their own test. The zoom scenario starts
+            // with the six bundled stores, independent of menu translations.
+            app.uiTestLaunch[.sample] = [
+                "train-store", "new-year-grand-loop", "tokyo-limited-express-loop",
+                "train-store-tw", "train-store-hk", "train-store-mo"
+            ].joined(separator: ",")
+        }
         switch camera {
         case .japan:
             // Explicit framing starts Japanese resource loading on a fresh
@@ -335,7 +394,7 @@ final class MapZoomPerformanceTests: XCTestCase {
     /// accessibility snapshots cannot inflate the measured callback gap.
     private func waitForRenderedNetwork(
         _ element: XCUIElement,
-        afterRebuild: Int? = nil,
+        afterSubmission: Int? = nil,
         afterCamera: Double? = nil,
         afterViewportWidth: Double? = nil,
         afterHeading: Double? = nil,
@@ -348,8 +407,10 @@ final class MapZoomPerformanceTests: XCTestCase {
         while Date() < deadline {
             let candidate = RenderSnapshot(element.label)
             last = candidate
-            let rebuilt = afterRebuild.map {
-                (candidate.integerIfPresent("rebuilds") ?? Int.min) > $0
+            // A zoom changes the camera and tile selection without necessarily
+            // invalidating the style revision. Wait for the new submitted frame.
+            let submitted = afterSubmission.map {
+                (candidate.integerIfPresent("networkSubmissions") ?? Int.min) > $0
             } ?? true
             let cameraMoved = afterCamera.map {
                 abs((candidate.doubleIfPresent("camera") ?? $0) - $0) > 0.3
@@ -369,10 +430,10 @@ final class MapZoomPerformanceTests: XCTestCase {
                     .truncatingRemainder(dividingBy: 360)
                 return min(delta, 360 - delta) > 15
             } ?? true
-            if rebuilt, cameraMoved, resized, cameraReady, centerReady, rotated,
+            if submitted, cameraMoved, resized, cameraReady, centerReady, rotated,
                candidate.fields["network"] == "rendered",
-               (candidate.integerIfPresent("lines") ?? 0) > 0,
-               (candidate.integerIfPresent("overlays") ?? 0) > 0,
+               (candidate.integerIfPresent("railBatches") ?? 0) > 0,
+               (candidate.integerIfPresent("railTiles") ?? 0) > 0,
                candidate.integerIfPresent("covered") == 1 {
                 return candidate
             }

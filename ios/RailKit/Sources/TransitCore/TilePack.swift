@@ -755,6 +755,15 @@ public final class TilePack: @unchecked Sendable {
     /// Station records of a level: the range of `PackTile.stationOrder` (and of `TripPack.StRec.stationOrd`).
     public func stationCount(zoom: Int) -> Int? { levelByZoom[zoom].map { levelContexts[$0].stations.count } }
 
+    /// Resolve a TripPack station ordinal in the same level as the displayed marker.
+    /// An ordinal is not a tile-local station index.
+    public func stationRecordID(zoom: Int, ordinal: Int) -> String? {
+        guard let index = levelByZoom[zoom] else { return nil }
+        let level = levelContexts[index]
+        guard level.stations.indices.contains(ordinal) else { return nil }
+        return level.templates[level.stations[ordinal].templateIndex].id
+    }
+
     public func entry(_ key: TileKey) -> Entry? {
         guard let li = levelByZoom[Int(key.z)] else { return nil }
         let ctx = levelContexts[li]

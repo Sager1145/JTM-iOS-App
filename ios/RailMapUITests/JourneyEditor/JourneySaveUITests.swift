@@ -7,7 +7,7 @@ final class JourneySaveUITests: XCTestCase {
         try await super.setUp()
         continueAfterFailure = false
         await MainActor.run {
-            XCUIDevice.shared.orientation = .portrait
+            UITestLaunchSupport.orientDevice(.portrait)
         }
     }
 
@@ -19,12 +19,14 @@ final class JourneySaveUITests: XCTestCase {
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
         pickStation(field: "newTripDestination", query: "大崎", code: "004135",
                     lineID: "jp-東日本旅客鉄道-山手線", in: app)
+        NewTripTimetableTestSupport.completeBasics(in: app)
         let numberField = app.textFields["newTripNumber"]
         XCTAssertTrue(showNumber(numberField, in: app))
         typeNumber(number, into: numberField, in: app)
 
         let save = app.buttons["newTripSave"]
-        XCTAssertTrue(waitUntilSavable(save, in: app),
+        NewTripTimetableTestSupport.advanceToReview(in: app)
+        XCTAssertTrue(waitForEnabled(save, timeout: 20),
                       "Save must enable once the route is planned.")
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 20))
@@ -92,7 +94,12 @@ final class JourneySaveUITests: XCTestCase {
         create.tap()
         let name = app.textFields["journeyGroupName"]
         XCTAssertTrue(EditorUITestSupport.reveal(name, in: app))
-        XCTAssertFalse(app.buttons["newTripSave"].isEnabled,
+        // Changing the toolbar from prominent to plain can briefly publish
+        // both buttons. Wait until the current Save control is disabled.
+        let save = app.buttons["newTripSave"].firstMatch
+        let disabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == false"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed,
                        "Creating the empty group must select its unfinished draft.")
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap()
@@ -101,26 +108,19 @@ final class JourneySaveUITests: XCTestCase {
 
         // Edit mode has no confirmation step. Leaving for a stop and coming
         // back is the same draft the confirmation screen used to round-trip.
-        let origin = app.descendants(matching: .any)["rideEditorStop-0"].firstMatch
-        // The stops sit above the details the group is part of.
-        XCTAssertTrue(EditorUITestSupport.reveal(origin, in: app, maxDrags: 16, unmountedRowIsAbove: true))
-        EditorUITestSupport.tap(origin, in: app)
-        XCTAssertTrue(app.otherElements["rideEditorStopName"].waitForExistence(timeout: 8))
-        // The stop screen's back button, whatever its title.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-
-        // The system navigation bar and 44 pt rows put the group name more
-        // than 8 drags below the stops, so search downward with headroom.
-        XCTAssertTrue(EditorUITestSupport.reveal(name, in: app, maxDrags: 16, unmountedRowIsAbove: false),
+        let station = EditorUITestSupport.openTokyoStop(in: app, above: true)
+        XCTAssertEqual(station.value as? String, "Tokyo")
+        EditorUITestSupport.returnFromStop(named: "Tokyo", in: app)
+        XCTAssertTrue(EditorUITestSupport.reveal(name, in: app, maxDrags: 18, unmountedRowIsAbove: false),
                       app.debugDescription)
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertEqual(name.value as? String, "Rail holiday")
         name.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
         name.typeText(XCUIKeyboardKey.delete.rawValue + "s\n")
         XCTAssertEqual(name.value as? String, "Rail holidas")
-        let save = app.buttons["newTripSave"]
-        XCTAssertTrue(save.waitForExistence(timeout: 8))
-        XCTAssertTrue(save.isEnabled)
+        let enabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == true"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 8), .completed)
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 15))
     }
@@ -130,36 +130,27 @@ final class JourneySaveUITests: XCTestCase {
         let app = XCUIApplication()
         EditorLaunchSupport.launchEditing(app, journey: seededJourney(number: "Dirty cancel"))
 
-        let origin = app.descendants(matching: .any)["rideEditorStop-0"].firstMatch
+        let origin = app.buttons["rideEditorStop-0"].firstMatch
         XCTAssertTrue(app.buttons["newTripCancel"].waitForExistence(timeout: 30))
-        // The saved stops are listed below the route.
-        XCTAssertTrue(EditorUITestSupport.reveal(origin, in: app, unmountedRowIsAbove: false))
-        EditorUITestSupport.tap(origin, in: app)
-        let name = app.otherElements["rideEditorStopName"].textFields.firstMatch
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        let name = EditorUITestSupport.openTokyoStop(in: app, above: false)
         replaceText(in: name, with: unsavedName, app: app)
         XCTAssertEqual(name.value as? String, unsavedName, app.debugDescription)
-        let stopNavigation = app.navigationBars[unsavedName]
-        XCTAssertTrue(stopNavigation.waitForExistence(timeout: 5), app.debugDescription)
-        stopNavigation.buttons.firstMatch.tap()
+        EditorUITestSupport.returnFromStop(named: unsavedName, in: app)
 
         let cancel = app.buttons["newTripCancel"]
         cancel.tap()
-        let discardDialog = app.sheets.firstMatch
-        XCTAssertTrue(discardDialog.waitForExistence(timeout: 5))
-        // Compact confirmation dialogs expose their destructive action as a
-        // button but treat tapping outside the popover as the cancel role.
-        // Dismiss that way to exercise “Keep editing” without accidentally
-        // finding the editor toolbar's own Cancel button behind the dialog.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
-        XCTAssertTrue(discardDialog.waitForNonExistence(timeout: 5))
-
+        let discard = app.buttons["newTripDiscard"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        let keep = app.buttons["Keep editing"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 5))
+        keep.tap()
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 5))
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(EditorUITestSupport.reveal(origin, in: app, unmountedRowIsAbove: false))
         XCTAssertTrue(origin.label.contains(unsavedName),
                       "Keeping the editor open must preserve the local draft.")
 
         cancel.tap()
-        let discard = app.buttons["Discard changes"]
         XCTAssertTrue(discard.waitForExistence(timeout: 5))
         discard.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8),
@@ -206,10 +197,18 @@ final class JourneySaveUITests: XCTestCase {
         let button = app.buttons[field]
         XCTAssertTrue(button.waitForExistence(timeout: 20))
         XCTAssertTrue(waitForEnabled(button, timeout: 20))
+        let previousLabel = button.label
+        #if targetEnvironment(macCatalyst)
+        button.click()
+        let search = app.textFields["panelSearchField"].firstMatch
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        search.click()
+        #else
         button.tap()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
+        #endif
         search.typeText(query)
         let row = app.buttons["newTripStation-\(lineID)-\(code)"]
         // Name search lists one row per line. A shared name can still sit below
@@ -220,24 +219,34 @@ final class JourneySaveUITests: XCTestCase {
         // since a station deep in a long result list mounts only on screen.
         var swipes = 0
         while !row.waitForExistence(timeout: swipes == 0 ? 3 : 0.5), swipes < 40 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            let results = app.collectionViews.containing(
+                NSPredicate(format: "identifier BEGINSWITH 'newTripStation-'")).firstMatch
+            XCTAssertTrue(results.exists, app.debugDescription)
+            #if targetEnvironment(macCatalyst)
+            results.scroll(byDeltaX: 0, deltaY: -240)
+            #else
+            results.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
                 .press(forDuration: 0.05,
-                       thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+                       thenDragTo: results.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+            #endif
             swipes += 1
         }
         XCTAssertTrue(row.exists, "No newTripStation-\(lineID)-\(code) for \(query). \(app.debugDescription)")
-        let previousLabel = button.label
+        #if targetEnvironment(macCatalyst)
+        row.click()
+        #else
         dismissSearchKeyboard(in: app)
         row.tap()
-        if app.searchFields.firstMatch.exists {
+        if search.exists {
             dismissSearchKeyboard(in: app)
             if row.waitForExistence(timeout: 2) { row.tap() }
         }
+        #endif
         XCTAssertTrue(
-            app.searchFields.firstMatch.waitForNonExistence(timeout: 5),
+            search.waitForNonExistence(timeout: 5),
             "Choosing \(query) must close station search.")
         let chosen = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", previousLabel),
+            predicate: NSPredicate(format: "exists == true AND label != %@", previousLabel),
             object: button)
         XCTAssertEqual(XCTWaiter.wait(for: [chosen], timeout: 8), .completed, button.label)
     }
@@ -257,6 +266,11 @@ final class JourneySaveUITests: XCTestCase {
     }
 
     private func replaceText(in field: XCUIElement, with replacement: String, app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(replacement)
+        #else
         let current = field.value as? String ?? ""
         field.tap()
         if !current.isEmpty && current != field.placeholderValue {
@@ -273,6 +287,7 @@ final class JourneySaveUITests: XCTestCase {
         } else if !replacement.isEmpty {
             field.typeText(replacement)
         }
+        #endif
     }
 
     @discardableResult
@@ -295,24 +310,25 @@ final class JourneySaveUITests: XCTestCase {
     }
 
     private func nudgeForm(in app: XCUIApplication, up: Bool, span: CGFloat = 0.40) {
-        let save = app.buttons["newTripSave"]
-        if save.exists, save.frame.minY > 180 {
+        let form = app.collectionViews["newTripForm"].firstMatch
+        guard form.exists, form.frame.height > 80 else { return }
+        #if targetEnvironment(macCatalyst)
+        form.scroll(byDeltaX: 0, deltaY: up ? 240 : -240)
+        #else
+        let save = app.buttons["newTripNext"]
+        if app.frame.width < 600, save.exists, save.frame.minY > 180 {
             let handle = app.coordinate(withNormalizedOffset: CGVector(
                 dx: 0.5, dy: max(0.1, (save.frame.midY - 8) / app.frame.height)))
             handle.press(forDuration: 0.05,
                          thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)))
         }
-        let lists = app.collectionViews.allElementsBoundByIndex.filter {
-            $0.frame.height > 160 && !$0.searchFields.firstMatch.exists
-        }
-        guard let form = lists.max(by: { $0.frame.height < $1.frame.height }) ?? app.collectionViews.allElementsBoundByIndex.first,
-              form.frame.height > 80 else { return }
         let travel = min(0.40, max(0.12, span))
         let startY: CGFloat = up ? 0.42 : 0.78
         let endY: CGFloat = up ? 0.42 + travel : 0.78 - travel
         let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
         let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
         start.press(forDuration: 0.05, thenDragTo: end)
+        #endif
     }
 
     private func frameInBand(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
@@ -381,20 +397,44 @@ final class JourneySaveUITests: XCTestCase {
         guard band.height > 40 else { return false }
         return band.contains(frame)
     }
+}
 
-    /// 山手線 keeps both directions. Save stays disabled until corridor 0 is tapped.
-    private func waitUntilSavable(_ save: XCUIElement, in app: XCUIApplication) -> Bool {
-        if waitForEnabled(save, timeout: 5) { return true }
-        let first = app.buttons["newTripCorridor-0"]
-        let deadline = Date().addingTimeInterval(35)
-        while Date() < deadline {
-            if save.isEnabled { return true }
-            if first.exists, first.isHittable {
-                if !save.isEnabled { first.tap() }
-                if waitForEnabled(save, timeout: 6) { return true }
-            }
-            nudgeForm(in: app, up: false)
-        }
-        return save.isEnabled
+extension EditorUITestSupport {
+    /// Both seeded editing cases open the same first stop. EditorField
+    /// combines its caption and input into a single accessible text field.
+    static func openTokyoStop(in app: XCUIApplication, above: Bool) -> XCUIElement {
+        let origin = app.buttons["rideEditorStop-0"].firstMatch
+        XCTAssertTrue(reveal(origin, in: app, maxDrags: 18, unmountedRowIsAbove: above))
+        XCTAssertTrue(origin.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertTrue(origin.label.contains("Tokyo"), origin.label)
+        // Tap the station name when exposed, including on wider iPad rows.
+        let title = origin.staticTexts["Tokyo"].firstMatch
+        let target = title.exists && title.isHittable ? title : origin
+        #if targetEnvironment(macCatalyst)
+        target.click()
+        #else
+        target.tap()
+        #endif
+        XCTAssertTrue(app.navigationBars["Tokyo"].waitForExistence(timeout: 8), app.debugDescription)
+        let name = app.textFields["rideEditorStopName"].firstMatch
+        if name.waitForExistence(timeout: 2) { return name }
+        // Some hosts retain the caption group as a separate container.
+        let nested = app.otherElements["rideEditorStopName"].textFields.firstMatch
+        XCTAssertTrue(nested.waitForExistence(timeout: 5), app.debugDescription)
+        return nested
+    }
+
+    static func returnFromStop(named title: String, in app: XCUIApplication) {
+        let navigation = app.navigationBars[title]
+        XCTAssertTrue(navigation.waitForExistence(timeout: 8), app.debugDescription)
+        let back = navigation.buttons.firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        #if targetEnvironment(macCatalyst)
+        back.click()
+        #else
+        back.tap()
+        #endif
+        XCTAssertTrue(navigation.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.collectionViews["newTripForm"].waitForExistence(timeout: 8))
     }
 }

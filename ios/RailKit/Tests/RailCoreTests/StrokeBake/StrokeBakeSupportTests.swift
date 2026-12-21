@@ -96,13 +96,9 @@ struct StrokeProjectionParityTests {
 
     @Test("bounds are the union of the vertices' map points")
     func boundsOfLine() {
-        let line = StrokeLineInput(
-            id: "x#0", lineID: "x", region: "jp", operatorName: nil, colorHex: "#000000",
-            colorDarkHex: "#ffffff", lane: 0, continuous: true,
-            intervals: [[Coordinate(lon: 139.7, lat: 35.6), Coordinate(lon: 139.8, lat: 35.7)]])
         let a = StrokeProjection.point(Coordinate(lon: 139.7, lat: 35.6))
         let b = StrokeProjection.point(Coordinate(lon: 139.8, lat: 35.7))
-        #expect(line.bounds == StrokeBounds(
+        #expect(StrokeBounds.null.union(a).union(b) == StrokeBounds(
             minX: min(a.x, b.x), minY: min(a.y, b.y), maxX: max(a.x, b.x), maxY: max(a.y, b.y)))
     }
 }
@@ -134,17 +130,6 @@ struct RailStrokeTokensTests {
         #expect(RailStrokeTokens.scale(atZoom: 6) == 0.5)
         #expect(RailStrokeTokens.scale(atZoom: 0) == 1.0 / 3.0)
         #expect(RailStrokeTokens.scale(atZoom: .nan) == 1)
-    }
-
-    @Test("a level frame resolves lane bucket and scale the way the app's frame does")
-    func frame() {
-        let low = StrokeBake.Frame(appZoom: 5)
-        let mid = StrokeBake.Frame(appZoom: 10.5)
-        let high = StrokeBake.Frame(appZoom: 13)
-        #expect([low.laneScale, mid.laneScale, high.laneScale] == [0, 0.5, 1])
-        #expect(high.mapPointsPerPoint == StrokeProjection.worldSize / (256 * exp2(13.0)))
-        #expect(high.scale == 1)
-        #expect(low.scale == RailStrokeTokens.scale(atZoom: 5))
     }
 }
 
@@ -206,25 +191,5 @@ struct GCJ02Tests {
         let shifted = GCJ02.fromWGS84(Coordinate(lon: 113.529427, lat: 22.183681))
         let metres = Geometry.distanceMeters(shifted, Coordinate(lon: 113.534528, lat: 22.180786))
         #expect(metres < 8)
-    }
-
-    @Test("a stroke input shifts every vertex before anything else reads it")
-    func inputShift() throws {
-        let fixture = try StrokeBakeFixtures.load()
-        let plain = StrokeBakeFixtures.network(fixture)
-        let shifted = StrokeBakeFixtures.network(fixture, shiftToGCJ02: ["hk", "mo"])
-        #expect(plain.lines.count == shifted.lines.count)
-        var moved = 0
-        for (a, b) in zip(plain.lines, shifted.lines) {
-            #expect(a.id == b.id)
-            if a.region == "jp" {
-                #expect(a.intervals == b.intervals)
-                continue
-            }
-            moved += 1
-            #expect(b.intervals[0][0] == GCJ02.fromWGS84(a.intervals[0][0]))
-            #expect(b.intervals.map(\.count) == a.intervals.map(\.count))
-        }
-        #expect(moved > 0)
     }
 }

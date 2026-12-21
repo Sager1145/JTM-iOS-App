@@ -1,7 +1,7 @@
 {
   "format": "jtm-physical-rail-topology-v1",
   "policy": "Coincidence, station transfer and through-service display never authorize track connectivity.",
-  "registrySHA256": "2d8067494e9cf547c86adca0deb9818ae6b8ef0f6e13581567942c8a7e2250e4",
+  "registrySHA256": "56edc4ae71673c102bc18704403ffac848dea5d4a35d129d15592c7876ed876c",
   "regions": {
     "jp": {
       "sourceSHA256": "88bb7fa1fb4c90c5618bce0349fa97cb54a3eba7f2a641108f24d064adde659b",
@@ -281,7 +281,8 @@
         "amagasaki-gap-006981",
         "osaki-gap-004135-osaki-branch-yamanote",
         "nishi-oi-gap-004235-osaki-branch-tokaido",
-        "hiroshima-sanyo-geibi"
+        "hiroshima-sanyo-geibi",
+        "yokohama-toyoko-minatomirai"
       ],
       "candidates": [
         {
@@ -17495,7 +17496,11 @@
       "physicalIdentities": 38,
       "surveyedSegments": 18085,
       "surveyedVertices": 17997,
-      "reviewedJunctionIDs": [],
+      "reviewedJunctionIDs": [
+        "tw-tra-zhunan-mainline",
+        "tw-tra-suaoxin-mainline",
+        "tw-tra-badu-mainline"
+      ],
       "candidates": [
         {
           "fromIdentity": {
@@ -18527,37 +18532,6 @@
       "surveyedVertices": 168,
       "reviewedJunctionIDs": [],
       "candidates": []
-    },
-    "kr": {
-      "sourceSHA256": "d16629ae4fec52e0bf00046b39b6d187514a1f1a5b464925b057d613d6aa15f6",
-      "physicalIdentities": 82,
-      "surveyedSegments": 25619,
-      "surveyedVertices": 25700,
-      "reviewedJunctionIDs": [],
-      "candidates": [
-        {
-          "fromIdentity": {
-            "operatorName": "한국철도공사",
-            "lineName": "동해본선",
-            "railwayClassCode": "11",
-            "level": "",
-            "trackID": ""
-          },
-          "toIdentity": {
-            "operatorName": "한국철도공사",
-            "lineName": "동해선",
-            "railwayClassCode": "11",
-            "level": "",
-            "trackID": ""
-          },
-          "sharedSourceVertices": 1,
-          "sampleSourceCoordinate": [
-            129.1973356,
-            35.181102
-          ],
-          "status": "requires-independent-physical-evidence"
-        }
-      ]
     }
   }
 }

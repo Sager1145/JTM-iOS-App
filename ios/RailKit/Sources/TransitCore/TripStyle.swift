@@ -153,7 +153,11 @@ public struct TripVertex: Sendable, Equatable {
     public var x: Float, y: Float
     public var nx: Float, ny: Float
     public var side: Float, distance: Float
-    public var widthKind: Float, dashKind: Float
+    // Two 16-bit fields preserve the 48-byte Metal vertex stride.
+    private var widthCode: UInt16
+    public var deckOffset: Int16 = 0
+    public var widthKind: Float { Float(widthCode) }
+    public var dashKind: Float
     public var r: Float, g: Float, b: Float, a: Float
 
     public init(center p: SIMD2<Float>, normal n: SIMD2<Float>, side: Float, distance: Float,
@@ -161,7 +165,7 @@ public struct TripVertex: Sendable, Equatable {
         self.x = p.x; self.y = p.y
         self.nx = n.x; self.ny = n.y
         self.side = side; self.distance = distance
-        self.widthKind = widthKind.rawValue; self.dashKind = dashKind.dashCode
+        self.widthCode = UInt16(widthKind.rawValue); self.dashKind = dashKind.dashCode
         self.r = c.x; self.g = c.y; self.b = c.z; self.a = c.w
     }
 }

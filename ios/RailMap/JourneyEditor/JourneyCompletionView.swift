@@ -34,6 +34,7 @@ struct JourneyCompletionView: View {
     @State private var draftTrains: [Train]
     @State private var prompt = ""
     @State private var response = ""
+    @FocusState private var responseFocused: Bool
     @State private var proposed: [Train]?
     @State private var failure: String?
     @State private var auth = ChatGPTSubscriptionAuth.shared
@@ -80,7 +81,7 @@ struct JourneyCompletionView: View {
 
     var body: some View {
         CompletionContainer(isPushed: isPushed) {
-            Form {
+            RailMenuForm {
                 if allowsRawImport { rawImportSection }
                 subscriptionSection
                 promptSection
@@ -341,14 +342,23 @@ struct JourneyCompletionView: View {
     private var responseSection: some View {
         Section {
             TextEditor(text: ($response).railTraced("TextEditor"))
+                .focused($responseFocused)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
                 .font(.caption.monospaced())
                 .frame(minHeight: RailSize.textEditorMinHeight)
                 .accessibilityLabel(text("response"))
                 .accessibilityIdentifier("aiCompletionResponse")
                 .disabled(isWorking)
-            Button(text("preview")) { RailTrace.mark("Button"); preview() }
-                .disabled(isWorking || response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityIdentifier("aiCompletionPreview")
+            Button(text("preview")) {
+                RailTrace.mark("Button")
+                // Reviewing changes ends JSON input. The keyboard's prediction
+                // bar otherwise covers the last review row and its Apply action.
+                responseFocused = false
+                preview()
+            }
+            .disabled(isWorking || response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityIdentifier("aiCompletionPreview")
         } header: { Text(text("response")) }
     }
 

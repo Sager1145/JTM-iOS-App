@@ -47,54 +47,9 @@ struct RegionConnectivityTests {
         #expect(RegionConnectivity.region(ofStationID: "st:kr:x") == nil)
     }
 
-    // MARK: solver and resolution
-
-    private let o = Coordinate(lon: 139, lat: 35)
-    private let t = Coordinate(lon: 139.05, lat: 35)
-
-    private var sections: [RouteGraph.SectionFeature] {
-        [.init(properties: .init(lineName: "Main", operator: "Operator", institutionTypeCode: "1"), lines: [[o, t]])]
-    }
-    private func station(_ p: Coordinate, _ code: String) -> Stations.Feature {
-        .init(properties: ["n02_station_code": .string(code), "station_name": .string(code),
-            "line_name": .string("Main"), "operator": .string("Operator"),
-            "institution_type_code": .string("1")], geometry: .init(type: "Point", coordinates: .array([
-                .number(p.lon), .number(p.lat)])))
-    }
-    private var features: [Stations.Feature] { [station(o, "O"), station(t, "T")] }
-
     private func section(from: String, to: String) -> RouteSection {
         RouteSection(from: "O", to: "T", fromN02StationCode: "O", toN02StationCode: "T",
                      fromStationID: from, toStationID: to)
-    }
-
-    @Test("the solver returns no path across unconnected regions but solves within one")
-    func solverGuard() {
-        let graph = RouteGraph.build(from: sections)
-        let index = Stations.Index(features)
-        func solve(_ s: RouteSection) -> RouteSolver.SolvedSection? {
-            RouteSolver.solveSection(s, segmentIndex: 0, train: .init(), country: "jp",
-                                     graph: graph, stations: index)
-        }
-        #expect(solve(section(from: "st:jp:o", to: "st:tw:t")) == nil)
-        #expect(solve(section(from: "st:jp:o", to: "st:jp:t")) != nil)
-        #expect(RouteSolver.solveSection(section(from: "st:kr:o", to: "st:kr:t"), segmentIndex: 0,
-            train: .init(), country: "kr", graph: graph, stations: index) == nil)
-    }
-
-    @Test("resolution turns a cross-region section into a flagged gap with no drawn track")
-    func resolutionFlagsGap() throws {
-        let s = section(from: "st:jp:o", to: "st:tw:t")
-        let train = Train(id: "x", date: "2026-07-01", number: "Local", company: "Operator",
-            origin: "O", destination: "T", routeSections: [s],
-            stops: [Stop(name: "O", n02StationCode: "O", rideSegment: true),
-                    Stop(name: "T", rideSegment: false)], region: "jp")
-        var resolution = RideRouteResolution(
-            inputs: .init(sections: sections, stationCollection: .init(features: features)),
-            country: "jp")
-        let result = try resolution.resolve(.init(train: train))
-        #expect(result.segments.isEmpty)
-        #expect(result.physicalGaps.contains { $0.segmentIndex == 0 && !$0.isBoundary })
     }
 
     // MARK: store and data

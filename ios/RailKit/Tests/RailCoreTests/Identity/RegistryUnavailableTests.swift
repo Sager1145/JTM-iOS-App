@@ -54,16 +54,9 @@ struct RegistryUnavailableTests {
         ]
         #expect(SolverRegistryInput.solveInputCodes(stops: stops, region: "jp") == [])
         #expect(SolverRegistryInput.solvableEndpointCount(stops: stops, region: "jp") == 0)
-        let hinted = SolverRegistryInput.hintedGraphStationCode(
-            stationID: nil, rawCode: "111111", region: "jp", eligibility: nil)
-        #expect(hinted == "111111")
         RegistryIdentityLookup.withTestPhase({ _ in .unavailable }) {
-            #expect(RouteGraph.solveContext(
-                train: RouteGraph.CacheKeyTrain(origin: "東京", destination: "品川"),
-                routeSections: [RouteGraph.RouteSection(from: "東京", to: "品川")],
-                country: "jp") == nil)
-            #expect(SolverRegistryInput.hintedGraphStationCode(
-                stationID: nil, rawCode: "111111", region: "jp", eligibility: nil) == nil)
+            #expect(SolverRegistryInput.installedIdentity(region: "jp") == nil)
+            #expect(SolverRegistryInput.solveInputCodes(stops: stops, region: "jp").isEmpty)
         }
     }
 

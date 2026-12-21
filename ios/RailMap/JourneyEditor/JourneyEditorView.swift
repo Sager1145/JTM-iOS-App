@@ -36,6 +36,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
     /// more than this is clutter on a phone and memory for nothing.
     nonisolated static let maximumDrawnRoutes = 4
 
+    @Binding private var mapSelection: EditorMapSelection?
     @State var model: TripDraftModel
     private enum Step: Int, CaseIterable {
         case basics, route, review
@@ -75,6 +76,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
         isNew: Bool,
         title: String,
         startsWithRouteRepair: Bool = false,
+        mapSelection: Binding<EditorMapSelection?> = .constant(nil),
         suggestionTrains: [Train] = [],
         onCancel: @escaping () -> Void,
         onDraftMap: @escaping (DraftMapSnapshot) -> Void = { _ in },
@@ -82,6 +84,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
         compareRoutes: ((EditorRouteComparison?) -> Void)? = nil,
         onSave: @escaping (Train) -> Void
     ) {
+        _mapSelection = mapSelection
         self.train = train
         self.isNew = isNew
         self.title = title
@@ -156,6 +159,8 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
 
     private var observedStack: some View {
         editorStack
+        .modifier(EditorMapActions(selection: $mapSelection, model: model, blocked: confirming,
+                                   returnToRoute: { if step == .review { move(to: .route) } }))
         #if DEBUG
         .onChange(of: [model.package != nil, model.origin != nil, model.destination != nil, model.canSave], initial: true) { _, flags in
             RailTrace.record("editor.state", "package=\(flags[0]) origin=\(flags[1]) destination=\(flags[2]) ready=\(flags[3])")
@@ -464,7 +469,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
     }
 
     private var formContent: some View {
-        Form {
+        RailMenuForm {
             if model.loadFailed {
                 RailStatusLabel(kind: .error, text: text(
                     "loadFailed", fallback: "The rail data for this region could not be loaded."))
@@ -509,7 +514,7 @@ struct JourneyEditorView: View, JourneyEditorLabelling {
                 JourneyEditorDetails(
                     draft: $model.draft, region: model.region, showsStops: model.showsRecordRoute,
                     suggestionTrains: suggestionTrains, issues: model.detailIssues,
-                    expanded: $model.detailsExpanded, part: .more)
+                    expanded: $model.detailsExpanded, part: .more, stationModel: model)
             }
         }
         .tripEntryForm()
@@ -595,6 +600,21 @@ private struct EditorPresentations: ViewModifier {
                     vehicleType: model.readerBinding(
                         .vehicleType, get: { model.draft.vehicleType }, set: { model.draft.vehicleType = $0 }),
                     suggestions: model.vehicleSuggestions(among: suggestionTrains))
+            }
+            .navigationDestination(for: RecordedServiceDestination.self) { destination in
+                ServiceRangeEditorView(train: $model.draft, leg: destination.leg)
+            }
+            .navigationDestination(for: RecordedStopDestination.self) { destination in
+                RecordedStopEditor(draft: $model.draft, stationModel: model, index: destination.index)
+            }
+            .navigationDestination(item: $model.stationEdit) { edit in
+                StationPickerView(
+                    regionCode: model.region.code,
+                    rideDate: model.dateChosen ? model.dayString(model.departure) : nil,
+                    onSelectWithLine: { station, _, id in model.selectStation(station, id: id, for: edit) },
+                    focusesSearchOnAppear: true,
+                    stationAllowed: { model.allows(edit, station: $0) },
+                    preferredLineIDs: Set(model.routeLineIDs))
             }
             .navigationDestination(item: $model.insertion) { insertion in
                 EditorInsertionView(model: model, insertion: insertion, compareRoutes: compareRoutes)
@@ -824,6 +844,7 @@ extension JourneyEditorView {
             case nil: nil
             }
             let probe: String? = switch section.historicalProbe {
+            case .some(.current): "current"
             case .some(.historicalOnly): "historicalOnly"
             case .some(.none): "none"
             case nil: nil

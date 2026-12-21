@@ -42,26 +42,6 @@ struct RegistrySolverInputTests {
             ]))
     }
 
-    private func feature(code: String, group: String) -> Stations.Feature {
-        Stations.Feature(properties: [
-            "n02_station_code": .string(code),
-            "n02_group_code": .string(group),
-            "station_name": .string("東京"),
-            "line_name": .string("山手線"),
-            "operator": .string("JR East Package"),
-            "institution_type_code": .string("2"),
-        ])
-    }
-
-    private func stations() -> Stations.Index {
-        Stations.Index([
-            feature(code: "111111", group: "G"),
-            feature(code: "222222", group: "G"),
-            feature(code: "333333", group: "111111"),
-            feature(code: "111110", group: "G"),
-        ])
-    }
-
     private func withIdentity<T>(_ body: () throws -> T) rethrows -> T {
         let identity = identity()
         return try RegistryIdentityTestGate.withProvider({ region in
@@ -98,23 +78,10 @@ struct RegistrySolverInputTests {
     }
 
     @Test func ownStationCodesAreTheSolverInputAndAMissingIdFailsClosed() {
-        let index = stations()
-        let owned = RouteSection(
-            from: "東京", to: "隣",
-            fromStationID: "st:jp:1", toStationID: "st:jp:2")
-        #expect(RouteSolver.registryEndpointIndices(
-            section: owned, country: "jp", stations: index) == nil)
-
         withIdentity {
-            let ends = RouteSolver.registryEndpointIndices(
-                section: owned, country: "jp", stations: index)
-            #expect(ends?.from == [0, 3])
-            #expect(ends?.to == [1])
+            #expect(identity().codes(of: "st:jp:1") == ["111111", "111110"])
+            #expect(identity().codes(of: "st:jp:2") == ["222222"])
             #expect(identity().stations(in: "cx:jp:1") == ["st:jp:1", "st:jp:2"])
-
-            let missing = RouteSection(from: "東京", to: "隣", toStationID: "st:jp:2")
-            #expect(RouteSolver.registryEndpointIndices(
-                section: missing, country: "jp", stations: index) == nil)
 
             let stops = [
                 stop("東京", code: "222222", stationID: "st:jp:1"),
@@ -124,18 +91,12 @@ struct RegistrySolverInputTests {
                 "111111", "111110",
             ])
             #expect(SolverRegistryInput.solvableEndpointCount(stops: stops, region: "jp") == 1)
-            #expect(SolverRegistryInput.graphStationCode(
-                stationID: "st:jp:1", rawCode: "222222", region: "jp", eligibility: nil) == "111111")
-            #expect(SolverRegistryInput.graphStationCode(
-                stationID: nil, rawCode: "111111", region: "jp", eligibility: nil) == nil)
         }
 
         #expect(SolverRegistryInput.solveInputCodes(
             stops: [stop("東京", code: "111111")], region: "jp") == [])
         #expect(SolverRegistryInput.solvableEndpointCount(
             stops: [stop("東京", code: "111111")], region: "jp") == 0)
-        #expect(SolverRegistryInput.hintedGraphStationCode(
-            stationID: nil, rawCode: "111111", region: "jp", eligibility: nil) == "111111")
     }
 
     @Test func sectionStationIdsRoundTripValidateAndClearOnEdit() throws {
@@ -201,61 +162,17 @@ struct RegistrySolverInputTests {
     }
 
     @Test func operatorHintsComeFromOperatorIdsAndIgnoreSpelling() {
-        let legacy = RouteSolver.inferSectionRouteConstraints(
-            section: RouteSection(from: "大分", to: "小倉"),
-            train: .init(trainType: "ソニック"), country: "jp")
-        #expect(legacy.lineNames.contains("日豊線"))
-        #expect(legacy.operatorNames.contains("九州旅客鉄道"))
-
-        withIdentity {
-            let sonic = RouteSolver.inferSectionRouteConstraints(
-                section: RouteSection(from: "大分", to: "小倉"),
-                train: .init(trainType: "ソニック", operatorID: "op:jp:1", region: "jp"),
-                country: "jp")
-            #expect(sonic.lineNames.contains("日豊線"))
-            #expect(sonic.operatorNames.contains("JR East Package"))
-            #expect(sonic.operatorNames.contains("東日本旅客鉄道"))
-            #expect(!sonic.operatorNames.contains("九州旅客鉄道"))
-
-            let unnamed = RouteSolver.inferSectionRouteConstraints(
-                section: RouteSection(from: "大分", to: "小倉"),
-                train: .init(trainType: "ソニック", region: "jp"), country: "jp")
-            #expect(unnamed.lineNames.contains("日豊線"))
-            #expect(!unnamed.operatorNames.contains("九州旅客鉄道"))
-
-            let hints = RouteSolver.buildSegmentRouteHints(
-                section: RouteSection(from: "東京", to: "品川", operatorNames: ["spelling-only"]),
-                fromStationIndices: [], toStationIndices: [],
-                stations: Stations.Index([]),
-                train: .init(
-                    company: "JR九州",
-                    preferredOperatorNames: ["not-a-real-operator", "JR East Package", "op:jp:1"],
-                    operatorID: "op:jp:1", region: "jp"),
-                country: "jp")
-            #expect(hints.preferredOperators.contains("JR East Package"))
-            #expect(hints.preferredOperators.contains("東日本旅客鉄道"))
-            #expect(!hints.preferredOperators.contains("not-a-real-operator"))
-            #expect(!hints.preferredOperators.contains("spelling-only"))
-            #expect(!hints.preferredOperators.contains("九州旅客鉄道"))
-            #expect(!hints.requiredOperators.contains("spelling-only"))
-            #expect(!hints.explicitRequiredOperators.contains("spelling-only"))
-        }
+        let names = SolverRegistryInput.packageOperatorNames(
+            operatorIDs: ["op:jp:1"], storedNames: ["spelling-only", "not-a-real-operator", "JR East Package"],
+            identity: identity())
+        #expect(names.contains("JR East Package"))
+        #expect(names.contains("東日本旅客鉄道"))
+        #expect(!names.contains("九州旅客鉄道"))
+        #expect(!names.contains("spelling-only"))
+        #expect(!names.contains("not-a-real-operator"))
     }
 
     @Test func homonymNamesAreNotTheSameStop() {
-        let named = RouteSection(from: "A", to: "東京", toN02StationCode: "111111")
-        let other = RouteSection(from: "東京", to: "B", fromN02StationCode: "222222")
-        #expect(!RouteSolver.routeSectionBoundarySharesExplicitStop(named, other))
-        #expect(RouteSolver.routeSectionBoundarySharesExplicitStop(
-            RouteSection(from: "A", to: "東京", toN02StationCode: "111111"),
-            RouteSection(from: "別", to: "B", fromN02StationCode: "111111")))
-        #expect(RouteSolver.routeSectionBoundarySharesExplicitStop(
-            RouteSection(toStationID: "st:jp:1"),
-            RouteSection(fromStationID: "st:jp:1")))
-        #expect(!RouteSolver.routeSectionBoundarySharesExplicitStop(
-            RouteSection(to: "東京", toStationID: "st:jp:1"),
-            RouteSection(from: "東京")))
-
         let homonym = stop("東京", code: "222222", stationID: "st:jp:2")
         #expect(!SolverRegistryInput.markerAgrees(declared: "東京", stop: homonym, region: "jp"))
         #expect(SolverRegistryInput.markerAgrees(declared: nil, stop: homonym, region: "jp"))
@@ -263,12 +180,8 @@ struct RegistrySolverInputTests {
         #expect(SolverRegistryInput.markerAgrees(declared: "222222", stop: homonym, region: "jp"))
 
         withIdentity {
-            #expect(RouteSolver.routeSectionBoundarySharesExplicitStop(
-                RouteSection(to: "東", toN02StationCode: "999999", toStationID: "st:jp:1"),
-                RouteSection(from: "西", fromN02StationCode: "888888", fromStationID: "st:jp:4")))
-            #expect(!RouteSolver.routeSectionBoundarySharesExplicitStop(
-                RouteSection(to: "東京", toStationID: "st:jp:1"),
-                RouteSection(from: "東京", fromStationID: "st:jp:2")))
+            #expect(SolverRegistryInput.sameStation("st:jp:1", "st:jp:4"))
+            #expect(!SolverRegistryInput.sameStation("st:jp:1", "st:jp:2"))
             #expect(SolverRegistryInput.markerAgrees(
                 declared: "111110", stop: stop("別", stationID: "st:jp:1"), region: "jp"))
         }
@@ -336,7 +249,7 @@ struct RegistrySolverInputTests {
         }
     }
 
-    @Test func solveRequestedBeforePreloadUsesRegistryAfterItCompletes() async {
+    @Test func pendingRegistryProvidesOwnedCodesAfterPreload() async {
         let readyIdentity = identity()
         final class Gate: @unchecked Sendable { var ready = false }
         let gate = Gate()
@@ -344,20 +257,14 @@ struct RegistrySolverInputTests {
             guard region == "jp" else { return .unavailable }
             return gate.ready ? .ready(readyIdentity) : .pending
         }) {
-            let train = RouteGraph.CacheKeyTrain(trainType: "ソニック", operatorID: "op:jp:1")
-            let sections = [RouteGraph.RouteSection(from: "大分", to: "小倉")]
-            #expect(RouteGraph.solveContext(train: train, routeSections: sections, country: "jp") == nil)
+            #expect(SolverRegistryInput.installedIdentity(region: "jp") == nil)
             let pending = Task {
-                await RouteGraph.solveContextAwaitingRegistry(
-                    train: train, routeSections: sections, country: "jp")
+                await RegistryIdentityLookup.waitUntilSettled(region: "jp")
+                return SolverRegistryInput.installedIdentity(region: "jp")?.codes(of: "st:jp:1")
             }
             gate.ready = true
             RegistryIdentityLookup.notifySettled(region: "jp")
-            let key = await pending.value?.cacheKey ?? ""
-            #expect(key.hasPrefix("solver:28|"))
-            #expect(key.contains("JR East Package"))
-            #expect(key.contains("日豊線"))
-            #expect(!key.contains("九州旅客鉄道"))
+            #expect(await pending.value == ["111111", "111110"])
         }
     }
 }

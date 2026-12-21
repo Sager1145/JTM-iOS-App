@@ -7,37 +7,13 @@ private nonisolated func selectWithoutMotion(_ transaction: inout Transaction) {
     transaction.disablesAnimations = true
 }
 
-/// TabView keeps each page resident. On glass systems the selection lens
-/// magnifies and lifts the icons even when the transaction has no animation.
+/// Keep the native tab host mounted as the trip overlay covers its controls.
 struct WorkspaceTabs: View {
     @Binding var selection: WorkspaceTab
     let page: (WorkspaceTab) -> WorkspacePage
     @Environment(AppLocalization.self) private var localization
 
-    var body: some View {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        if #available(iOS 26.0, *) {
-            GeometryReader { geometry in
-                // Keep the page's scroll reservation independent of the glass
-                // capsule. Match its bottom gap to the panel's side insets.
-                let bottom = geometry.safeAreaInsets.bottom
-                modernTabs
-                    .environment(\.fixedWorkspaceTabs, true)
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        FixedWorkspaceTabs(selection: $selection, titles: WorkspaceTab.allCases.map(title))
-                            .offset(y: max(0, bottom - RailSpacing.screenInset))
-                    }
-            }
-            // Measure the whole sheet. The nested TabView has already lost
-            // the fixed bar's safe-area reservation at the half stop.
-            .modifier(SystemSheetTabSurface())
-        } else {
-            systemTabs
-        }
-        #else
-        systemTabs
-        #endif
-    }
+    var body: some View { systemTabs }
 
     @ViewBuilder private var systemTabs: some View {
         if #available(iOS 18.0, *) {
@@ -52,12 +28,7 @@ struct WorkspaceTabs: View {
         TabView(selection: ($selection).railTraced("TabView")) {
             ForEach(WorkspaceTab.destinations) { tab in
                 Tab(title(tab), systemImage: tab.systemImage, value: tab) {
-                    #if os(iOS) && !targetEnvironment(macCatalyst)
-                    if #available(iOS 26.0, *) { page(tab).toolbar(.hidden, for: .tabBar) }
-                    else { page(tab) }
-                    #else
                     page(tab)
-                    #endif
                 }
             }
             // The separate, prominent search-role button, used as Add trip:
@@ -99,170 +70,61 @@ struct WorkspaceTabs: View {
     }
 }
 
-#if os(iOS) && !targetEnvironment(macCatalyst)
-extension EnvironmentValues {
-    @Entry var fixedWorkspaceTabs = false
-}
+#if DEBUG && os(iOS) && !targetEnvironment(macCatalyst)
+/// Every resident page can observe the same UITabBar. Sample it just once
+/// per cover interval, without installing a replacement bar or extra view.
+@MainActor
+final class TripBarProbe: NSObject {
+    private static let monitored = ProcessInfo.processInfo.arguments.contains("-probeTripBar")
+    private static var active: [ObjectIdentifier: TripBarProbe] = [:]
+    private weak var bar: UITabBar?
+    private var link: CADisplayLink?
+    private var initial = CGRect.zero
+    private var drift: CGFloat = 0
+    private var samples = 0
+    private var interrupted = false
 
-@available(iOS 26.0, *)
-private struct FixedWorkspaceTabs: View {
-    @Binding var selection: WorkspaceTab
-    let titles: [String]
-    @Environment(\.railTabsCovered) private var covered
-
-    var body: some View {
-        // The card mask covers the stationary bar. Never detach the glass
-        // or its UIKit children when only input ownership changes.
-        TabButtons(selection: $selection, titles: titles, covered: covered)
-            .padding(4)
-            .glassEffect(.regular, in: .capsule)
-            .allowsHitTesting(!covered)
-            .accessibilityHidden(covered)
-            .frame(maxWidth: 540)
-            .frame(height: BottomChromeMetrics.fixedTabHeight)
-            .padding(.horizontal, RailSpacing.screenInset)
+    static func sampleCoverage(_ covered: Bool, on bar: UITabBar?) {
+        guard monitored, let bar else { return }
+        let id = ObjectIdentifier(bar)
+        if covered {
+            guard active[id] == nil, let window = bar.window else { return }
+            let probe = TripBarProbe()
+            active[id] = probe
+            probe.bar = bar
+            probe.initial = bar.convert(bar.bounds, to: window)
+            bar.accessibilityValue = nil
+            let link = CADisplayLink(target: probe, selector: #selector(TripBarProbe.sampleFrame))
+            probe.link = link
+            link.add(to: .main, forMode: .common)
+        } else {
+            active[id]?.finish()
+        }
     }
 
-    private struct TabButtons: UIViewRepresentable {
-        @Binding var selection: WorkspaceTab
-        let titles: [String]
-        let covered: Bool
+    private func finish() {
+        link?.invalidate()
+        link = nil
+        Self.active = Self.active.filter { $0.value !== self }
+        bar?.accessibilityValue = "frames=\(samples) driftPixels=\(Int(ceil(drift))) hidden=\(interrupted)"
+    }
 
-        // Keep the tab-bar accessibility container and fixed button geometry.
-        final class Bar: UITabBar {
-            let stack = UIStackView()
-            var selectedTab: WorkspaceTab?
-            var labels: [String] = []
-            #if DEBUG
-            private var probe: CADisplayLink?
-            private var initial = CGRect.zero
-            private var drift: CGFloat = 0
-            private var samples = 0
-            private var interrupted = false
-            private let monitored = ProcessInfo.processInfo.arguments.contains("-probeTripBar")
-
-            func sampleCoverage(_ covered: Bool) {
-                guard monitored, covered != (probe != nil), let window else { return }
-                if covered {
-                    initial = convert(bounds, to: window)
-                    samples = 0
-                    drift = 0
-                    interrupted = false
-                    let link = CADisplayLink(target: self, selector: #selector(sampleFrame))
-                    link.add(to: .main, forMode: .common)
-                    probe = link
-                } else {
-                    probe?.invalidate()
-                    probe = nil
-                    accessibilityValue = "frames=\(samples) driftPixels=\(Int(ceil(drift))) hidden=\(interrupted)"
-                }
-            }
-
-            @objc private func sampleFrame() {
-                guard let window else {
-                    probe?.invalidate()
-                    probe = nil
-                    return
-                }
-                samples += 1
-                let visible = layer.presentation() ?? layer
-                let root = window.layer.presentation() ?? window.layer
-                let rect = visible.convert(visible.bounds, to: root)
-                drift = max(drift, window.screen.scale * max(abs(rect.minX - initial.minX),
-                    abs(rect.maxX - initial.maxX), abs(rect.minY - initial.minY), abs(rect.maxY - initial.maxY)))
-                var ancestor: CALayer? = visible
-                while let item = ancestor {
-                    if item.isHidden || item.opacity < 0.99 { interrupted = true }
-                    ancestor = item.superlayer
-                }
-            }
-            #endif
-            override func layoutSubviews() {
-                super.layoutSubviews()
-                stack.frame = bounds
-            }
+    @objc private func sampleFrame() {
+        guard let bar, let window = bar.window else {
+            interrupted = true
+            finish()
+            return
         }
-
-        // Keep the glass and its UIKit contents mounted underneath the
-        // expanding card. Only event routing changes while covered.
-        final class BarHost: UIView {
-            let bar = Bar()
-            override func layoutSubviews() {
-                super.layoutSubviews()
-                bar.frame = bounds
-            }
-        }
-
-        func makeUIView(context: Context) -> BarHost {
-            let host = BarHost()
-            let bar = host.bar
-            host.addSubview(bar)
-            let appearance = UITabBarAppearance()
-            appearance.configureWithTransparentBackground()
-            bar.standardAppearance = appearance
-            bar.scrollEdgeAppearance = appearance
-            let stack = bar.stack
-            bar.addSubview(stack)
-            stack.distribution = .fillEqually
-            for tab in WorkspaceTab.allCases {
-                let button = UIButton(type: .custom)
-                button.addAction(UIAction { _ in
-                    #if DEBUG
-                    RailTrace.record("UIAction", tab.rawValue)
-                    #endif
-                    selection = tab
-                }, for: .touchUpInside)
-                stack.addArrangedSubview(button)
-            }
-            return host
-        }
-
-        func sizeThatFits(_ proposal: ProposedViewSize, uiView: BarHost, context: Context) -> CGSize? {
-            guard let width = proposal.width, let height = proposal.height else { return nil }
-            return CGSize(width: width, height: height)
-        }
-
-        func updateUIView(_ host: BarHost, context: Context) {
-            let bar = host.bar
-            #if DEBUG
-            bar.sampleCoverage(covered)
-            #endif
-            host.isUserInteractionEnabled = !covered
-            host.accessibilityElementsHidden = covered
-            bar.isUserInteractionEnabled = !covered
-            bar.accessibilityElementsHidden = covered
-            bar.stack.accessibilityElementsHidden = covered
-            for button in bar.stack.arrangedSubviews {
-                button.isUserInteractionEnabled = !covered
-                button.isAccessibilityElement = !covered
-                button.accessibilityElementsHidden = covered
-            }
-            guard bar.selectedTab != selection || bar.labels != titles else { return }
-            bar.selectedTab = selection
-            bar.labels = titles
-            let stack = bar.stack
-            UIView.performWithoutAnimation {
-                for (index, tab) in WorkspaceTab.allCases.enumerated() {
-                    guard let button = stack.arrangedSubviews[index] as? UIButton else { continue }
-                    let active = selection == tab
-                    var style = UIButton.Configuration.plain()
-                    style.title = titles[index]
-                    style.titleLineBreakMode = .byTruncatingTail
-                    style.titleTextAttributesTransformer = .init { attributes in
-                        var result = attributes
-                        result.font = AppTypographyPolicy.preferredFont(forTextStyle: .caption2)
-                        return result
-                    }
-                    style.image = UIImage(systemName: tab.systemImage, withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3))
-                    style.imagePlacement = .top
-                    style.contentInsets = .zero
-                    style.baseForegroundColor = active ? .tintColor : .label
-                    style.background.backgroundColor = active ? .tertiarySystemFill : .clear
-                    style.cornerStyle = .capsule
-                    button.configuration = style
-                    button.accessibilityTraits = active ? [.button, .selected] : .button
-                }
-            }
+        samples += 1
+        let visible = bar.layer.presentation() ?? bar.layer
+        let root = window.layer.presentation() ?? window.layer
+        let rect = visible.convert(visible.bounds, to: root)
+        drift = max(drift, window.screen.scale * max(abs(rect.minX - initial.minX),
+            abs(rect.maxX - initial.maxX), abs(rect.minY - initial.minY), abs(rect.maxY - initial.maxY)))
+        var ancestor: CALayer? = visible
+        while let item = ancestor {
+            if item.isHidden || item.opacity < 0.99 { interrupted = true }
+            ancestor = item.superlayer
         }
     }
 }

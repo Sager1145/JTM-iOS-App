@@ -162,19 +162,19 @@
       "js_route_solver_cache_version" : "28"
     },
     "format" : "jtm-artifact-provenance/1",
-    "generator" : "ios/RailKit/Tests/RailCoreTests/History/RailHistoryPackageTests.swift",
+    "generator" : "ios/tools/replay-history-registry.sh",
     "history_revisions" : {
       "jp" : "2026-10-11.3"
     },
     "inputs" : {
-      "app/data/physical-rail-junctions.json" : "2d8067494e9cf547c86adca0deb9818ae6b8ef0f6e13581567942c8a7e2250e4",
+      "app/data/physical-rail-junctions.json" : "56edc4ae71673c102bc18704403ffac848dea5d4a35d129d15592c7876ed876c",
       "app/data/rail-history.json" : "e2b1ed264b293e196a20bc7b43b8b3492bb9eb24ab9a29bb86d7a2ba6af1b672",
       "app/data/rail-sections.json" : "88bb7fa1fb4c90c5618bce0349fa97cb54a3eba7f2a641108f24d064adde659b",
       "app/data/registry-bundle/jp.json" : "5872ca343cd1beb3521443c124ece41952cc271608db3b4073769ac49a22754c",
       "app/data/stations.json" : "42ee2b75cde8449a881bfe699768d01da9fe5a12388556736d78c032e179a97f",
-      "port-fixtures/historical-routes.json" : "a935c5e8adea26e25af85fa57543a8a93ac020227f0e346b52bb7d27820c169f"
+      "port-fixtures/historical-routes.json" : "d1a8972543f446b325ee2a693e690ad2c63467a130e520d0c5faa00123cd1ca2"
     },
-    "regenerate" : "JTM_REGENERATE_HISTORY_REGISTRY_DIFFERENCES=1 swift test --package-path ios/RailKit --filter generatedBoundariesWithInstalledRegistryMatchExpectedDifferences"
+    "regenerate" : "JTM_REGENERATE_HISTORY_REGISTRY_DIFFERENCES=1 bash ios/tools/replay-history-registry.sh"
   },
   "schema" : "jtm-history-registry-differences/1"
 }

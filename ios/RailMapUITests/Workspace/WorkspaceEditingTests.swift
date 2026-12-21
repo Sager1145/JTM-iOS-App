@@ -8,7 +8,7 @@ final class WorkspaceEditingTests: XCTestCase {
         try await super.setUp()
         continueAfterFailure = false
         await MainActor.run {
-            XCUIDevice.shared.orientation = .portrait
+            UITestLaunchSupport.orientDevice(.portrait)
         }
     }
 
@@ -37,7 +37,7 @@ final class WorkspaceEditingTests: XCTestCase {
         // Open the known saved fixture through its native row so this isolated
         // test starts with a confirmed record identity.
         let fixtureID = "journey_4CB9E326EEC18D85989CEF90ACF970A1"
-        let originalNumber = "こだま918号（Kodama 918）（918A）"
+        let originalNumber = "こだま918号（918A）"
         let app = XCUIApplication()
         app.uiTestLaunch[.storageId] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
@@ -58,7 +58,15 @@ final class WorkspaceEditingTests: XCTestCase {
         XCTAssertTrue(edit.isHittable)
         edit.tap()
         let number = app.textFields["newTripNumber"]
-        XCTAssertTrue(number.waitForExistence(timeout: 8))
+        func revealNumber() {
+            // The native Form mounts the service rows only after scrolling past
+            // the date and station editors. Repeat on each new presentation.
+            XCTAssertTrue(app.collectionViews["newTripForm"].waitForExistence(timeout: 10))
+            XCTAssertTrue(EditorUITestSupport.reveal(number, in: app, maxDrags: 16,
+                                                     unmountedRowIsAbove: false), app.debugDescription)
+            XCTAssertTrue(number.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+        revealNumber()
         XCTAssertEqual(number.value as? String, originalNumber)
         EditorUITestSupport.tap(number, in: app)
         number.typeText("X\n")
@@ -102,8 +110,9 @@ final class WorkspaceEditingTests: XCTestCase {
         }
         let detailScroll = app.scrollViews.element(boundBy: detailScrollIndex)
         XCTAssertTrue(detailScroll.waitForExistence(timeout: 5))
-        let more = detailScroll.buttons["More journey actions"].firstMatch
+        let more = detailScroll.buttons["journeyMoreActions"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 5))
+        XCTAssertEqual(more.label, "More journey actions")
         // More shares the native action row with Edit. Require the actual
         // foreground ScrollView to contain its complete tappable bounds.
         var scrollTowardStart = false
@@ -126,7 +135,8 @@ final class WorkspaceEditingTests: XCTestCase {
         XCTAssertTrue(more.isHittable)
         XCTAssertTrue(detailScroll.frame.intersection(app.frame).contains(more.frame), app.debugDescription)
         more.tap()
-        let hide = app.buttons["Hide from map"]
+        let hide = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "journeySecondary-hide", "Hide from map")).firstMatch
         attachDiagnostics(app, named: "Detail More menu before visibility action")
         XCTAssertTrue(hide.waitForExistence(timeout: 5))
         XCTAssertTrue(hide.isHittable)
@@ -134,9 +144,21 @@ final class WorkspaceEditingTests: XCTestCase {
         XCTAssertTrue(selected.waitForExistence(timeout: 8))
         XCTAssertTrue(edit.isHittable)
         edit.tap()
-        XCTAssertTrue(number.waitForExistence(timeout: 8))
+        revealNumber()
         XCTAssertEqual(number.value as? String, edited,
                        "A detail action must edit the current record, not the original sheet snapshot.")
+        let visible = app.switches["rideEditorVisible"]
+        XCTAssertTrue(EditorUITestSupport.reveal(visible, in: app, maxDrags: 16, unmountedRowIsAbove: false))
+        XCTAssertEqual(visible.value as? String, "0", "Hide from map must update the saved record.")
+        // The fixture stores the English display name separately from the number.
+        let details = app.buttons["newTripMoreDetails"]
+        XCTAssertTrue(EditorUITestSupport.reveal(details, in: app, maxDrags: 16, unmountedRowIsAbove: false))
+        details.tap()
+        let name = app.descendants(matching: .any)["rideEditorNumberEn"].firstMatch
+        XCTAssertTrue(EditorUITestSupport.reveal(name, in: app, unmountedRowIsAbove: false))
+        let english = name.elementType == .textField ? name : name.textFields.firstMatch
+        XCTAssertTrue(english.waitForExistence(timeout: 5))
+        XCTAssertEqual(english.value as? String, "Kodama 918")
     }
 
     func testTruncatedImportShowsReasonWithoutScrolling() {
@@ -486,6 +508,22 @@ enum EditorUITestSupport {
         _ element: XCUIElement, in app: XCUIApplication,
         maxDrags: Int = 8, unmountedRowIsAbove: Bool? = nil, minimumVisibleY: CGFloat? = nil
     ) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        // An off-screen display can have negative coordinates and a
+        // partially clipped control can still report isHittable.
+        let form = app.descendants(matching: .any)["newTripForm"].firstMatch
+        guard form.waitForExistence(timeout: 2) else { return false }
+        for attempt in 0...maxDrags {
+            let viewport = frameBelowHeader(form.frame, minimumVisibleY: minimumVisibleY)
+            guard isUsable(viewport) else { return false }
+            if element.exists && element.isHittable && viewport.contains(element.frame) { return true }
+            guard attempt < maxDrags else { break }
+            let above = element.exists ? element.frame.midY < viewport.midY
+                : unmountedRowIsAbove ?? (attempt >= maxDrags / 2)
+            form.scroll(byDeltaX: 0, deltaY: above ? 240 : -240)
+        }
+        return false
+        #else
         if element.exists, element.isHittable, isUsable(element.frame),
            app.frame.contains(element.frame),
            minimumVisibleY.map({ element.frame.minY >= $0 }) ?? true { return true }
@@ -520,6 +558,7 @@ enum EditorUITestSupport {
                     CGVector(dx: end.x - appFrame.minX, dy: end.y - appFrame.minY)))
         }
         return element.waitForExistence(timeout: 5)
+        #endif
     }
 
     /// Seed named endpoints through the real route picker before advancing

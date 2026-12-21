@@ -40,7 +40,6 @@ struct DevToolsRootView: View {
                 DevToolsBall(controller: controller)
             }
         }
-        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -85,7 +84,7 @@ private struct DevToolsPanel: View {
                         controller.page = page
                     } label: {
                         Text(page.rawValue).frame(maxWidth: .infinity, minHeight: 32)
-                            .background(.white.opacity(controller.page == page ? 0.22 : 0.06),
+                            .background(controller.page == page ? RailPalette.selection : RailPalette.control,
                                         in: RoundedRectangle(cornerRadius: 6))
                             .contentShape(Rectangle())
                     }
@@ -112,9 +111,7 @@ private struct DevToolsPanel: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(12)
-        .foregroundStyle(.white)
-        .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.15)))
+        .railGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .font(.caption)
     }
 }
@@ -297,7 +294,7 @@ struct TriggersPage: View {
             Label(title, systemImage: symbol)
                 .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                 .padding(.horizontal, 8)
-                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                .background(RailPalette.control, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
     }
@@ -358,7 +355,7 @@ struct StatePage: View {
                     }
                 }
             }
-            Divider().overlay(.white.opacity(0.3))
+            Divider()
             VStack(alignment: .leading, spacing: 3) {
                 Button("Measure cache sizes") {
                     RailTrace.mark("Button")
@@ -534,7 +531,7 @@ private struct LogsPage: View {
                     ForEach(shown) { line in
                         Text("\(line.date.formatted(date: .omitted, time: .standard)) [\(line.category)] \(line.message)")
                             .font(.caption2.monospaced())
-                            .foregroundStyle(line.level == "error" || line.level == "fault" ? Color.orange : Color.white)
+                            .foregroundStyle(line.level == "error" || line.level == "fault" ? Color.orange : Color.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }

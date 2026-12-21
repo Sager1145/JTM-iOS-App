@@ -26,7 +26,12 @@ struct TripNoteSolverInputTests {
         let plain = Self.train(notes: nil)
         let annotated = Self.train(notes: [note])
         #expect(plain != annotated)
-        #expect(RiddenRouteStore.solverInput(annotated) == plain)
-        #expect(RiddenRouteStore.solverInput(plain) == plain)
+        let original = RiddenRouteStore.PackInput(train: plain, country: "jp")
+        let edited = RiddenRouteStore.PackInput(train: annotated, country: "jp")
+        #expect(original.fingerprint == edited.fingerprint)
+        #expect(edited.train == annotated)
+        var rerouted = annotated
+        rerouted.stops[1].name = "C"
+        #expect(RiddenRouteStore.PackInput(train: rerouted, country: "jp").fingerprint != original.fingerprint)
     }
 }

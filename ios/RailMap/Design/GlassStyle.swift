@@ -11,8 +11,8 @@ enum RailPalette {
     static let panel = Color(uiColor: .quaternarySystemFill)
 }
 
-/// Native presentations own their glass. Custom floating surfaces use the
-/// same regular material family, with one backdrop per container.
+/// Each menu has a single native backdrop. Child pages reveal it through
+/// their scroll views and use semantic fills for grouped content.
 extension View {
 
     /// A floating surface — a control capsule, a panel.
@@ -36,7 +36,12 @@ extension View {
     }
 
     func railMenuPresentationBackground() -> some View {
-        modifier(RailPresentationSurface())
+        // A large sheet or Catalyst window may otherwise turn opaque.
+        // The presentation owns clipping, sizing and the system corner radius.
+        scrollContentBackground(.hidden)
+            .presentationBackground {
+                Color.clear.railGlass(in: Rectangle())
+            }
     }
 
     /// A single sheet or dock surface extends behind the title and content.
@@ -110,26 +115,24 @@ extension View {
     }
 }
 
-private struct RailPresentationSurface: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+/// SwiftUI's grouped rows have their own opaque fill even when the
+/// scroll view is clear. Apply one semantic tint to the rows themselves.
+/// Native sections, separators, controls and swipe actions stay intact.
+struct RailMenuForm<Rows: View>: View {
+    @ViewBuilder let rows: Rows
 
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            content.presentationBackground(Color(uiColor: .systemBackground))
-        } else if #available(iOS 26.0, *) {
-            #if targetEnvironment(macCatalyst)
-            // Catalyst form sheets use an opaque window by default. Give the
-            // whole presentation a single native surface, including the bar.
-            content.presentationBackground {
-                Color.clear.glassEffect(.regular, in: Rectangle())
-            }
-            #else
-            content
-            #endif
-        } else {
-            content.presentationBackground(.regularMaterial)
-        }
+    var body: some View {
+        Form { rows.listRowBackground(RailPalette.panel) }
+            .scrollContentBackground(.hidden)
+    }
+}
+
+struct RailMenuList<Rows: View>: View {
+    @ViewBuilder let rows: Rows
+
+    var body: some View {
+        List { rows.listRowBackground(RailPalette.panel) }
+            .scrollContentBackground(.hidden)
     }
 }
 

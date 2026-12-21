@@ -92,5 +92,6 @@ final class DraftStopAnnotationView: MKAnnotationView {
         centerOffset = CGPoint(x: 0, y: -size.height / 2 - CGFloat(item.stackPosition) * (size.height + 4))
         isAccessibilityElement = true
         accessibilityLabel = bubble.text
+        accessibilityIdentifier = "draftPin-\(item.stopType)-\(item.index)"
     }
 }

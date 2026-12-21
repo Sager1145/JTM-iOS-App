@@ -128,7 +128,7 @@ struct EditorCarNumbersView: View, JourneyEditorLabelling {
     @Bindable var model: TripDraftModel
 
     var body: some View {
-        Form {
+        RailMenuForm {
             Section {
                 ForEach(model.carSequences, id: \.self) { sequence in
                     EditorCompactRow(title: text("carRow", fallback: "Car {n}", ["n": .string(String(sequence))])) {

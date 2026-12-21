@@ -22,7 +22,7 @@ final class ConsoleSweepTests: XCTestCase {
         // the walk, or the first flake hides every screen after it.
         continueAfterFailure = true
         await MainActor.run {
-            XCUIDevice.shared.orientation = .portrait
+            UITestLaunchSupport.orientDevice(.portrait)
         }
     }
 

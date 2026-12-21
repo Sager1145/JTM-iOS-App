@@ -71,7 +71,7 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
             if showsInsertions, model.origin != nil, model.destination != nil, model.timetableTrain == nil, !model.showsRecordRoute {
                 if model.vias.count > 1 {
                     NavigationLink {
-                        List {
+                        RailMenuList {
                             if model.stationFillMessage == "invalidOrder" {
                                 Text(localization.text("ios.newTrip.invalidOrder"))
                             }
@@ -115,6 +115,37 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
         return catalog.line(id: id, regionCode: model.region.code) ?? selected
     }
 
+    @ViewBuilder private var recordedStationInsertion: some View {
+        let stops = model.draft.stops
+        let label = Label(localization.text("ios.newTrip.addStation"), systemImage: "plus.circle")
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
+            .contentShape(.rect)
+        Group {
+            if stops.count == 2 {
+                Button {
+                    RailTrace.mark("Button")
+                    model.stationEdit = .insert(1)
+                } label: { label }
+            } else {
+                Menu {
+                    ForEach(stops.indices.dropLast(), id: \.self) { index in
+                        let from = stops[index]
+                        let to = stops[index + 1]
+                        let start = localization.stationName(from.name, code: from.n02StationCode, region: model.region)
+                        let end = localization.stationName(to.name, code: to.n02StationCode, region: model.region)
+                        Button("\(index + 1). \(start) → \(end)") {
+                            RailTrace.mark("Button")
+                            model.stationEdit = .insert(index + 1)
+                        }
+                    }
+                } label: { label }
+            }
+        }
+        .jtmBorderlessAction()
+        .accessibilityIdentifier("rideEditorAddStation")
+    }
+
     /// From and To one above the other, with Swap drawn between them at the
     /// trailing edge, so it always sits next to the two stations it swaps.
     private var endpoints: some View {
@@ -126,14 +157,15 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
                 line: endpointLine(departure: true),
                 source: model.filledBy[.origin],
                 identifier: "newTripOrigin") { model.picking = .origin }
-            if showsInsertions, model.origin != nil, model.destination != nil, !model.showsRecordRoute, model.timetableTrain == nil {
+            if showsInsertions, model.showsRecordRoute, model.draft.stops.count >= 2 {
+                recordedStationInsertion
+            } else if showsInsertions, model.origin != nil, model.destination != nil, !model.showsRecordRoute, model.timetableTrain == nil {
                 InsertStationButton(model: model, after: 0, recorded: false)
             }
-            if showsInsertions {
-                ForEach(Array(model.vias.enumerated()), id: \.element.id) { index, via in
-                    viaRow(via, index: index)
-                    InsertStationButton(model: model, after: index + 1, recorded: false)
-                }
+            // A map tap may have added a via before the route step opens.
+            ForEach(Array(model.vias.enumerated()), id: \.element.id) { index, via in
+                viaRow(via, index: index)
+                if showsInsertions { InsertStationButton(model: model, after: index + 1, recorded: false) }
             }
             stationButton(
                 title: text("to", fallback: "To"),
@@ -206,10 +238,10 @@ struct EditorStationsSection: View, JourneyEditorLabelling {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: RailSize.touch, alignment: .leading)
+            StationEditMenu(model: model, index: index + 1)
             Button {
                 RailTrace.mark("Button")
-                model.clearTimetable()
-                model.vias.removeAll { $0.id == via.id }
+                model.removeStation(at: index + 1)
             } label: {
                 Image(systemName: "minus.circle.fill")
                     .font(.title3)

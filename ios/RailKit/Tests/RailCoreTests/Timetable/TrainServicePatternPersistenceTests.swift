@@ -183,17 +183,10 @@ struct TrainServicePatternPersistenceTests {
         }
     }
 
-    private static func routeTemplate(_ sections: [RouteSection]) -> String {
-        RouteGraph.templateKey(sections: sections.map {
-            RouteGraph.RouteSection(
-                from: $0.from,
-                to: $0.to,
-                fromStationCode: $0.fromN02StationCode,
-                toStationCode: $0.toN02StationCode,
-                lineNames: $0.lineNames ?? [],
-                operatorNames: $0.operatorNames ?? [])
-        })
+    private static func routeTemplate(_ sections: [RouteSection]) -> [[[String]]] {
+        sections.map { [$0.lineNames ?? [], $0.operatorNames ?? []] }
     }
+
 
     private static func jpEditorCatalog() throws -> EditorCatalog {
         let packageURL = try PortFixtures.repositoryRoot().appending(path: "app/public/rail/jp-2025.json")

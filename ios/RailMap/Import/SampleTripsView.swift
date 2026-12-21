@@ -44,7 +44,7 @@ struct SampleTripsView: View {
     }
 
     var body: some View {
-        List {
+        RailMenuList {
             if let operationError {
                 Section {
                     DataErrorCard(
@@ -99,6 +99,10 @@ struct SampleTripsView: View {
                 load(sample, replacingEverything: false)
             }
             .accessibilityIdentifier("sampleAddConfirm")
+            Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) {
+                addCandidate = nil
+            }
+            .accessibilityIdentifier("sampleAddCancel")
         } message: { _ in
             Text(localization.text("data.sampleAddDetail"))
         }
@@ -115,6 +119,10 @@ struct SampleTripsView: View {
                 load(sample, replacingEverything: true)
             }
             .accessibilityIdentifier("sampleReplaceConfirm")
+            Button(localization.text("ios.cancel", fallback: "Cancel"), role: .cancel) {
+                replaceCandidate = nil
+            }
+            .accessibilityIdentifier("sampleReplaceCancel")
         } message: { sample in
             Text(
                 localization.text(sample.titleKey, fallback: sample.title)

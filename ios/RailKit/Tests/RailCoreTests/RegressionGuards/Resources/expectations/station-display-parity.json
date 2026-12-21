@@ -11,7 +11,7 @@
 
     },
     "inputs" : {
-      "port-fixtures/station-display.json" : "c1652270d1c64ab6738beb974f187ae49537a1aa0eaa716acd1af47349838a36"
+      "port-fixtures/station-display.json" : "c8c14522e0371b6e115d9c2a823cd602d5481496c1e8c37fd3485899639e61ee"
     },
     "regenerate" : "JTM_REGENERATE_EXPECTATIONS=1 swift test --package-path ios/RailKit --filter StationDisplayParityTests"
   }

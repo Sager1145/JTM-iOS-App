@@ -3,8 +3,8 @@ import XCTest
 
 /// Dragging the resident menu between its stops is a layout change of the
 /// sheet alone. The map underneath keeps its frame, its camera and its
-/// installed overlays, and the floating control rail follows the sheet edge
-/// without dropping out or jumping back.
+/// installed overlays. The rail follows a phone sheet but stays on the
+/// trailing edge beside a docked panel.
 @MainActor
 final class SheetDragStabilityUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
@@ -27,28 +27,53 @@ final class SheetDragStabilityUITests: XCTestCase {
         let compactHeader = header.frame
         attachScreenshot(app, "sheet-drag-0-compact")
 
-        // Compact → half, slowly, so the sheet follows the finger frame by frame.
+        // Ordinary iPad dock headers must ignore drags. Only Trip headers
+        // own a resize gesture there. Exercise both the drag and the toggle.
+        let toggle = app.buttons["dockPanelToggle"].firstMatch
+        let docked = toggle.exists
         drag(header, by: -(app.frame.height * 0.30), app: app)
         settle()
+        if docked {
+            XCTAssertEqual(toggle.value as? String, "compact")
+            XCTAssertEqual(header.frame.minY, compactHeader.minY, accuracy: 4)
+            toggle.tap()
+            settle()
+            XCTAssertEqual(toggle.value as? String, "medium")
+        }
         attachScreenshot(app, "sheet-drag-1-half")
         XCTAssertLessThan(header.frame.minY, compactHeader.minY - 60, "The panel did not rise.")
         XCTAssertTrue(layers.exists && layers.isHittable, "The control rail must stay above the half stop.")
         let locate = app.buttons["mapLocateToggle"].firstMatch
         XCTAssertTrue(locate.isHittable, "The lowest map control must clear the half sheet.")
-        XCTAssertLessThanOrEqual(locate.frame.maxY, header.frame.minY)
-        // The rail rides on the sheet edge: it rises by the panel's travel.
-        let rise = compactHeader.minY - header.frame.minY
-        XCTAssertEqual(compactRail.minY - layers.frame.minY, rise, accuracy: 24,
-                       "The control rail must follow the sheet edge.")
+        let halfHeader = header.frame
+        if docked {
+            XCTAssertGreaterThan(locate.frame.minX, halfHeader.maxX)
+            XCTAssertEqual(layers.frame.minY, compactRail.minY, accuracy: 2)
+        } else {
+            XCTAssertLessThanOrEqual(locate.frame.maxY, halfHeader.minY)
+            let rise = compactHeader.minY - halfHeader.minY
+            XCTAssertEqual(compactRail.minY - layers.frame.minY, rise, accuracy: 24,
+                           "The control rail must follow the sheet edge.")
+        }
         XCTAssertEqual(layers.frame.minX, compactRail.minX, accuracy: 1,
                        "The control rail must not move sideways.")
 
         // Half → full and back down to compact.
-        drag(header, by: -(app.frame.height * 0.45), app: app)
+        if docked { toggle.tap() }
+        else { drag(header, by: -(app.frame.height * 0.45), app: app) }
         settle()
         attachScreenshot(app, "sheet-drag-2-full")
-        XCTAssertFalse(layers.isHittable, "The control rail must be hidden at the full stop.")
-        drag(header, by: app.frame.height * 0.75, app: app)
+        XCTAssertLessThan(header.frame.minY, halfHeader.minY - 60)
+        if docked {
+            XCTAssertEqual(toggle.value as? String, "expanded")
+            XCTAssertTrue(layers.isHittable && locate.isHittable)
+            XCTAssertEqual(layers.frame.minX, compactRail.minX, accuracy: 1)
+            XCTAssertEqual(layers.frame.minY, compactRail.minY, accuracy: 2)
+            toggle.tap()
+        } else {
+            XCTAssertFalse(layers.isHittable, "The control rail must be hidden at the full stop.")
+            drag(header, by: app.frame.height * 0.75, app: app)
+        }
         settle()
         attachScreenshot(app, "sheet-drag-3-compact")
         XCTAssertEqual(header.frame.minY, compactHeader.minY, accuracy: 4,
@@ -56,6 +81,7 @@ final class SheetDragStabilityUITests: XCTestCase {
         XCTAssertEqual(layers.frame.minY, compactRail.minY, accuracy: 2,
                        "The control rail did not return to its compact position.")
 
+        if docked { XCTAssertEqual(toggle.value as? String, "compact") }
         let after = status.label
         XCTAssertEqual(number("rebuilds", after), number("rebuilds", before),
                        "A panel drag rebuilt the map.\nBefore: \(before)\nAfter: \(after)")

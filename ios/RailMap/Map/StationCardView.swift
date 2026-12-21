@@ -120,6 +120,12 @@ struct StationCardView: View {
     @State private var isResolvingPlace = true
     @State private var shareRequest: StationShareRequest?
     @State private var detailDetent: PresentationDetent = .medium
+    private struct LineDestination: Hashable {
+        let stationID: String
+        let lineID: String
+    }
+
+    @State private var linePath: [LineDestination] = []
     @State private var lineIsShown = false
     @State private var sheetHeight: CGFloat = 0
     @State private var sheetContentHeight: CGFloat = 0
@@ -160,10 +166,10 @@ struct StationCardView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $linePath) {
             VStack(spacing: 0) {
                 stationHeader
-                List {
+                RailMenuList {
                 Section {
                     // The other half of the hand-off the share button starts:
                     // the same station, opened here instead of sent. Apple Maps
@@ -187,23 +193,9 @@ struct StationCardView: View {
                 if !card.lines.isEmpty {
                     Section {
                         ForEach(card.lines, id: \.lineID) { row in
-                            NavigationLink {
-                                RailwayLineCardView(
-                                    row: row, region: card.region,
-                                    network: network,
-                                    onPreview: { preview in
-                                        lineIsShown = preview != nil
-                                        onLinePreview(preview)
-                                        if preview == nil {
-                                            detailDetent = .medium
-                                            pendingLineFocus = nil
-                                            controller.journeyMenuBottomObstruction = nil
-                                        }
-                                    },
-                                    onLocate: requestLineFocus)
-                            } label: {
+                            NavigationLink(value: LineDestination(stationID: card.id, lineID: row.lineID)) {
                                 StationCardLineRow(row: row)
-                            }.railTraceTap("NavigationLink")
+                            }
                             .accessibilityIdentifier("stationLine.\(row.lineID)")
                         }
                     } header: {
@@ -269,7 +261,27 @@ struct StationCardView: View {
             .navigationTitle("")
             .railInlineNavigation()
             .toolbar(.hidden, for: .navigationBar)
+            // Keep the push outside the lazy List. The station's place lookup
+            // and detent changes can both rebuild or unmount its source row.
+            .navigationDestination(for: LineDestination.self) { destination in
+                if destination.stationID == card.id,
+                   let line = card.lines.first(where: { $0.lineID == destination.lineID }) {
+                    RailwayLineCardView(
+                        row: line, region: card.region, network: network,
+                        onPreview: { preview in
+                            lineIsShown = preview != nil
+                            onLinePreview(preview)
+                            if preview == nil {
+                                detailDetent = .medium
+                                pendingLineFocus = nil
+                                controller.journeyMenuBottomObstruction = nil
+                            }
+                        },
+                        onLocate: requestLineFocus)
+                }
+            }
         }
+        .onChange(of: card.id) { _, _ in linePath.removeAll() }
         .sheet(item: $shareRequest) { request in
             ActivitySheet(items: [request.name, StationActivityItem(request: request)])
         }
@@ -328,8 +340,8 @@ struct StationCardView: View {
                 shareRequest = StationShareRequest(url: appleMapsURL, name: card.displayName)
             }
             .accessibilityIdentifier("stationCardShare")
-            RailSheetCloseButton(
-                label: Text(localization.text("ios.close", fallback: "Close")),
+            SheetCloseButton(
+                accessibilityLabel: Text(localization.text("ios.close", fallback: "Close")),
                 action: { close() })
                 .accessibilityIdentifier("stationCardClose")
         }

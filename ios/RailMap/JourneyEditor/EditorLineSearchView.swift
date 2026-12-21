@@ -123,7 +123,7 @@ struct EditorLineSearchView: View {
             } else if catalog == nil {
                 ProgressView()
             } else {
-                List {
+                RailMenuList {
                     if !snapshot.selectedLines.isEmpty || !unresolvedNames.isEmpty {
                         Section(localization.text("ios.editor.selectedLines")) {
                             ForEach(snapshot.selectedLines, id: \.id) { line in

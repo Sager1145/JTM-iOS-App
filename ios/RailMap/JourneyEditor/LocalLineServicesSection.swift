@@ -154,7 +154,7 @@ private struct LocalLineServiceBrowser: View {
     var body: some View {
         List(lines) { line in
             NavigationLink {
-                List {
+                RailMenuList {
                     LineServiceCatalogView(package: package, lineIDs: [line.lineID], catalog: catalog)
                 }
                 .navigationTitle(line.lineName)
@@ -172,6 +172,7 @@ private struct LocalLineServiceBrowser: View {
                     }
                 }
             }.railTraceTap("NavigationLink")
+            .listRowBackground(RailPalette.panel)
         }
         .navigationTitle(localization.text("ios.localFill.types"))
         .railInlineNavigation()

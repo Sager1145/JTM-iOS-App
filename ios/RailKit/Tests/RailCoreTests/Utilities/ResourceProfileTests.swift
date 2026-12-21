@@ -22,8 +22,8 @@ struct ResourceProfileTests {
     @Test("compact keeps the historical limits; larger tiers raise them")
     func limitsPerTier() {
         let compact = ResourceProfile(tier: .compact)
-        #expect(compact.regionalGraphNodeBudget == RouteGraph.regionalGraphNodeBudget)
-        #expect(compact.regionalGraphLoadNodeBudget == RouteGraph.regionalGraphLoadNodeBudget)
+        #expect(compact.regionalGraphNodeBudget == 250_000)
+        #expect(compact.regionalGraphLoadNodeBudget == 500_000)
         #expect(compact.trimsRegionalGraphsAfterEachRide)
         #expect(compact.countryCacheSlots == 1)
         #expect(compact.displayResidentByteBudget == 16 * 1024 * 1024)

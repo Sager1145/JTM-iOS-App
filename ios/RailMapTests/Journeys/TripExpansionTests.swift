@@ -16,13 +16,30 @@ import Testing
         for index in Array(0...120) + Array((0...119).reversed()) + [60, 59, 60, 61] {
             let p = CGFloat(index) / 120
             mask.animatableData = p
-            label.animatableData = p
+            label.progress = p
             let frame = mask.path(in: bounds).boundingRect
             #expect(abs(frame.minX - 16 * (1 - p)) < 0.001)
             #expect(abs(frame.minY - 324 * (1 - p)) < 0.001)
             #expect(abs(frame.width - (368 + 32 * p)) < 0.001)
             #expect(abs(frame.height - (88 + 632 * p)) < 0.001)
             #expect(abs(label.textScale - (0.75 + 0.25 * p)) < 0.0001)
+        }
+    }
+
+    @Test func dateTravelsWithClocksInBothDirections() {
+        let source = CGRect(x: 278, y: 329, width: 86, height: 16)
+        let target = CGRect(x: 74, y: 56, width: 97, height: 18)
+        for step in Array(0...120) + Array((0...119).reversed()) {
+            let t = CGFloat(step) / 120
+            for element in [TripElement.date, .title, .departure, .arrival, .origin, .destination] {
+                let flight = TripLabelFlight(element: element, source: source, sourceRatio: 0.87,
+                                             wraps: false, progress: t)
+                let offset = flight.translation(to: target)
+                let x = source.midX + (target.midX - source.midX) * t
+                let y = source.midY + (target.midY - source.midY) * t
+                #expect(abs(target.midX + offset.width - x) < 0.001)
+                #expect(abs(target.midY + offset.height - y) < 0.001)
+            }
         }
     }
 
@@ -76,6 +93,35 @@ import Testing
     }
     #endif
 
+    @Test func sameTripReopensEvenIfTimelineNeverFinishes() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let row = TripRowMeasurements()
+        row.row = CGRect(x: 12, y: 160, width: 320, height: 88)
+        func card(_ motion: TripCardMotion) -> some View {
+            ExpandingTripCard(motion: motion) {
+                Text("Loading").preference(key: TripTimelinePending.self, value: true)
+            }
+        }
+        var motion = TripCardMotion(id: "same-row", row: row)
+        let host = UIHostingController(rootView: card(motion))
+        window.rootViewController = host
+        window.isHidden = false
+        for cycle in 0..<3 {
+            for _ in 0..<100 where !motion.phase.open {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(motion.phase.open)
+            motion.close {}
+            if cycle < 2 {
+                // Reuse the mounted view before the outgoing animation finishes.
+                motion = TripCardMotion(id: "same-row", row: row)
+                host.rootView = card(motion)
+            }
+        }
+    }
+
     @Test func closingMidExpansionReturnsToLatestRowOnlyOnce() async throws {
         let row = TripRowMeasurements()
         row.row = CGRect(x: 15, y: 240, width: 360, height: 88)
@@ -119,17 +165,17 @@ import Testing
         window.rootViewController = UIHostingController(rootView: list)
         window.isHidden = false
         defer { window.isHidden = true }
-        #if os(iOS) && !targetEnvironment(macCatalyst)
         let expected: Set<TripElement> = [
             .logo, .title, .date, .origin, .destination, .departure, .arrival, .arrow, .duration
         ]
-        #else
-        let expected: Set<TripElement> = [.logo, .title]
-        #endif
-        for _ in 0..<100 where row.row.isEmpty || row.labels.count < expected.count {
+        for _ in 0..<100 where row.row.isEmpty || !expected.isSubset(of: row.labels.keys) {
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(Set(row.labels.keys) == expected)
+        let date = try #require(row.labels[.date])
+        #expect(date.maxX <= row.row.width + 0.5)
+        #expect(date.minX >= 0)
+        #expect(date.minY >= 0 && date.maxY <= row.row.height + 0.5)
         #expect(row.labels.values.allSatisfy { !$0.isEmpty })
         let motion = TripCardMotion(id: train.id, row: row)
         let card = ExpandingTripCard(motion: motion) {
@@ -140,6 +186,7 @@ import Testing
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .dynamicTypeSize(AppTypographyPolicy.supportedSizes)
+        .environment(AppLocalization())
         window.rootViewController = UIHostingController(rootView: card)
         for _ in 0..<150 where motion.phase != .expanded {
             try await Task.sleep(for: .milliseconds(20))
@@ -164,7 +211,7 @@ import Testing
 
     func start() {
         let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -191,6 +238,12 @@ import Testing
         }
         let gaps = (first..<last).map { (times[$0+1] - times[$0]) * 1000 }
         let elapsed = times[last] - times[first]
+        let ordered = gaps.sorted()
+        let median = ordered[ordered.count / 2]
+        let p95 = ordered[Int(Double(ordered.count - 1) * 0.95)]
+        print(String(format: "CARD_GAPS %@ median=%.2fms p95=%.2fms", label, median, p95))
+        #expect(gaps.allSatisfy { $0 > 0 && $0.isFinite })
+        #expect(gaps.max() ?? .infinity < 150, "Long display stall during \(label)")
         print(String(format: "CARD_FPS %@ frames=%d seconds=%.4f fps=%.2f worst=%.1fms over25ms=%d",
                      label, gaps.count, elapsed, Double(gaps.count) / elapsed, gaps.max() ?? 0,
                      gaps.filter { $0 > 25 }.count))
@@ -256,12 +309,10 @@ extension TripExpansionTests {
         try await probe.sample("idle", seconds: 1) {}
         for _ in 0..<3 {
             let motion = TripCardMotion(id: train.id, row: scenario.row)
-            #if os(iOS) && !targetEnvironment(macCatalyst)
             // A tap takes ownership of the visible row's work, even when
             // the source scrolls out of the lazy stack during the spring.
             let job = try #require(scenario.row.detail)
             #expect(motion.initialDetail === job)
-            #endif
             try await probe.sample("open", seconds: 0.42) { scenario.motion = motion }
             // Track work just after the visible spring as well: moving a
             // timeline hitch past the animation must not hide it in reports.

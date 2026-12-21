@@ -5,7 +5,7 @@ final class ThroughServiceUITests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
     }
 
     func testSectionServiceApplyPreservesDraftNotes() {
@@ -27,10 +27,15 @@ final class ThroughServiceUITests: XCTestCase {
         more.tap()
         let notes = app.textFields["rideEditorNotes"]
         sectionEnter("Keep this through-service draft note", into: notes, in: form, app: app)
+        let keyboardDone = app.buttons["newTripKeyboardDone"].firstMatch
+        if keyboardDone.exists && keyboardDone.isHittable {
+            keyboardDone.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        }
         let add = app.buttons["rideEditorAddServiceLeg"]
         XCTAssertTrue(sectionReveal(add, in: form, app: app))
-        add.tap()
-        XCTAssertTrue(app.buttons["rideEditorApplyServiceLeg"].waitForExistence(timeout: 8))
+        XCTAssertTrue(add.isEnabled)
+        openSection(add, in: app)
 
         let sectionForm = foregroundSectionForm(in: app)
         // These two fields use their fixed English labels; the section number
@@ -41,7 +46,7 @@ final class ThroughServiceUITests: XCTestCase {
         sectionEnter("UI test through line", into: lines, in: sectionForm, app: app)
         sectionEnter("UI test operator", into: operators, in: sectionForm, app: app)
         sectionEnter("9876M", into: number, in: sectionForm, app: app)
-        app.buttons["rideEditorApplyServiceLeg"].tap()
+        applySection(in: app)
         XCTAssertTrue(app.buttons["rideEditorAddServiceLeg"].waitForExistence(timeout: 8))
 
         let summary = app.buttons.matching(NSPredicate(
@@ -56,15 +61,19 @@ final class ThroughServiceUITests: XCTestCase {
         // Reopening the recorded section verifies Apply updated the draft,
         // rather than merely leaving text in the dismissed section editor.
         XCTAssertTrue(sectionReveal(summary, in: form, app: app))
-        summary.tap()
-        XCTAssertTrue(app.buttons["rideEditorApplyServiceLeg"].waitForExistence(timeout: 8))
-        XCTAssertTrue(sectionReveal(number, in: sectionForm, app: app))
-        XCTAssertEqual(number.value as? String, "9876M")
-        XCTAssertTrue(sectionReveal(lines, in: sectionForm, app: app))
-        XCTAssertEqual(lines.value as? String, "UI test through line")
-        XCTAssertTrue(sectionReveal(operators, in: sectionForm, app: app))
-        XCTAssertEqual(operators.value as? String, "UI test operator")
-        app.buttons["rideEditorApplyServiceLeg"].tap()
+        openSection(summary, in: app)
+        // Reopening pushes a new form. Its index in the AX tree can change.
+        let reopened = foregroundSectionForm(in: app)
+        let savedNumber = sectionInput(identifier: "rideEditorSectionNumber", in: reopened, app: app)
+        let savedLines = sectionInput(label: "Line names", in: reopened, app: app)
+        let savedOperators = sectionInput(label: "Operator names", in: reopened, app: app)
+        XCTAssertTrue(sectionReveal(savedNumber, in: reopened, app: app))
+        XCTAssertEqual(savedNumber.value as? String, "9876M")
+        XCTAssertTrue(sectionReveal(savedLines, in: reopened, app: app))
+        XCTAssertEqual(savedLines.value as? String, "UI test through line")
+        XCTAssertTrue(sectionReveal(savedOperators, in: reopened, app: app))
+        XCTAssertEqual(savedOperators.value as? String, "UI test operator")
+        applySection(in: app)
         XCTAssertTrue(sectionReveal(notes, in: form, app: app))
         XCTAssertEqual(notes.value as? String, "Keep this through-service draft note")
         let finalScreen = XCTAttachment(screenshot: app.screenshot())
@@ -108,6 +117,11 @@ final class ThroughServiceUITests: XCTestCase {
             return
         }
         XCTAssertTrue(queryForm.waitForExistence(timeout: 8))
+        // Fill Details seeds the picker from the departure day, even when the
+        // saved record has no date. Exercise the missing-date state explicitly.
+        let date = app.textFields["trainResearchDate"]
+        enter("", into: date, in: queryForm, app: app)
+        XCTAssertTrue(["", date.placeholderValue ?? ""].contains(date.value as? String ?? ""))
         let required = app.staticTexts[
             "Enter a train name, number or route and an operating date."]
         XCTAssertTrue(reveal(required, in: queryForm, app: app))
@@ -121,7 +135,6 @@ final class ThroughServiceUITests: XCTestCase {
         XCTAssertTrue(signIn.isEnabled)
         assertCannotRunWithoutAccount(in: app)
 
-        let date = app.textFields["trainResearchDate"]
         enter("2026-09-27", into: date, in: queryForm, app: app)
         XCTAssertEqual(date.value as? String, "2026-09-27")
         XCTAssertTrue(required.waitForNonExistence(timeout: 5))
@@ -198,7 +211,7 @@ final class ThroughServiceUITests: XCTestCase {
         if !existing.isEmpty && existing != placeholder {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
         }
-        field.typeText(value)
+        if !value.isEmpty { field.typeText(value) }
     }
 
     private func reveal(_ element: XCUIElement, in form: XCUIElement,
@@ -222,14 +235,38 @@ final class ThroughServiceUITests: XCTestCase {
                 upward = attempt < 10
             }
             let distance = bounds.height * 0.4
-            let start = CGPoint(x: bounds.midX, y: bounds.midY + (upward ? distance / 2 : -distance / 2))
-            let end = CGPoint(x: bounds.midX, y: bounds.midY + (upward ? -distance / 2 : distance / 2))
+            // Keep vertical drags outside the inline calendar and text fields.
+            let gutter = bounds.minX + 8
+            let start = CGPoint(x: gutter, y: bounds.midY + (upward ? distance / 2 : -distance / 2))
+            let end = CGPoint(x: gutter, y: bounds.midY + (upward ? -distance / 2 : distance / 2))
             let origin = app.coordinate(withNormalizedOffset: .zero)
             origin.withOffset(CGVector(dx: start.x - app.frame.minX, dy: start.y - app.frame.minY))
                 .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(
                     dx: end.x - app.frame.minX, dy: end.y - app.frame.minY)))
         }
         return false
+    }
+
+    private func openSection(_ button: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        #if targetEnvironment(macCatalyst)
+        button.click()
+        #else
+        button.tap()
+        #endif
+        XCTAssertTrue(app.buttons["rideEditorApplyServiceLeg"].waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    private func applySection(in app: XCUIApplication) {
+        let apply = app.buttons["rideEditorApplyServiceLeg"]
+        XCTAssertTrue(apply.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        #if targetEnvironment(macCatalyst)
+        apply.click()
+        #else
+        apply.tap()
+        #endif
+        XCTAssertTrue(apply.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.collectionViews["newTripForm"].waitForExistence(timeout: 8))
     }
 
     private func foregroundSectionForm(in app: XCUIApplication) -> XCUIElement {
@@ -254,6 +291,8 @@ final class ThroughServiceUITests: XCTestCase {
         let name = label ?? identifier ?? "section input"
         let predicate = label.map { NSPredicate(format: "label == %@", $0) }
             ?? NSPredicate(format: "identifier == %@", identifier ?? "")
+        let direct = form.textFields.matching(predicate).firstMatch
+        if direct.exists { return direct }
         let parent = form.otherElements.matching(predicate).firstMatch
         let child = parent.textFields.firstMatch
         guard parent.waitForExistence(timeout: 5), child.waitForExistence(timeout: 5) else {

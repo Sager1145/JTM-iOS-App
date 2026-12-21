@@ -47,42 +47,52 @@ struct RideChooserView: View {
     /// candidate carries the same date and the badge is a prefix that says
     /// nothing about which of them is which.
     var showsDate: Bool
-    /// Picking is the answer. The caller closes this sheet and selects.
-    var onPick: (Train) -> Void
+    var covered: Bool
+    /// Each candidate supplies its own live geometry for the return flight.
+    var onPick: (Train, TripRowMeasurements?) -> Void
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                PopupMenuHeader(
-                    title: localization.text("ios.chooseOverlapTitle", fallback: "Overlapping lines")
-                ) {
-                    SheetCloseButton(
-                        accessibilityLabel: Text(localization.text("ios.close", fallback: "Close")),
-                        action: { if let closePanelSurface { closePanelSurface() } else { dismiss() } })
-                        .accessibilityIdentifier("rideChooserClose")
+        VStack(spacing: 0) {
+            PopupMenuHeader(
+                title: localization.text("ios.chooseOverlapTitle", fallback: "Overlapping lines")
+            ) {
+                #if targetEnvironment(macCatalyst)
+                // Catalyst keeps the covered keyboard shortcut reachable.
+                // Preserve the glyph's exact footprint without a second Esc target.
+                if covered {
+                    SheetIconLabel(systemImage: "xmark").accessibilityHidden(true)
+                } else {
+                    closeButton
                 }
-                List {
-                    ForEach(trains, id: \.id) { train in
-                        row(train)
-                    }
-                }
-                // Rows draw their own cards; avoid a second grouped surface.
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                #else
+                closeButton
+                #endif
             }
-            .toolbar(.hidden, for: .navigationBar)
+            List {
+                ForEach(trains, id: \.id) { train in
+                    row(train)
+                }
+            }
+            // Rows draw their own cards; avoid a second grouped surface.
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
-        // The station card's stops, and for the same reason: the answer is
-        // short, the map it is about must stay visible above it, and `.large`
-        // is still reachable for the tap that found six rides in one corridor.
-        .railSheet(.half)
-        .presentationContentInteraction(.resizes)
+        .disabled(covered)
+        .allowsHitTesting(!covered)
+        .accessibilityHidden(covered)
+        .modifier(ChooserPresentation())
+    }
+
+    private var closeButton: some View {
+        SheetCloseButton(
+            accessibilityLabel: Text(localization.text("ios.close", fallback: "Close")),
+            action: { if let closePanelSurface { closePanelSurface() } else { dismiss() } })
+            .accessibilityIdentifier("rideChooserClose")
     }
 
     private func row(_ train: Train) -> some View {
-        Button {
-            RailTrace.mark("Button")
-            onPick(train)
+        TripSourceButton { source in
+            onPick(train, source)
         } label: {
             JourneySummaryRow(
                 train: train,
@@ -92,11 +102,23 @@ struct RideChooserView: View {
                 isSelected: false,
                 showsDate: showsDate)
         }
-        // §14.3, and the same row as the journeys list — so the same feedback.
-        .buttonStyle(RailRowPressStyle())
         .accessibilityIdentifier("rideChooserRow-\(train.id)")
         .listRowSeparator(.visible, edges: .bottom)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets(top: 0, leading: RailSpacing.screenInset, bottom: 0, trailing: RailSpacing.screenInset))
+    }
+}
+
+/// Detents belong only to the standalone sheet. The resident panel owns its own stops.
+private struct ChooserPresentation: ViewModifier {
+    @Environment(\.popupHost) private var host
+
+    func body(content: Content) -> some View {
+        if host == .panel { content }
+        else {
+            NavigationStack { content.toolbar(.hidden, for: .navigationBar) }
+                .railSheet(.half)
+                .presentationContentInteraction(.resizes)
+        }
     }
 }

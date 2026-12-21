@@ -79,6 +79,9 @@ struct RailWorkspaceView: View {
     /// the resident sheet cannot present a second one.
     @Binding var appearance: String
     @State private var query = ""
+    // Only newly entered text may frame a unique result. Restoring the
+    // History tab rebuilds the same search after a trip has been closed.
+    @State private var pendingSearchFocus: String?
     @State private var showsGroups = false
     @State private var groupPage: JourneyGroupsPanel.Page = .library
     @State private var latestGroupAddition: String?
@@ -112,6 +115,31 @@ struct RailWorkspaceView: View {
     @State private var journeyMenuSelection: JourneyCardLease?
     @State private var tripPanelAnchor = TripFlightAnchor()
     @State private var tappedTrip: TripCardMotion?
+    @State private var tripChooser: WorkspaceSheet?
+
+    private var visibleChooser: WorkspaceSheet? {
+        switch panelSheet {
+        case .chooseRide: return panelSheet
+        case .detail: return tripChooser
+        default: return nil
+        }
+    }
+
+    private func returnFromTrip() {
+        guard let chooser = tripChooser else { sheet = nil; return }
+        sheet = chooser
+        tripChooser = nil
+        tappedTrip = nil
+        tripActionHeight = nil
+        keepsTripSourceHeight = false
+        // Popping to the chooser keeps the panel open, so sheetDidDismiss
+        // will not release this trip's map selection for us.
+        if let lease = journeyMenuSelection {
+            journeyMenuSelection = nil
+            itineraries.restoreSelection(lease.previous, ifUnchangedSince: lease.revision)
+        }
+    }
+
     private var journeyMenuOwnsSelection: Bool { journeyMenuSelection != nil }
     @State private var workspaceMenuIsSuspended = false
     @State private var hasHingedDisplay = false
@@ -144,6 +172,7 @@ struct RailWorkspaceView: View {
     }
     /// The journey editor lives in the resident sheet, not a second presentation.
     @State private var journeyEditor: JourneyEditorLaunch?
+    @State private var editorMapSelection: EditorMapSelection?
     @State private var preDraftCamera: RailMapController.DraftCamera?
     #if targetEnvironment(macCatalyst)
     private struct EditorReturnCard {
@@ -224,6 +253,7 @@ struct RailWorkspaceView: View {
 #if DEBUG
     // Loading another region must not reapply the starting camera mid-gesture.
     @State private var didApplyDebugCamera = false
+    @State private var didSeedDebugFixtures = false
 #endif
     /// The workspace's memoised answers — see ``WorkspaceDerived``.
     ///
@@ -241,6 +271,7 @@ struct RailWorkspaceView: View {
         var visibility = JourneyGroupVisibility()
         var preview: JourneyGroupPreview?
         var capPriorityID: String?
+        var ranking: MapTripCap.Ranking<Train>?
         var source: [Train]?
         var selectedID: String?
         var value: [Train] = []
@@ -426,7 +457,9 @@ struct RailWorkspaceView: View {
                 #if targetEnvironment(macCatalyst)
                 if selection == .search, journeyEditor == nil, sheet == nil { controller.cancelAutoFocus() }
                 #endif
-                let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let empty = term.isEmpty
+                pendingSearchFocus = empty || journeyEditor != nil || sheet != nil ? nil : term
                 if !empty, selection == .upcoming || selection == .all { selection = .search }
                 if empty, selection == .search { selection = journeyMode }
             }
@@ -463,6 +496,7 @@ struct RailWorkspaceView: View {
                 // `sheet` non-nil: the system dismissal callback cleans up then.
                 if previous != nil, current == nil, sheet == nil { sheetDidDismiss() }
                 panelNestedSurface = false
+                if panelSheet?.surfaceKind != .tripCard { tripChooser = nil }
                 if current == nil {
                     tripActionHeight = nil
                     keepsTripSourceHeight = false
@@ -588,9 +622,10 @@ struct RailWorkspaceView: View {
         .task(id: journeySearchRequest) {
             let request = journeySearchRequest
             await journeySearch.search(request, alsoNamed: localization.localizedStationNames(of:))
-            if !Task.isCancelled, !request.query.isEmpty, request == journeySearchRequest,
+            if !Task.isCancelled, request.query == pendingSearchFocus, request == journeySearchRequest,
                journeySearch.days.count == 1, let matches = journeySearch.days.first?.trains,
                matches.count == 1, let match = matches.first, journeyEditor == nil, sheet == nil {
+                pendingSearchFocus = nil
                 #if targetEnvironment(macCatalyst)
                 // A unique search result acts like a direct journey pick.
                 if selection == .search { controller.requestAutoFocus(.journey(match.id), enabled: true) }
@@ -819,8 +854,11 @@ struct RailWorkspaceView: View {
             try? await Task.sleep(for: .milliseconds(1200))
             sheet = .chooseRide(Array(trains.prefix(count)))
         }
-        .task(id: "\(itineraries.loaded?.trains.count ?? -1)") {
-            guard itineraries.loaded != nil else { return }
+        // Seed once after loading. A train-count trigger re-imports deleted
+        // trips and can interrupt its own multi-sample merge after each batch.
+        .task(id: itineraries.loaded != nil) {
+            guard itineraries.loaded != nil, !didSeedDebugFixtures else { return }
+            didSeedDebugFixtures = true
             // Explicit synthetic UI input is isolated from production samples.
             // Pending records exercise rendering without claiming rail evidence.
             if let encoded = UITestLaunchConfiguration.current[.storeBase64],
@@ -1106,7 +1144,7 @@ struct RailWorkspaceView: View {
         guard sheet?.id == presented.id else { return }
         guard let motion = tripMotion(for: panelSheet) else {
             if case .detail = panelSheet {
-                withAnimation(reduceMotion ? RailMotion.crossfade : RailMotion.cardReturn) { sheet = nil }
+                withAnimation(reduceMotion ? RailMotion.crossfade : RailMotion.cardReturn) { returnFromTrip() }
             } else {
                 sheet = nil
             }
@@ -1116,7 +1154,7 @@ struct RailWorkspaceView: View {
         // Restoring the list detent moves the source row underneath the
         // spring. Slide the lowered card out as a unit instead of targeting
         // a snapshot that becomes stale on the first frame of the resize.
-        let slide = stageSelection != .expanded && !keepsTripSourceHeight
+        let slide = tripChooser == nil && stageSelection != .expanded && !keepsTripSourceHeight
         #else
         let slide = false
         #endif
@@ -1128,9 +1166,9 @@ struct RailWorkspaceView: View {
             // native sheet reveals extra timeline rows during the exit.
             var handoff = Transaction(animation: motion.slidingOut ? RailMotion.gesture : nil)
             handoff.disablesAnimations = !motion.slidingOut
-            withTransaction(handoff) { self.sheet = nil }
+            withTransaction(handoff) { self.returnFromTrip() }
             #else
-            self.sheet = nil
+            self.returnFromTrip()
             #endif
         }
     }
@@ -1163,12 +1201,14 @@ struct RailWorkspaceView: View {
                         editing.replaceAndPersist(edited, replacing: originalID)
                     },
                     onRebuild: rebuildRoute,
+                    lowerPanelForFocus: host == .panel && renderedLayoutMode == .compactOverlay
+                        && UIDevice.current.userInterfaceIdiom == .phone ? {
+                            withAnimation(reduceMotion ? nil : RailMotion.gesture) {
+                                keepsTripSourceHeight = false
+                                stageSelection = .medium
+                            }
+                        } : nil,
                     onPrimary: { action, train in
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
-                        if action == .locate, host == .panel, renderedLayoutMode == .compactOverlay {
-                            stageSelection = .medium
-                        }
-                        #endif
                         // System sheets report their own map obstruction.
                         if action == .locate, host == .systemSheet {
                             stageSelection = .compact
@@ -1228,10 +1268,12 @@ struct RailWorkspaceView: View {
                 StationCardView(card: card, network: store, controller: controller,
                     onLinePreview: { linePreview = $0 })
             case .chooseRide(let trains):
-                RideChooserView(trains: trains, showsDate: selectedDate == Dates.allDates) { train in
+                RideChooserView(trains: trains, showsDate: selectedDate == Dates.allDates,
+                                covered: tripChooser != nil) { train, row in
+                    guard case .chooseRide = sheet, journeyEditor == nil else { return }
                     if host == .panel {
-                        // Straight swap, as chooseLine: no dismissal to hand the selection back.
-                        pickMapTrip(train)
+                        tripChooser = presented
+                        pick(train, from: row)
                     } else {
                         sheet = nil
                         presentationHost.afterTeardown { pickMapTrip(train) }
@@ -1271,7 +1313,6 @@ struct RailWorkspaceView: View {
         .environment(\.closePanelSurface, closePanelSurface)
         .environment(\.panelBackStep, panelBackStep)
         .scrollContentBackground(.hidden)
-        .railMenuPresentationBackground()
     }
 
     // MARK: - the map, and the resident sheet over it (§9.5.6)
@@ -1384,11 +1425,30 @@ struct RailWorkspaceView: View {
             #if os(iOS) && !targetEnvironment(macCatalyst)
             .environment(\.railTabsCovered, panelSheet != nil)
             #endif
-            .modifier(TripListLayer(isTop: panelSheet == nil, motion: tripMotion(for: panelSheet),
+            .modifier(TripListLayer(isTop: panelSheet == nil,
+                                    motion: tripChooser == nil ? tripMotion(for: panelSheet) : nil,
                                     slidingMapCard: slidesOverDock(panelSheet)))
             .railLevel(.content)
             .overlay {
-                if let panelSheet {
+                // Keep this List at one structural identity when the detail
+                // overlay comes and goes. Its scroll view owns the return row.
+                if let chooser = visibleChooser {
+                    presentedSheet(chooser)
+                        .id(chooser.id)
+                        .background {
+                            Button("") { closeSurface(chooser) }
+                                .keyboardShortcut(.cancelAction)
+                                .disabled(tripChooser != nil || panelNestedSurface)
+                                .railPassThrough()
+                                .opacity(0)
+                                .accessibilityHidden(true)
+                        }
+                        .modifier(TripListLayer(isTop: tripChooser == nil,
+                                                motion: tripMotion(for: panelSheet)))
+                }
+            }
+            .overlay {
+                if let panelSheet, panelSheet.surfaceKind != .overlappingTripsChooser {
                     Group {
                         if let motion = tripMotion(for: panelSheet) {
                             ExpandingTripCard(motion: motion, dismiss: {
@@ -1456,6 +1516,7 @@ struct RailWorkspaceView: View {
             isNew: launch.isNew,
             title: title,
             startsWithRouteRepair: launch.repairsRoute,
+            mapSelection: $editorMapSelection,
             suggestionTrains: itineraries.loaded?.trains ?? [],
             onCancel: {
                 guard journeySaveAttemptID == nil, journeyEditor?.id == launch.id else { return }
@@ -1545,6 +1606,16 @@ struct RailWorkspaceView: View {
         journeySaveAttemptID = nil
         journeySaveFailureDetail = nil
         controller.acceptsDraftMap = true
+        if launch.isNew {
+            let selection = $editorMapSelection
+            let comparing = $comparison
+            let saving = $journeySaveAttemptID
+            controller.onDraftPin = { [weak controller] id in
+                guard comparing.wrappedValue == nil, saving.wrappedValue == nil,
+                      let pin = controller?.draftMap.pins.first(where: { $0.occurrenceID == id }) else { return }
+                selection.wrappedValue = .pin(id, pin.name)
+            }
+        }
         controller.draftMap = DraftMapSnapshot(
             revision: 0, pins: [], networkRideDate: launch.train.date)
         journeyEditor = launch
@@ -1589,6 +1660,7 @@ struct RailWorkspaceView: View {
         controller.selectionMapRect = nil
         controller.acceptsDraftMap = false
         controller.onDraftPin = nil
+        editorMapSelection = nil
         controller.draftPreviewTrain = nil
         controller.draftMap = DraftMapSnapshot(revision: 0, pins: [])
         journeyEditorRecordID = nil
@@ -1781,7 +1853,12 @@ struct RailWorkspaceView: View {
             area: statisticsArea,
             derived: derived,
             selectGroup: showGroupStatistics,
-            openJourney: { sheet = .detail($0.id) })
+            openJourney: { train, row in
+                // Statistics opens a record without changing map selection.
+                guard journeyEditor == nil, sheet == nil else { return }
+                prepareTripMotion(train, from: row, fromMap: false)
+                sheet = .detail(train.id)
+            })
         .accessibilityHidden(statisticsScopePresented)
     }
 
@@ -2557,7 +2634,7 @@ struct RailWorkspaceView: View {
                           !trip.requiresRouteConfirmation, RouteScope(trip).home.isEnabled else { return }
                     latestGroupAddition = trip.id
                     controller.requestAutoFocus(.journey(trip.id), enabled: true)
-                }, openTrip: { pick($0) }, openStatistics: { group in
+                }, openTrip: { pick($0, from: $1) }, openStatistics: { group in
                     showGroupStatistics(group.id)
                     selection = .stats
                 }, onDelete: { id in
@@ -2673,7 +2750,13 @@ struct RailWorkspaceView: View {
     @ViewBuilder
     private var journeySuggestionLines: some View {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if selection == .search, journeySearch.completed == journeySearchRequest {
+        // Keep the completion with the visible result snapshot during a
+        // background refresh. Removing it shifts the card's landing row.
+        let completed = journeySearch.completed
+        let current = completed == journeySearchRequest
+        let refreshingResults = !needle.isEmpty && !journeySearch.days.isEmpty
+            && completed?.query == needle && completed?.date == selectedDate
+        if selection == .search, current || refreshingResults {
             if needle.isEmpty {
                 SearchSuggestionChips(chips: recentJourneySearches.map { .init(kind: .recent, label: $0, text: $0) },
                                       identifierPrefix: "journeySearchRecent") { query = $0.text }
@@ -2682,6 +2765,8 @@ struct RailWorkspaceView: View {
             } else {
                 SearchSuggestionChips(chips: journeyTypingChips(for: needle),
                                       identifierPrefix: "journeySearchSuggestion") { query = $0.text }
+                    .allowsHitTesting(current)
+                    .accessibilityHidden(!current)
             }
         }
     }
@@ -2715,6 +2800,17 @@ struct RailWorkspaceView: View {
     }
 
     // MARK: - Add trip (pass 3)
+
+    /// Import JSON can resume a reviewed document. Starting a fresh paste
+    /// via Add trip resets its text, region and destination.
+    private func presentImport() {
+        guard sheet == nil, journeyEditor == nil, importFlow.report != nil else {
+            presentAddTrip()
+            return
+        }
+        searchFocused = false
+        sheet = .importData
+    }
 
     /// The tab bar's Add trip button. Its menu is the one home for adding
     /// trips; the empty state and ⌘N are its shortcuts.
@@ -3108,6 +3204,7 @@ struct RailWorkspaceView: View {
             guard !self.presentedEditorOwnsShortcuts, self.panelSheet == nil else { return }
             self.sidebarMenuHidden = false
             if self.selection == .stats { self.selection = self.currentJourneyPage }
+            if self.stageSelection == .compact { self.performTogglePanel() }
             Task { @MainActor in
                 await Task.yield()
                 self.searchFocused = true
@@ -3348,7 +3445,8 @@ struct RailWorkspaceView: View {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let list = listTab(for: page)
         return VStack(spacing: 0) {
-            JourneySearchField(query: $query, onSubmit: submitJourneySearch, isFocused: $searchFocused)
+            JourneySearchField(query: $query, onSubmit: submitJourneySearch, isFocused: $searchFocused,
+                               isWorkspaceSearch: true)
             if page == .search { journeySuggestionLines }
             #if os(iOS) && !targetEnvironment(macCatalyst)
             if let id = itineraries.groupVisibility.solo,
@@ -3573,7 +3671,6 @@ struct RailWorkspaceView: View {
             editing: editing,
             tracksExpansion: !reduceMotion && surfaceHost(of: .detail(train.id)) == .panel,
             select: { pick(train, from: $0) },
-            showDetail: { sheet = .detail(train.id) },
             setRidden: { setRidden(train, $0) },
             confirmDelete: {
                 presentationHost.present(closing: sheet == nil ? nil : { sheet = nil }) {
@@ -3641,9 +3738,7 @@ struct RailWorkspaceView: View {
             presentJourneyEditor(JourneyEditorLaunch(
                 train: newJourneyScaffold(in: defaultRegion), isNew: true, originalID: nil))
         case .importData:
-            // Pass 3: the empty state's Import opens the Add trip menu, the
-            // one home for every way of adding trips.
-            presentAddTrip()
+            presentImport()
         case .locate:
             // Fitting the open card is not a new selection. X still owes
             // the list its pre-card selection, including no highlight.
@@ -3708,9 +3803,7 @@ struct RailWorkspaceView: View {
         case .cancel:
             itineraries.selectedTrainID = nil
         case .importData:
-            // Pass 3: the empty state's Import opens the Add trip menu, the
-            // one home for every way of adding trips.
-            presentAddTrip()
+            presentImport()
         case .add:
             presentJourneyEditor(JourneyEditorLaunch(
                 train: newJourneyScaffold(in: defaultRegion), isNew: true, originalID: nil))
@@ -4005,7 +4098,17 @@ struct RailWorkspaceView: View {
             selectedDate: comparison == nil && groupPreview == nil ? selectedDate : Dates.allDates,
             showsNetwork: controller.networkVisible(temporary: usesTemporaryNetworkSetting),
             controller: controller,
-            onSelectRide: { selectFromMap($0) }
+            onSelectRide: { selectFromMap($0) },
+            onSelectStation: { card in
+                guard comparison == nil else { return }
+                if journeyEditor?.isNew == true {
+                    if journeySaveAttemptID == nil, card.stationCode != nil { editorMapSelection = .station(card) }
+                    return
+                }
+                guard mapTapAnswer(.station) == .proceed else { return }
+                linePreview = nil
+                sheet = .station(card)
+            }
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(localization.text("ios.map", fallback: "Map")))
@@ -4185,17 +4288,23 @@ struct RailWorkspaceView: View {
         pick(train, fromMap: true)
     }
 
-    private func pick(_ train: Train, from row: TripRowMeasurements? = nil, fromMap: Bool = false) {
-        guard journeyEditor == nil else { return }
-        #if DEBUG
-        RailEvents.record(.trip, "selected")
-        #endif
+    private func prepareTripMotion(_ train: Train, from row: TripRowMeasurements?, fromMap: Bool) {
         row?.panel = tripPanelAnchor
         tappedTrip = row.map { TripCardMotion(id: train.id, row: $0) }
         // A new action-row measurement must not shrink the dock around
         // a flying card, moving both its source and the tab bar.
         keepsTripSourceHeight = stageSelection == .medium && !reduceMotion
             && (row != nil || (fromMap && renderedLayoutMode == .sideBySide))
+    }
+
+    private func pick(_ train: Train, from row: TripRowMeasurements? = nil, fromMap: Bool = false) {
+        guard journeyEditor == nil else { return }
+        // A second queued tap must not replace the active card's motion.
+        if row != nil, case .detail(let current, _) = sheet, current == train.id { return }
+        #if DEBUG
+        RailEvents.record(.trip, "selected")
+        #endif
+        prepareTripMotion(train, from: row, fromMap: fromMap)
         linePreview = nil
         if RecentSearchRecordGate.recordsOnPick(recordGateState) { commitRecentJourneySearch() }
         let previous: String?
@@ -4204,6 +4313,7 @@ struct RailWorkspaceView: View {
         } else {
             previous = itineraries.selectedTrainID
         }
+        pendingSearchFocus = nil
         itineraries.selectedTrainID = train.id
         journeyMenuSelection = JourneyCardLease(
             owner: train.id, previous: previous, revision: itineraries.selectionRevision)
@@ -4333,11 +4443,22 @@ struct RailWorkspaceView: View {
         let preview = groupPreview
         let capPriorityID = selectedID ?? (preview == nil ? nil : latestGroupAddition)
         if activePreview == nil, metalTripMemo.visibility == visibility,
-           metalTripMemo.preview == preview, metalTripMemo.capPriorityID == capPriorityID,
-           let source = metalTripMemo.source, metalTripMemo.selectedID == selectedID,
+           metalTripMemo.preview == preview, let source = metalTripMemo.source,
            ArrayGeneration.same(source, base) || source == base {
-            return metalTripMemo.value
+            if metalTripMemo.capPriorityID == capPriorityID, metalTripMemo.selectedID == selectedID {
+                return metalTripMemo.value
+            }
+            // A selection outside the scope must still pass the ordinary
+            // lookup below. Never cache that addition as part of the scope.
+            if let ranking = metalTripMemo.ranking,
+               selectedID.map(ranking.contains) ?? true {
+                metalTripMemo.capPriorityID = capPriorityID
+                metalTripMemo.selectedID = selectedID
+                metalTripMemo.value = ranking.capped(selectedID: capPriorityID)
+                return metalTripMemo.value
+            }
         }
+        var appendedSelection = false
         var eligible = base.filter {
             (preview != nil || visibility.includes($0)) && !$0.requiresRouteConfirmation
                 && RouteScope($0).home.isEnabled
@@ -4354,13 +4475,14 @@ struct RailWorkspaceView: View {
            visibility.includes(selectedTrain), !selectedTrain.requiresRouteConfirmation,
            RouteScope(selectedTrain).home.isEnabled {
             eligible.append(selectedTrain)
+            appendedSelection = true
         }
-        let value = eligible.count > MapTripCap.limit
-            ? MapTripCap.capped(
-                eligible, id: \.id, selectedID: capPriorityID,
-                dates: MapTripCap.dates(itineraries.loaded?.trains ?? []))
-            : eligible
+        let ranking = eligible.count > MapTripCap.limit
+            ? MapTripCap.Ranking(eligible, id: \.id, dates: MapTripCap.dates(itineraries.loaded?.trains ?? []))
+            : nil
+        let value = ranking?.capped(selectedID: capPriorityID) ?? eligible
         if activePreview == nil {
+            metalTripMemo.ranking = appendedSelection ? nil : ranking
             metalTripMemo.preview = preview
             metalTripMemo.capPriorityID = capPriorityID
             metalTripMemo.visibility = visibility

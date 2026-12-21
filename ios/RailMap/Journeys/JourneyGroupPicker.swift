@@ -113,7 +113,7 @@ struct JourneyGroupAssignmentView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            RailMenuForm {
                 Section {
                     JourneyGroupChoiceFields(selection: $selection, groups: groups)
                 } footer: {

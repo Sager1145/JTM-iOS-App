@@ -9,7 +9,7 @@ import Testing
 /// statistics depend on the order equal-priority items pop.
 ///
 /// The shared heap is always filled with the PRODUCTION element types
-/// (`RouteSolver.Item`, `RouteSolver.StationGroupIndex`, `Statistics.CorridorHeapItem`,
+/// (`Statistics.CorridorHeapItem`,
 /// `LocalJourneySearch.Entry`), so their real `precedes` is what is
 /// compared against the frozen legacy ordering: an edit to a production comparator
 /// fails here. Never replace them with copies declared in this file.
@@ -135,7 +135,7 @@ struct RegressionGuardBinaryHeap {
         }
     }
 
-    /// `RouteSolver.Item` and `Statistics.CorridorHeapItem` order by priority alone,
+    /// `Statistics.CorridorHeapItem` order by priority alone,
     /// so equal priorities are real ties; the tag (carried in the production payload
     /// field) shows which of the tied items popped.
     @Test func priorityOnlyHeapsPopTiesIdentically() {
@@ -143,7 +143,6 @@ struct RegressionGuardBinaryHeap {
             var g = SplitMix64(state: seed ^ 0xA5A5)
             var legacy = LegacyMinHeap()
             var legacyTuple = LegacyTupleMinHeap()
-            var solver = BinaryMinHeap<RouteSolver.Item>()
             var corridor = BinaryMinHeap<Statistics.CorridorHeapItem>()
             var tag = 0
             var tiedPops = 0
@@ -153,50 +152,23 @@ struct RegressionGuardBinaryHeap {
                     let p = Double(g.below(6)) * 0.5
                     legacy.push(LegacyItem(tag: tag, priority: p))
                     legacyTuple.push(p, tag)
-                    solver.push(RouteSolver.Item(
-                        state: .init(key: String(tag), usedRequiredRail: tag % 2 == 0), priority: p))
                     corridor.push(Statistics.CorridorHeapItem(priority: p, value: String(tag)))
                     tag += 1
                 } else {
-                    let a = legacy.pop(), b = legacyTuple.pop(), c = solver.pop(), d = corridor.pop()
+                    let a = legacy.pop(), b = legacyTuple.pop(), d = corridor.pop()
                     let expected = a.map { String($0.tag) }
                     #expect(expected != nil && String(b.value) == expected
-                            && c?.state.key == expected && d?.value == expected
-                            && c?.priority == a?.priority && d?.priority == a?.priority
+                            && d?.value == expected
+                            && d?.priority == a?.priority
                             && b.priority == a?.priority,
                             "seed \(seed): pop diverged")
                     if let a, let next = legacy.peekPriority, next == a.priority { tiedPops += 1 }
                 }
             }
-            #expect(legacy.isEmpty && legacyTuple.size == 0 && solver.isEmpty && corridor.isEmpty)
+            #expect(legacy.isEmpty && legacyTuple.size == 0 && corridor.isEmpty)
             #expect(tiedPops > 20, "seed \(seed): the input must be tie-heavy (\(tiedPops) tied pops)")
         }
     }
-
-    /// `RouteSolver.StationGroupIndex` orders by the index alone. The app never
-    /// queues an index twice (`enqueueStationGroupIndex` goes through a `queued`
-    /// set), and two items with the same index are the same value, so a tie
-    /// cannot change what pops: there is no tie order to pin. Repeats are pushed
-    /// here anyway, to show the pops still match the legacy heap.
-    @Test func stationGroupIndexHeapPopsIdentically() {
-        for seed in Self.seeds {
-            var g = SplitMix64(state: seed ^ 0x0F0F)
-            var legacy = LegacyMinHeap()
-            var shared = BinaryMinHeap<RouteSolver.StationGroupIndex>()
-            for isPush in Self.script(seed: seed) {
-                if isPush {
-                    let index = g.below(40)
-                    legacy.push(LegacyItem(tag: index, priority: Double(index)))
-                    shared.push(RouteSolver.StationGroupIndex(index: index))
-                } else {
-                    let a = legacy.pop(), b = shared.pop()
-                    #expect(a != nil && a?.tag == b?.index, "seed \(seed): pop diverged")
-                }
-            }
-            #expect(legacy.isEmpty && shared.isEmpty)
-        }
-    }
-
 
     // MARK: Local journey search — verbatim legacy heap
 
@@ -298,7 +270,7 @@ struct RegressionGuardBinaryHeap {
     // MARK: Source guard — no second heap implementation
 
     @Test func replacedFilesUseTheSharedHeapAndCarryNoSecondOne() {
-        let files = ["Routing/RouteSolver.swift", "Statistics/Statistics.swift",
+        let files = ["Statistics/Statistics.swift",
                      "Routing/LocalJourneySearch.swift"]
         for file in files {
             let text = SourceFiles.textRecording(file, relativeTo: SourceFiles.railCoreSources)
@@ -320,13 +292,12 @@ struct RegressionGuardBinaryHeap {
         let own = try SourceFiles.text("RailKit/Tests/RailCoreTests/RegressionGuards/BinaryHeapGuardTests.swift")
         let conformance = ": " + "HeapOrdered {"
         #expect(!own.contains(conformance), "declare no HeapOrdered type in the guard; use the production ones")
-        for type in ["BinaryMinHeap<RouteSolver.Item>", "BinaryMinHeap<RouteSolver.StationGroupIndex>",
-                     "BinaryMinHeap<Statistics.CorridorHeapItem>",
+        for type in ["BinaryMinHeap<Statistics.CorridorHeapItem>",
                      "BinaryMinHeap<LocalJourneySearch.Entry>"] {
             #expect(own.contains(type), "the guard no longer exercises \(type)")
         }
-        // Every HeapOrdered type in RailCore is one of the four exercised above.
-        let known: Set<String> = ["Item", "StationGroupIndex", "CorridorHeapItem", "Entry"]
+        // Every HeapOrdered type in RailCore is one of the two exercised above.
+        let known: Set<String> = ["CorridorHeapItem", "Entry"]
         let root = SourceFiles.railCoreSources
         let files = try #require(FileManager.default.enumerator(atPath: root.path)).compactMap { $0 as? String }
             .filter { $0.hasSuffix(".swift") }

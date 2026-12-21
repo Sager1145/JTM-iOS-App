@@ -93,7 +93,7 @@ struct TrainResearchView: View {
     }
 
     var body: some View {
-        Form {
+        RailMenuForm {
             Section(text("researchTarget", fallback: "Train query")) {
                 if let trip {
                     Text("\(trip.displayName) \(trip.publicNumber ?? trip.trainNumber) · \(trip.serviceDate)")

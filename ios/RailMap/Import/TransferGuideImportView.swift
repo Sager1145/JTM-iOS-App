@@ -46,7 +46,7 @@ struct TransferGuideImportView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            RailMenuForm {
                 sourceSection
                 if isLoadingPages { readingSection(done: 0, total: 1) }
                 if case .failure(let error) = completionCatalogResult {

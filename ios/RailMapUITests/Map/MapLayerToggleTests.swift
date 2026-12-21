@@ -14,7 +14,7 @@ final class MapLayerToggleTests: XCTestCase {
         try await super.setUp()
         continueAfterFailure = false
         await MainActor.run {
-            XCUIDevice.shared.orientation = .portrait
+            UITestLaunchSupport.orientDevice(.portrait)
         }
     }
 
@@ -121,22 +121,13 @@ final class MapLayerToggleTests: XCTestCase {
 
     /// And a ride 已乘路線顯示 has filtered out is not a target either.
     ///
-    /// The same rule one switch further down: the web app filters hidden
-    /// categories out of the source the pick layer reads, so a 地下鐵 stretch
-    /// the reader has switched off is not clickable there. Per SEGMENT, which
-    /// is why the aim is a metro line rather than a metro journey.
+    /// The Metal renderer classifies each trip by its longest category.
+    /// This fixture is a metro ride, so disabling metro excludes its mesh.
     ///
     /// No control half here — ``testAHiddenRideIsNotSelectable`` is it, and it
     /// fails first if this aim ever stops finding a line.
     func testACategoryHiddenRideIsNotSelectable() {
         let app = launchOverTokyo(hiding: "metro", selectingMetro: true)
-        // Until the region's network has been read, every segment is
-        // UNDETERMINED and therefore still drawn (and still tappable) — see
-        // the renderer's `draws(segment:…)`. So this waits for the
-        // classification rather than for the map, and an insufficient wait
-        // fails the test rather than passing it for the wrong reason.
-        let status = app.staticTexts["railMapRenderStatus"]
-        XCTAssertTrue(waitFor(timeout: 45) { status.label.contains("targetCategoryReady:1") }, status.label)
         attach(app, named: "10-metro-filtered-off")
         XCTAssertFalse(
             tapSelectsARide(app),
@@ -157,10 +148,19 @@ final class MapLayerToggleTests: XCTestCase {
         for enabled in [true, false] {
             if network.isSelected != enabled { network.tap() }
             XCTAssertTrue(waitFor(timeout: 6) { network.isSelected == enabled })
+            let railY = network.frame.minY
             create.tap()
             let cancel = app.buttons["groupCreateCancel"]
             XCTAssertTrue(cancel.waitForExistence(timeout: 6))
-            XCTAssertTrue(waitFor(timeout: 6) { network.isEnabled && !network.isSelected })
+            // Naming takes focus on entry. Return on an empty name dismisses
+            // the keyboard without creating a group or leaving the preview.
+            let name = app.textFields["groupNewName"]
+            XCTAssertTrue(name.waitForExistence(timeout: 6))
+            if app.keyboards.firstMatch.exists { name.typeText("\n") }
+            XCTAssertTrue(waitFor(timeout: 6) {
+                cancel.exists && network.isHittable && network.isEnabled && !network.isSelected
+                    && abs(network.frame.minY - railY) <= 1
+            }, "Group naming left the network control at \(network.frame) instead of y=\(railY)")
             XCTAssertTrue(routes.isSelected)
             network.tap()
             XCTAssertTrue(waitFor(timeout: 6) { network.isSelected })
@@ -212,7 +212,7 @@ final class MapLayerToggleTests: XCTestCase {
     /// Enabling the complete network must leave the app responsive while its
     /// prebuilt viewport tiles are prepared and atomically installed.
     func testAllRailwaysToggleDoesNotStallTheMap() throws {
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         // A fixed railway-dense camera makes an empty render unambiguous. The
         // network still starts off and the store still starts without display
         // geometry, so this exercises the cold request that regressed.
@@ -227,13 +227,7 @@ final class MapLayerToggleTests: XCTestCase {
 
         network.tap()
         XCTAssertTrue(network.isSelected, "全部線路 did not finish enabling")
-        let rendered = NSPredicate(format: "label BEGINSWITH %@", "network:rendered;")
-        expectation(for: rendered, evaluatedWith: renderStatus)
-        waitForExpectations(timeout: 20)
-        let status = renderStatus.label
-        XCTAssertTrue(
-            !status.contains("overlays:0"),
-            "全部線路 was enabled but the map installed no railway overlays")
+        let status = try renderedNetwork(renderStatus)
         // The time to query thousands of MapKit accessibility descendants is
         // XCTest overhead, not time to draw. Keep the 3-second gate on the
         // app's interval from enabling the network through its first render.
@@ -273,7 +267,7 @@ final class MapLayerToggleTests: XCTestCase {
     }
 
     private func assertRepeatedToggleRenders(camera: String?) throws {
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         // The ready ride is a Tokyo metro line, too small to count as drawn
         // at a national span.
         let app = launchOverTokyo(camera: camera, waitsForReadyRide: camera == nil)
@@ -282,11 +276,8 @@ final class MapLayerToggleTests: XCTestCase {
         let network = app.buttons["mapNetworkToggle"]
         XCTAssertTrue(network.waitForExistence(timeout: 12))
         XCTAssertFalse(network.isSelected)
-        func rendered() -> Bool {
-            let label = renderStatus.label
-            return label.hasPrefix("network:rendered;") && !label.contains(";overlays:0;")
-        }
-        func off() -> Bool { renderStatus.label.hasPrefix("network:off;") }
+        func rendered() -> Bool { NetworkFrame(renderStatus.label).rendered }
+        func off() -> Bool { NetworkFrame(renderStatus.label).hidden }
         var log: [String] = []
         // Settled cycles, then flips that land inside a rebuild.
         for cycle in 0..<3 {
@@ -336,7 +327,7 @@ final class MapLayerToggleTests: XCTestCase {
 
     /// Checks the actual renderer independently of XCTest's tap timing.
     func testNetworkVisibilityUsesWindowDensity() throws {
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         try assertNetworkWindowDensity()
     }
 
@@ -344,31 +335,26 @@ final class MapLayerToggleTests: XCTestCase {
         let app = launchOverTokyo(hiding: "network")
         let renderStatus = app.staticTexts["railMapRenderStatus"]
         XCTAssertTrue(renderStatus.waitForExistence(timeout: 12))
-        expectation(
-            for: NSPredicate(format: "label BEGINSWITH %@", "network:rendered;"),
-            evaluatedWith: renderStatus)
-        waitForExpectations(timeout: 20)
-        // Read the real renderer's scales, rather than only testing the pure
-        // policy. This catches a detail delay that never reaches MapKit.
-        let status = renderStatus.label
-        let fields = status.split(separator: ";")
-        let cameraText = try XCTUnwrap(fields.first { $0.hasPrefix("camera:") })
-        let lodText = try XCTUnwrap(fields.first { $0.hasPrefix("lod:") })
-        let camera = try XCTUnwrap(Double(cameraText.dropFirst("camera:".count)))
-        let lod = try XCTUnwrap(Double(lodText.dropFirst("lod:".count)))
-        let widthText = try XCTUnwrap(fields.first { $0.hasPrefix("viewportWidth:") })
-        let heightText = try XCTUnwrap(fields.first { $0.hasPrefix("viewportHeight:") })
-        let width = try XCTUnwrap(Double(widthText.dropFirst("viewportWidth:".count)))
-        let height = try XCTUnwrap(Double(heightText.dropFirst("viewportHeight:".count)))
-        // NetworkVisibilityPolicy continuously normalises the renderer to its
-        // 390-point reference short edge. The old 600/900-point test buckets
-        // predated that policy and treated the real 402-point adjustment as
-        // rounding noise.
-        let adjustment = log2(390 / min(width, height))
-        let expectedDelay = -min(max(adjustment, -1.5), 0.5)
-        XCTAssertEqual(
-            camera - lod, expectedDelay, accuracy: 0.02,
-            "The rendered network must defer detail for this window's workload.")
+        let status = try renderedNetwork(renderStatus)
+        let fields = NetworkFrame(status).fields
+        func number(_ key: String) throws -> Double {
+            try XCTUnwrap(fields[key].flatMap(Double.init), "Missing \(key) in \(status)")
+        }
+        // Metal selects 256-point tiles but styles at 512 points. Check both
+        // against MapKit and the scale of the actual submitted camera.
+        let width = try number("viewportWidth")
+        let height = try number("viewportHeight")
+        let scale = try number("submittedScale")
+        XCTAssertGreaterThan(width, 0)
+        XCTAssertGreaterThan(height, 0)
+        XCTAssertGreaterThan(scale, 0)
+        XCTAssertGreaterThan(try number("submittedContentScale"), 0)
+        let selection = try number("submittedSelectionZoom")
+        XCTAssertEqual(selection, try number("camera"), accuracy: 0.02)
+        XCTAssertEqual(selection, log2(268435456 / (256 * scale)), accuracy: 0.02)
+        let center = min(25, max(1, log2(268435456 / (width * scale))))
+        let style = min(23, max(1, center + log2(width / 512)))
+        XCTAssertEqual(try number("submittedStyleZoom"), style, accuracy: 0.02)
         let density = XCTAttachment(string: status)
         density.name = "rendered-network-density"
         density.lifetime = .keepAlways
@@ -377,52 +363,89 @@ final class MapLayerToggleTests: XCTestCase {
     }
 
     func testLandscapeNetworkUsesWindowDensity() throws {
-        XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        UITestLaunchSupport.orientDevice(.landscapeLeft)
+        defer { UITestLaunchSupport.orientDevice(.portrait) }
         try assertNetworkWindowDensity()
     }
 
     /// Cross the padded viewport in both directions with the network mounted.
     /// First-render timing cannot detect repeated rebuilds inside a gesture.
     func testAllRailwaysContinuousPanReusesGeometryAndAnnotations() throws {
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         let app = launchOverTokyo(hiding: "network")
         let status = app.staticTexts["railMapRenderStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 12))
-        XCTAssertTrue(waitFor(timeout: 20) { status.label.hasPrefix("network:rendered;") })
         func value(_ field: String, in text: String) throws -> Int {
             let part = try XCTUnwrap(text.split(separator: ";").first { $0.hasPrefix(field + ":") })
             return try XCTUnwrap(Int(part.dropFirst(field.count + 1)))
         }
-        let before = status.label
+        let before = try renderedNetwork(status)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.12))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.12))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
         // Let inertia and the settle task finish before requesting a large
         // MapKit accessibility snapshot, which can itself stall a simulator.
         Thread.sleep(forTimeInterval: 2)
-        let outward = status.label
+        let outward = try renderedNetwork(status)
         end.press(forDuration: 0.05, thenDragTo: start, withVelocity: .slow, thenHoldForDuration: 0.1)
         Thread.sleep(forTimeInterval: 2)
-        let returned = status.label
+        let returned = try renderedNetwork(status)
         let measurements = XCTAttachment(string: [before, outward, returned].joined(separator: "\n"))
         measurements.name = "continuous-network-pan"
         measurements.lifetime = .keepAlways
         add(measurements)
         XCTAssertGreaterThan(try value("panCallbacks", in: returned), 10)
         XCTAssertEqual(try value("gestureBuilds", in: returned), 0)
-        XCTAssertGreaterThan(try value("rebuilds", in: outward), try value("rebuilds", in: before))
-        XCTAssertGreaterThan(try value("rebuilds", in: returned), try value("rebuilds", in: outward))
-        XCTAssertGreaterThan(try value("cacheHits", in: returned), try value("cacheHits", in: before))
-        XCTAssertGreaterThan(try value("annotationReuses", in: returned), try value("annotationReuses", in: before))
-        for snapshot in [outward, returned] {
-            XCTAssertEqual(try value("covered", in: snapshot), 1)
-            XCTAssertGreaterThan(try value("lines", in: snapshot), 0)
+        for (previous, snapshot) in [(before, outward), (outward, returned)] {
+            let frames = try value("networkSubmissions", in: snapshot) - value("networkSubmissions", in: previous)
+            let builds = try value("rebuilds", in: snapshot) - value("rebuilds", in: previous)
+            XCTAssertGreaterThan(frames, 0)
+            XCTAssertGreaterThanOrEqual(builds, 0)
+            XCTAssertLessThan(builds, frames, "The renderer rebuilt geometry for every frame.")
+            XCTAssertEqual(try value("annotationViews", in: snapshot), try value("annotationViews", in: before))
+            let fields = NetworkFrame(snapshot).fields
+            XCTAssertLessThan(try XCTUnwrap(fields["railErrorPt"].flatMap(Double.init)), 1)
+            let prior = NetworkFrame(previous).fields
+            let lon = try XCTUnwrap(fields["centerLon"].flatMap(Double.init))
+            XCTAssertGreaterThan(abs(lon - (try XCTUnwrap(prior["centerLon"].flatMap(Double.init)))), 0.001)
         }
         attach(app, named: "network-after-return-pan")
     }
 
     // MARK: - helpers
+
+    private struct NetworkFrame {
+        let fields: [String: String]
+
+        init(_ label: String) {
+            fields = Dictionary(label.split(separator: ";").compactMap { part -> (String, String)? in
+                let pair = part.split(separator: ":", maxSplits: 1)
+                guard pair.count == 2 else { return nil }
+                return (String(pair[0]), String(pair[1]))
+            }, uniquingKeysWith: { _, last in last })
+        }
+
+        var rendered: Bool {
+            fields["network"] == "rendered" && fields["covered"] == "1"
+                && (fields["railBatches"].flatMap(Int.init) ?? 0) > 0
+                && (fields["railTiles"].flatMap(Int.init) ?? 0) > 0
+                && (fields["networkSubmissions"].flatMap(Int.init) ?? 0) > 0
+        }
+
+        var hidden: Bool {
+            fields["network"] == "hidden" && fields["railBatches"] == "0" && fields["railTiles"] == "0"
+        }
+    }
+
+    private func renderedNetwork(_ status: XCUIElement) throws -> String {
+        var label = ""
+        let ready = waitFor(timeout: 20) {
+            label = status.label
+            return NetworkFrame(label).rendered
+        }
+        return try XCTUnwrap(ready ? label : nil, "No covered Metal network frame: \(label)")
+    }
+
 
     /// Press a row's switch, rather than its row.
     ///
@@ -530,16 +553,41 @@ final class MapLayerToggleTests: XCTestCase {
         app.uiTestLaunch[.stage] = "medium"
         app.uiTestLaunch[.camera] = camera ?? (selectingMetro
             ? Self.metroSelectionCamera : Self.tokyoCamera)
+        app.uiTestLaunch[.gestureTarget] = "1"
         app.uiTestLaunch[.readyRide] = "journey_09AC64CFCEE12C93E83510873DD6FEC1"
+        if layers == "routes" { app.uiTestLaunch[.journeyInventory] = "1" }
         if let layers { app.uiTestLaunch[.layers] = layers }
         UITestLaunchSupport.launch(app)
         let status = app.staticTexts["railMapRenderStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 15))
+        // Disabling all routes removes the renderer inputs themselves.
+        // Establish that the fixture loaded before checking that empty mesh.
+        if layers == "routes" {
+            let inventory = app.staticTexts["journeyLoadInventory"]
+            XCTAssertTrue(inventory.waitForExistence(timeout: 12))
+            XCTAssertTrue(waitFor(timeout: 45) {
+                let fields = NetworkFrame(inventory.label).fields
+                return fields["phase"] == "loaded" && fields["registered"] == "201"
+                    && (fields["drawable"].flatMap(Int.init) ?? 0) > 0
+            }, inventory.label)
+            XCTAssertFalse(app.buttons["mapRoutesToggle"].isSelected)
+        }
         XCTAssertTrue(waitFor(timeout: 45) {
-            (!waitsForReadyRide || status.label.contains("targetRideReady:1"))
-                && abs((Double(status.label.split(separator: ";").first {
-                    $0.hasPrefix("centerLon:")
-                }?.dropFirst("centerLon:".count) ?? "") ?? 0) - (selectingMetro ? 139.73418 : 139.75)) < 0.01
+            let fields = NetworkFrame(status.label).fields
+            guard let longitude = fields["centerLon"].flatMap(Double.init),
+                  abs(longitude - (selectingMetro ? 139.73418 : 139.75)) < 0.01 else { return false }
+            guard waitsForReadyRide else { return true }
+            if layers == "routes" {
+                return fields["tripsSettled"] == "1" && fields["targetRouteParts"] == "0"
+                    && fields["targetRideReady"] == "0" && fields["installedTargetRouteParts"] == "0"
+            }
+            guard fields["targetRideReady"] == "1" else { return false }
+            guard selectingMetro else { return true }
+            // Unlike the master switch, the category filter keeps the compiled
+            // ride but excludes it from the published mesh. Verify both stages.
+            return fields["tripsSettled"] == "1" && (fields["rebuilds"].flatMap(Int.init) ?? 0) > 0
+                && (fields["targetRouteParts"].flatMap(Int.init) ?? 0) > 0
+                && fields["installedTargetRouteParts"] == (layers == "metro" ? "0" : fields["targetRouteParts"])
         }, status.label)
         return app
     }
@@ -615,6 +663,7 @@ final class MapLayerToggleTests: XCTestCase {
         }
         return app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@", "selectedJourney-")).firstMatch.exists
+            || app.buttons["rideChooserClose"].exists
 
     }
 }

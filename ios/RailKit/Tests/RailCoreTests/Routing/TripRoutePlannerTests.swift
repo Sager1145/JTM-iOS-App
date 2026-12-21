@@ -60,8 +60,23 @@ struct TripRoutePlannerTests {
             return
         }
         #expect(changes.first?.link == TripConnectivity.Link.none)
-        let outcome = try TripRoutePlanner.plan(package: package, request: .init(
-            originCode: "A", destinationCode: "D", trainType: trainType, allowUnverifiedConnections: true))
+        let review = TripRoutePlanner.Request(
+            originCode: "A", destinationCode: "D", trainType: trainType, allowUnverifiedConnections: true)
+        guard case .disconnected = try TripRoutePlanner.plan(package: package, request: review) else {
+            Issue.record("A JP crossing needs a surveyed junction even with an explicit override"); return
+        }
+        let surveyed = TripConnectivity.Junctions([
+            .init(id: "crossing", stationCode: "J", lineIDs: ["main", "cross"])
+        ])
+        guard case .corridors(let verified) = TripRoutePlanner.plan(
+            package: package, request: review, rideDate: nil, patterns: [], connectors: [], junctions: surveyed)
+        else { Issue.record("The surveyed JP crossing should be routable"); return }
+        #expect(verified.first?.junctions.first?.link == .physicalJunction)
+
+        // Markets offering Continue Anyway can still propose an unverified trip.
+        let market = CompactPackage(format: package.format, version: package.version,
+                                    country: "tw", lines: package.lines)
+        let outcome = try TripRoutePlanner.plan(package: market, request: review)
         guard case .corridors(let found) = outcome else {
             Issue.record("Expected an overridden corridor")
             return
@@ -261,19 +276,60 @@ struct TripRoutePlannerTests {
         ])
         let request = TripRoutePlanner.Request(originCode: "A", destinationCode: "C")
 
+        let junctions = TripConnectivity.Junctions([
+            .init(id: "dated", stationCode: "B", lineIDs: ["first", "second"],
+                  validFrom: "2020-01-01", validTo: "2021-01-01")
+        ])
         guard case .corridors(let active) = TripRoutePlanner.plan(
-            package: package, request: request, rideDate: "2020-06-01", patterns: [pattern], connectors: (try JapanThroughServices.loadBundled()).connectors) else {
+            package: package, request: request, rideDate: "2020-06-01", patterns: [pattern],
+            connectors: [], junctions: junctions) else {
             Issue.record("Expected a dated through-service corridor")
             return
         }
         #expect(active.first?.junctions.first?.link == .throughService)
 
         guard case .disconnected(let inactive) = TripRoutePlanner.plan(
-            package: package, request: request, rideDate: "2019-12-31", patterns: [pattern], connectors: (try JapanThroughServices.loadBundled()).connectors) else {
+            package: package, request: request, rideDate: "2019-12-31", patterns: [pattern],
+            connectors: [], junctions: junctions) else {
             Issue.record("Expected the pre-validFrom route to be disconnected")
             return
         }
         #expect(inactive.first?.link == TripConnectivity.Link.none)
+    }
+
+    @Test("Yokohama requires its own surveyed join independently of Shibuya")
+    func toyokoPhysicalContinuity() throws {
+        let package = try PortFixtures.package(country: "jp")
+        let catalog = try JapanThroughServices.loadBundled()
+        let root = try PortFixtures.repositoryRoot()
+        let data = try Data(contentsOf: root.appending(path: "app/data/physical-rail-junctions.json"))
+        let registry = try TripConnectivity.Junctions(registryData: data, region: "jp")
+        let toyoko = "jp-東急電鉄-東横線"
+        let minatomirai = "jp-横浜高速鉄道-みなとみらい21線"
+        let fukutoshin = "jp-東京地下鉄-13号線副都心線"
+        let yokohama = TripRoutePlanner.Request(
+            originCode: "003922", destinationCode: "004704",
+            originLineID: toyoko, destinationLineID: minatomirai)
+        let shibuya = TripRoutePlanner.Request(
+            originCode: "003379", destinationCode: "004633",
+            originLineID: fukutoshin, destinationLineID: toyoko)
+        func hasRoute(_ request: TripRoutePlanner.Request, _ joins: TripConnectivity.Junctions) -> Bool {
+            let outcome = TripRoutePlanner.plan(
+                package: package, request: request, rideDate: "2024-01-01",
+                patterns: catalog.patterns, connectors: catalog.connectors, junctions: joins)
+            guard case .corridors(let choices) = outcome else { return false }
+            return !choices.isEmpty
+        }
+        #expect(registry.join(toyoko, minatomirai, at: "004633", on: "2004-01-31") == nil)
+        #expect(registry.join(toyoko, minatomirai, at: "004633", on: "2004-02-01") != nil)
+        #expect(hasRoute(yokohama, registry))
+        var document = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rows = try #require(document["junctions"] as? [[String: Any]])
+        document["junctions"] = rows.filter { $0["id"] as? String != "yokohama-toyoko-minatomirai" }
+        let filtered = try TripConnectivity.Junctions(
+            registryData: JSONSerialization.data(withJSONObject: document), region: "jp")
+        #expect(!hasRoute(yokohama, filtered))
+        #expect(hasRoute(shibuya, filtered))
     }
 
     @Test("Bundled cross-station connectors plan dated through services")
@@ -281,9 +337,30 @@ struct TripRoutePlannerTests {
         let package = try PortFixtures.package(country: "jp")
         let odakyu = "jp-小田急電鉄-小田原線"
         let gotemba = "jp-東海旅客鉄道-御殿場線"
-        let asagiri = try TripRoutePlanner.plan(package: package, request: .init(
+        let catalog = try JapanThroughServices.loadBundled()
+        let root = try PortFixtures.repositoryRoot()
+        let registry = try TripConnectivity.Junctions(
+            registryData: Data(contentsOf: root.appending(path: "app/data/physical-rail-junctions.json")),
+            region: "jp")
+        func plan(_ request: TripRoutePlanner.Request, _ date: String,
+                  _ junctions: TripConnectivity.Junctions) -> TripRoutePlanner.Outcome {
+            TripRoutePlanner.plan(package: package, request: request, rideDate: date,
+                                  patterns: catalog.patterns, connectors: catalog.connectors,
+                                  junctions: junctions)
+        }
+        let fujisan = TripRoutePlanner.Request(
             originCode: "003700", destinationCode: "005115",
-            originLineID: odakyu, destinationLineID: gotemba), rideDate: "2024-01-01")
+            originLineID: odakyu, destinationLineID: gotemba)
+        if case .corridors = plan(fujisan, "2024-01-01", .empty) {
+            Issue.record("The display connector alone cannot establish a physical route")
+        }
+        let unrelated = TripConnectivity.Junctions([
+            .init(id: "elsewhere", stationCode: "003700", lineIDs: [odakyu, gotemba])
+        ])
+        if case .corridors = plan(fujisan, "2024-01-01", unrelated) {
+            Issue.record("The surveyed junction must be at one of the connector endpoints")
+        }
+        let asagiri = plan(fujisan, "2024-01-01", registry)
         guard case .corridors(let gotembaCorridors) = asagiri else {
             Issue.record("Expected the current ふじさん corridor, got \(asagiri)")
             return
@@ -297,8 +374,7 @@ struct TripRoutePlannerTests {
         let request = TripRoutePlanner.Request(
             originCode: "001177", destinationCode: "001083",
             originLineID: tohoku, destinationLineID: senseki)
-        let active = try TripRoutePlanner.plan(
-            package: package, request: request, rideDate: "2016-01-01")
+        let active = plan(request, "2016-01-01", registry)
         guard case .corridors(let sensekiCorridors) = active else {
             Issue.record("Expected the 仙石東北 corridor, got \(active)")
             return
@@ -307,53 +383,12 @@ struct TripRoutePlannerTests {
             corridor.junctions.contains { $0.link == .throughService }
         })
 
-        let inactive = try TripRoutePlanner.plan(
-            package: package, request: request, rideDate: "2015-05-29")
+        let inactive = plan(request, "2015-05-29", registry)
         guard case .disconnected(let junctions) = inactive else {
             Issue.record("Expected the pre-opening connector to be disconnected, got \(inactive)")
             return
         }
         #expect(junctions.first?.link == TripConnectivity.Link.none)
-    }
-
-    @Test("Bundled corridor crossings require their surveyed junction and date")
-    func bundledCorridorPhysicalJunctions() throws {
-        let data = try PortFixtures.repositoryRoot().appendingPathComponent("app/data")
-        let sections = try RouteGraph.SectionFeatureCollection.load(
-            contentsOf: data.appendingPathComponent("rail-sections.json")).features
-        let junctions = try PhysicalRailJunctionRegistry(data: Data(contentsOf:
-            data.appendingPathComponent("physical-rail-junctions.json"))).junctions(for: "jp")
-        for (id, day) in [("matsuda-east-15", "2024-01-01"),
-                          ("senseki-tohoku-connector", "2016-01-01")] {
-            let junction = try #require(junctions.first { $0.id == id })
-            let endpoints = [junction.from, junction.to]
-            // Bound the graph only; permission still requires the reviewed
-            // record and its endpoints on the real surveyed identities.
-            let local = sections.filter { feature in
-                endpoints.contains { endpoint in
-                    feature.properties.operator == endpoint.identity.operatorName
-                        && feature.properties.lineName == endpoint.identity.lineName
-                } && feature.lines.contains { line in line.contains { point in
-                    endpoints.contains { endpoint in
-                        abs(point.lon - endpoint.coordinate.lon) < 0.02
-                            && abs(point.lat - endpoint.coordinate.lat) < 0.02
-                    }
-                } }
-            }
-            let from = RouteGraph.physicalNodeKey(junction.from.coordinate, identity: junction.from.identity)
-            let to = RouteGraph.physicalNodeKey(junction.to.coordinate, identity: junction.to.identity)
-            let graph = RouteGraph.build(from: local, junctions: [junction])
-            #expect(graph.rejectedPhysicalJunctionIDs.isEmpty)
-            #expect(RouteSolver.physicalContinuationPath(
-                from: from, to: to, graph: graph, rideDate: day) != nil)
-            let withoutJunction = RouteGraph.build(from: local)
-            #expect(RouteSolver.physicalContinuationPath(
-                from: from, to: to, graph: withoutJunction, rideDate: day) == nil)
-            if id == "senseki-tohoku-connector" {
-                #expect(RouteSolver.physicalContinuationPath(
-                    from: from, to: to, graph: graph, rideDate: "2015-05-29") == nil)
-            }
-        }
     }
 
     private func plan(_ package: CompactPackage, from: String, to: String) throws -> TripRoutePlanner.Outcome {
@@ -402,7 +437,20 @@ extension TripRoutePlannerTests {
         }
         var reviewRequest = request
         reviewRequest.allowUnverifiedConnections = true
-        let outcome = try TripRoutePlanner.plan(package: package, request: reviewRequest)
+        guard case .disconnected = try TripRoutePlanner.plan(package: package, request: reviewRequest) else {
+            Issue.record("A named JP display corridor must still require a surveyed join"); return
+        }
+        let registry = TripConnectivity.Junctions([
+            .init(id: "named", stationCode: "J", lineIDs: ["A1", "A2"])
+        ])
+        guard case .corridors(let verified) = TripRoutePlanner.plan(
+            package: package, request: request, rideDate: nil, patterns: [], connectors: [], junctions: registry)
+        else { Issue.record("Expected the named JP route with reviewed physical continuity"); return }
+        #expect(verified.first?.choice.lineIDs == ["A1", "A2"])
+        #expect(verified.first?.junctions.first?.link == .physicalJunction)
+        let market = CompactPackage(format: package.format, version: package.version,
+                                    country: "tw", lines: package.lines)
+        let outcome = try TripRoutePlanner.plan(package: market, request: reviewRequest)
         guard case .corridors(let found) = outcome else {
             Issue.record("Expected hinted named corridor")
             return
@@ -451,10 +499,13 @@ extension TripRoutePlannerTests {
           {"lineID":"\(DatedServiceRouteFixture.lineID)","fromStationCode":"005229","toStationCode":"005238"}],
          "sourceURLs":["https://example.test/isumi"],"notes":""}
         """.utf8))
+        let junctions = TripConnectivity.Junctions([
+            .init(id: "isumi-feeder", stationCode: "005229", lineIDs: ["feeder", DatedServiceRouteFixture.lineID])
+        ])
         func throughFound(_ day: String, _ context: RailwayRouteChoices.AdmissionContext?) -> Bool {
             let request = TripRoutePlanner.Request(originCode: "F", destinationCode: "005238")
             if case .corridors(let values) = TripRoutePlanner.plan(package: throughPackage, request: request,
-                rideDate: day, patterns: [pattern], connectors: [], admissionContext: context) { return !values.isEmpty }
+                rideDate: day, patterns: [pattern], connectors: [], junctions: junctions, admissionContext: context) { return !values.isEmpty }
             return false
         }
         #expect(throughFound("2024-10-04", before))

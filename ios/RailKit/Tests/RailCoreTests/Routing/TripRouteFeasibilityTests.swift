@@ -137,8 +137,8 @@ struct TripRouteFeasibilityTests {
         #expect(refused.first?.link == TripConnectivity.Link.none)
     }
 
-    @Test("Continue anyway at a shared group code draws two separate rows, never joining track")
-    func overrideDrawsTransferNotTrack() throws {
+    @Test("Continue anyway at a shared group code keeps two separate rows, never joining track")
+    func overrideKeepsTransferSectionsSeparate() throws {
         let ids = ["jp-東京地下鉄-3号線銀座線", "jp-東武鉄道-伊勢崎線"]
         let package = try japan(ids)
         let catalog = try JapanThroughServices.loadBundled()
@@ -154,12 +154,9 @@ struct TripRouteFeasibilityTests {
         // saved sections split at 浅草, one row per section.
         #expect(corridor.junctions.map(\.link) == [TripConnectivity.Link.none])
         #expect(corridor.junctions.first?.stationCode == "003522")
+        #expect(corridor.choice.routeSections.count == 2)
+        #expect(corridor.choice.routeSections.flatMap { $0.lineIDs ?? [] } == ids)
         #expect(corridor.choice.routeSections.allSatisfy { ($0.lineIDs ?? []).count == 1 })
-        let pieces = TripRouteGeometry.pieces(for: corridor.choice, cache: TripRouteGeometry.Cache(package: package))
-        // Each drawn piece is real track of one row; nothing bridges the rows.
-        #expect(pieces.allSatisfy { !$0.isConnector })
-        #expect(Set(pieces.compactMap(\.lineID)) == Set(ids))
-        #expect(pieces.count == 2)
     }
 
     @Test("Same-name stations with separate codes do not join (TX 浅草 vs Tobu 浅草)")

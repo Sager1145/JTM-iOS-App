@@ -52,6 +52,40 @@ struct SystemTripsMetalCompileTests {
         #expect(MetalRailHostView.matchesViewport(camera, width: 1513, height: 940))
     }
 
+    @Test func cityTripMeshCoversCrossScreenPanButNotDistantViewports() {
+        for viewport in [Vec2(440, 956), Vec2(1366, 1024)] {
+            let camera = CameraState(center: .zero, mapPointsPerPoint: 96,
+                                     viewportPt: viewport, contentScale: 2)
+            let rect = camera.visibleMapRect.insetBy(-28 * camera.mapPointsPerPoint)
+            let held = MetalRailHostView.tripBuildRect(visible: rect, camera: camera)
+            for direction in [Vec2(1, 0), Vec2(-1, 0), Vec2(0, 1), Vec2(0, -1)] {
+                let drag = direction * viewport * camera.mapPointsPerPoint
+                let moved = Rect2(center: camera.center + drag * 0.8,
+                                  halfWidth: rect.width / 2, halfHeight: rect.height / 2)
+                #expect(held.union(moved) == held)
+                #expect(!held.contains(camera.center + drag * 2))
+            }
+        }
+    }
+
+    @Test func tripMeshCoversOffCenterPinchAcrossTokyoAndJapan() {
+        // Camera pairs from the 286-trip pinch trace. The pinch target
+        // above the drawer shifts the centre as well as doubling the span.
+        func camera(_ lat: Double, _ lon: Double, _ scale: Double) -> CameraState {
+            CameraState(center: Geo.mapPoint(lon: lon, lat: lat), mapPointsPerPoint: scale,
+                        viewportPt: Vec2(440, 956), contentScale: 3)
+        }
+        for (start, end) in [
+            (camera(35.702450, 139.749906, 103.3064), camera(35.679272, 139.749997, 206.6047)),
+            (camera(41.285315, 137.981124, 20661.2750), camera(36.856693, 138.000571, 41320.9422))
+        ] {
+            let initial = start.visibleMapRect.insetBy(-28 * start.mapPointsPerPoint)
+            let held = MetalRailHostView.tripBuildRect(visible: initial, camera: start)
+            let exposed = end.visibleMapRect.insetBy(-28 * end.mapPointsPerPoint)
+            #expect(held.union(exposed) == held)
+        }
+    }
+
     @Test func railProjectionFollowsMapViewport() throws {
         let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         map.isPitchEnabled = false
@@ -206,6 +240,12 @@ struct SystemTripsMetalCompileTests {
                 case .trip(let trip):
                     try tiles.append(kind: .trip, trainID: input.trainID, fingerprint: input.fingerprint,
                                      country: country, trip: trip)
+                    if !trip.gaps.isEmpty {
+                        for leg in trip.routeLegs ?? [] where leg.status != "ok" {
+                            print("Route gap \(input.trainID) stops \(leg.fromStopIndex)...\(leg.toStopIndex) "
+                                + "\(leg.status) \(leg.reason ?? leg.method) \(leg.notes) \(leg.competingIntervals ?? [])")
+                        }
+                    }
                     #expect(trip.gaps.isEmpty, "\(country) \(input.trainID) has gaps: \(trip.gaps)")
                     if country == "tw", input.train.operatorID == "op:tw:6" {
                         let tra = Set(pack.allLineIDs().filter { $0.lineID.hasPrefix("tw-tra-") }.map(\.lineInt))

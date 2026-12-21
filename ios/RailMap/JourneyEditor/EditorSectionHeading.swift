@@ -68,6 +68,7 @@ struct TripChoiceList<Value: Hashable>: View {
             }
             .buttonStyle(RailRowPressStyle(cornerRadius: RailRadius.control))
             .accessibilityAddTraits(selection == value ? [.isSelected] : [])
+            .listRowBackground(RailPalette.panel)
         }
         .navigationTitle(title)
         .railInlineNavigation()

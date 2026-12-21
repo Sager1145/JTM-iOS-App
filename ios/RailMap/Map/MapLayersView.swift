@@ -34,7 +34,7 @@ struct MapLayersView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            RailMenuList {
                 // 全部線路: the shipped network. Its lines are the rail's own
                 // train button and are deliberately not repeated here (see the
                 // type note); what had no switch at all until now is what it

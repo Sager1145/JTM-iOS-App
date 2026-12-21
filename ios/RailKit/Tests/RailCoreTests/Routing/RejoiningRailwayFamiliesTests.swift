@@ -39,16 +39,6 @@ struct RejoiningRailwayFamiliesTests {
         ]
     }()
 
-    private func network(package: CompactPackage, item: Case) -> RouteNetwork {
-        RouteNetwork(lines: package.lines.filter { $0.id == item.trunk || $0.id == item.branch }.map { line in
-            RouteNetwork.Line(
-                lineId: line.id, name: line.name, operator: line.operator,
-                isLoop: line.isLoop, alignmentDirection: line.alignmentDirection,
-                parts: DisplayParts.parts(for: line), intervals: RailIntervalCodes.intervals(for: line),
-                compactLine: line)
-        })
-    }
-
     // Explicitly authored fixture intervals exercise legacy rendering. These
     // chains are not evidence for production cross-row junction inference.
     private func authoredChoice(package: CompactPackage, item: Case, reverse: Bool = false) -> RailwayRouteChoices.Choice? {
@@ -92,46 +82,4 @@ struct RejoiningRailwayFamiliesTests {
         }
     }
 
-    @Test("Legacy full-span source geometry resolves the same selected multi-row path in both orders",
-          arguments: cases)
-    func automaticPhysicalMatch(item: Case) throws {
-        let package = try PortFixtures.package(country: "jp")
-        let choice = try #require(authoredChoice(package: package, item: item))
-        let network = network(package: package, item: item)
-        let trunk = try #require(package.lines.first { $0.id == item.trunk })
-        for forward in item.bidirectional ? [true, false] : [true] {
-            let from = forward ? item.origin : item.destination
-            let to = forward ? item.destination : item.origin
-            let codes = forward ? choice.sectionCodes : Array(choice.sectionCodes.reversed())
-            let codedHints = RouteHints(
-                requiredLineIDs: choice.lineIDs, sectionCodes: codes,
-                fromStationCode: from, toStationCode: to)
-            let source = try #require(network.sourceCertification(for: codedHints)?.geometry)
-            let coded = try #require(network.canonicalizeRouteFeature(
-                RouteFeature(geometry: nil, hints: codedHints)))
-            // The solver gives one continuous hop, including a connector
-            // between the two Omiya platform anchors sharing its station code.
-            // Source/canonical paths retain that gap as separate strokes.
-            let automatic = try #require(network.canonicalizeRouteFeature(RouteFeature(
-                geometry: .lineString(source.lines.flatMap { $0 }),
-                hints: .init(requiredLineNames: [trunk.name], requiredOperatorNames: [trunk.operator],
-                             fromStationCode: from, toStationCode: to))))
-            #expect(Set(automatic.displayLineIds) == Set([item.trunk, item.branch]))
-            #expect(automatic.displayLineIds == coded.displayLineIds)
-            let identicalGeometry = automatic.geometry == coded.geometry
-            #expect(identicalGeometry, "\(item.branch): forward=\(forward), source path must determine every interval")
-            let origin = try #require(choice.stations.first { $0.code == from })
-            let destination = try #require(choice.stations.first { $0.code == to })
-            // One code can identify separate conventional/Shinkansen platform
-            // coordinates at Nagasaki. Use this selected physical row's anchor.
-            let fromCoordinate = try #require(trunk.stations.first { $0.id == origin.code })
-                .coordinate
-            let toCoordinate = try #require(trunk.stations.first { $0.id == destination.code })
-                .coordinate
-            #expect(source.lines.first?.first == fromCoordinate)
-            #expect(source.lines.last?.last == toCoordinate)
-            #expect(automatic.geometry.lines.first?.first == fromCoordinate)
-            #expect(automatic.geometry.lines.last?.last == toCoordinate)
-        }
-    }
 }

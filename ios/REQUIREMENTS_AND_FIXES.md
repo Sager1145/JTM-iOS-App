@@ -387,3 +387,44 @@ above are from the simulator. The app was left unopened on the phone.
   the original zoom with unchanged journeys. The Sakai probe returned
   3 → 0 → 3 journeys as private railways were toggled off and on.
   A pointer regression covers Groups, Edit, Cancel, drag and X twice.
+
+### 2026-12-20 — Saved journeys, workspace and map responsiveness
+
+- Edit exposes Add station between the endpoints. With more than two
+  recorded stops, choose a numbered gap first. Single-station search uses
+  the recorded lines as hints and checks stop order. The per-gap section
+  picker remains available for bulk insertion.
+- Planned vias and recorded visits share the station action menu, picker
+  and order checks. Recorded endpoints can also be replaced, extended or
+  removed. Keep at least two visits and preserve clocks on the original
+  visits when moving the start or end. Editing a station invalidates the
+  old route sections and confirmation.
+- Keep the native tab bar mounted. Scroll Stats under the bar and reserve
+  clearance at the end. Remove the compact iPad search field from the
+  accessibility tree until the panel opens.
+- Restart the opening task for each trip motion instance. Bound the initial
+  timeline wait to 150 ms so a pending load cannot strand the card.
+- Prefetch Metal drawables off the main thread and discard stale sizes.
+  Defer partial trip mesh publication while pinching with an existing mesh.
+  Measure camera-to-submission delay separately from display link gaps.
+- Scoped Catalyst checks covered close/reopen while loading, card return
+  and Stats geometry. iPad zoom exceeded the 150 ms limit intermittently.
+  Physical-device frame pacing and the full motion matrix remain unverified.
+- Open trip cards from the tapped row in Upcoming, History, search,
+  group members and the group picker. Capture each row's own date and
+  labels even if the same trip appears twice. Statistics records supply
+  their bounds. Only direct single-trip map picks keep the bottom slide.
+- Keep the overlapping trips list mounted underneath the selected card.
+  The card expands from the tapped candidate. Its X returns to the same
+  scroll position. Only the chooser's own X returns to the previous panel.
+- Keep the collapsed date visible. Move and scale one styled label per
+  field in both directions. Stage late timeline results until the opening
+  mask settles and retain the source until the return spring is removed.
+
+### Shared menu glass
+
+Use the same regular Liquid Glass for app-owned sheets, docked panels and
+Share. A pushed page inherits its container's backdrop. Grouped forms and
+lists use semantic row fills over the glass. Keep native menus and system
+pickers system-managed. Respect Reduce Transparency and Increase Contrast.
+Keep photo previews, tickets and exported images independent of menu styling.

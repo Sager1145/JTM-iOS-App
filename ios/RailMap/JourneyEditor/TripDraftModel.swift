@@ -130,6 +130,7 @@ final class TripDraftModel {
     var pendingTimeInput: Set<Field> = []
     var orderLines: [String: CompactPackage.Line] = [:]
     var insertion: Insertion?
+    var stationEdit: StationEdit?
     var stationOrderEvidence: [String]?
     var fillingPasses = false
     var stationFillMessage: String?
@@ -607,6 +608,7 @@ final class TripDraftModel {
         limitedExpressName = ""
         stationOrderEvidence = nil
         insertion = nil
+        stationEdit = nil
         pendingTimeInput.removeAll()
         orderLines.removeAll()
         origin = nil

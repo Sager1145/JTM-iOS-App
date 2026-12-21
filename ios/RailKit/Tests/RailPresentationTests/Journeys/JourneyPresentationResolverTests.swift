@@ -199,6 +199,15 @@ struct JourneyPresentationResolverTests {
 
     // MARK: - §7.5 / §11.2 no permanent success badge
 
+    @Test("A resolved trip keeps Journey information available alongside Locate")
+    func resolvedDetailsAreReachable() {
+        let presentation = JourneyPresentationResolver.selected(
+            train: Self.train(), route: .resolved, phase: nil)
+        #expect(presentation.primaryAction == .locate)
+        #expect(presentation.secondaryActions.filter { $0 == .inspectDetails }.count == 1)
+        #expect(presentation.secondaryActions.last == .delete)
+    }
+
     @Test("A resolved route produces no status badge")
     func resolvedHasNoSuccessBadge() {
         let presentation = JourneyPresentationResolver.selected(

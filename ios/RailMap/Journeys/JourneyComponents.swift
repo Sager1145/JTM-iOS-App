@@ -185,7 +185,7 @@ struct RouteTimingView: View {
     /// any measured constant that could drift from what `endpoint` renders.
     private var nameFont: Font { .headline }
     private var timeFont: Font {
-        if isListRow { return .subheadline.weight(.medium) }
+        if isListRow { return .subheadline.weight(.semibold) }
         return (usesSmallTimes ? Font.caption : Font.title3).weight(.semibold)
     }
 
@@ -466,6 +466,21 @@ struct PlatformBadge: View {
 
 // MARK: - §7.1 JourneySummary
 
+/// The stored day is also the expanded chip's text. Keep the same year,
+/// month and day even when a list section already has a date divider.
+@MainActor enum TripCardDate {
+    static func text(_ raw: String?, localization: AppLocalization) -> String {
+        if let raw, !raw.isEmpty, raw != Dates.undated, raw != Dates.allDates { return raw }
+        return TripDateLabel.label(raw, .compact, language: localization.language)
+    }
+}
+
+extension View {
+    func tripMetadataText(_ size: Font.TextStyle) -> some View {
+        font(.system(size, weight: .regular)).foregroundStyle(RailPalette.detail)
+    }
+}
+
 /// Each list row is a single service. Statistics supplies its own surrounding block.
 struct JourneySummaryRow: View {
     enum Surface { case list, inherited }
@@ -497,9 +512,7 @@ struct JourneySummaryRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     #endif
                 }
-                #if os(iOS) && !targetEnvironment(macCatalyst)
                 .modifier(RideDetailContent.VisibleRow(train: train))
-                #endif
                 .padding(.vertical, RailSpacing.s12)
                 .background {
                     #if targetEnvironment(macCatalyst)
@@ -556,8 +569,7 @@ struct JourneySummaryRow: View {
     }
 
     private func listMetadata(_ name: JourneyTitle.CardName?) -> some View {
-        let date = train.date.flatMap { $0.isEmpty ? nil : $0 }
-            ?? TripDateLabel.label(nil, .compact, language: localization.language)
+        let date = TripCardDate.text(train.date, localization: localization)
         return VStack(alignment: .leading, spacing: RailSpacing.s2) {
             HStack(alignment: .firstTextBaseline, spacing: RailSpacing.s8) {
                 if !previewsGroup && (train.visible == false || itineraries?.groupVisibility.includes(train) == false) {
@@ -577,8 +589,7 @@ struct JourneySummaryRow: View {
                     .railText(.tertiary)
             }
         }
-        .font(.footnote)
-        .foregroundStyle(RailPalette.detail)
+        .tripMetadataText(.footnote)
         .fixedSize(horizontal: false, vertical: true)
     }
 

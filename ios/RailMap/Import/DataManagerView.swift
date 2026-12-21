@@ -56,7 +56,7 @@ struct DataManagerView: View {
     }
 
     var body: some View {
-        List {
+        RailMenuList {
             // Order (audit A11): status and error cards, Export, Backup
             // directly under it, Routes, Sample trips, Railway data, Danger
             // zone. Importing adds trips, so it lives in the tab bar's Add
@@ -70,6 +70,7 @@ struct DataManagerView: View {
             availabilitySection
             dangerSection
         }
+        .accessibilityIdentifier("dataLibraryList")
         .navigationTitle(localization.text("nav.dataLibrary", fallback: "Data Library"))
         .railInlineNavigation()
         .task(id: exportAction) {

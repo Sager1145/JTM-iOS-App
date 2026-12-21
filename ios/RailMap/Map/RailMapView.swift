@@ -52,6 +52,7 @@ struct RailMapView: View {
     /// none. See ``Coordinator/handleMapTap(_:)``: a touch cannot hover, so
     /// the choice between crossing lines is handed up rather than guessed at.
     var onSelectRide: ([String]) -> Void
+    var onSelectStation: (StationCard) -> Void = { _ in }
 
     /// The 顯示調節 numbers.
     ///
@@ -133,7 +134,7 @@ struct RailMapView: View {
             localization: localization,
             labelLanguage: localization?.language,
             riddenRoutes: riddenRoutes,
-            onSelectRide: onSelectRide
+            onSelectRide: onSelectRide, onSelectStation: onSelectStation
         )
         .overlay {
             if let pickID {
@@ -178,6 +179,7 @@ struct RailMapView: View {
         var labelLanguage: Localization.Language? = nil
         var riddenRoutes: RiddenRouteStore?
         var onSelectRide: ([String]) -> Void
+        var onSelectStation: (StationCard) -> Void = { _ in }
 
         /// MapKit need not send a camera callback when only the window size
         /// changes. Report layout separately so Stage Manager and Mac resizing
@@ -242,10 +244,15 @@ struct RailMapView: View {
                 // On a small portrait phone, keep that sweep above the right
                 // toolbar and resident sheet as well as inside the map.
                 let centeredProbe = UITestLaunchConfiguration.current[.centeredGestureTarget] == "1"
-                let targetCenterY = bounds.height * (
-                    !centeredProbe && bounds.width < 500 && bounds.height > bounds.width ? 0.3 : 0.5)
+                // MapKit centers the camera inside the margins reserved
+                // for the dock, including on a portrait iPad. A probe at
+                // bounds.midX would tap empty track west of the station.
+                let viewport = bounds.inset(by: layoutMargins)
+                let targetCenterX = centeredProbe ? viewport.midX : (bounds.width + left - right) / 2
+                let targetCenterY = centeredProbe ? viewport.midY : bounds.height * (
+                    bounds.width < 500 && bounds.height > bounds.width ? 0.3 : 0.5)
                 gestureTarget?.frame = CGRect(
-                    x: left + (bounds.width - left - right - targetSide) / 2,
+                    x: targetCenterX - targetSide / 2,
                     y: targetCenterY - targetSide / 2,
                     width: targetSide, height: targetSide)
                 #endif
@@ -276,10 +283,13 @@ struct RailMapView: View {
             // it is compiled out of release builds and cannot intercept input.
             let renderStatus = RouteStressStatusLabel(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
             let stress = RouteStressHarness.enabled
-            renderStatus.readStatus = { [weak coordinator = context.coordinator, weak renderStatus, weak mapView] in
+            renderStatus.readStatus = { [weak coordinator = context.coordinator, weak renderStatus, weak mapView, weak controller] in
                 let geometry = (mapView?.superview as? MetalRailHostView)?.geometryStatus ?? ""
                 let selection = stress ? (coordinator?.stressSelectionReadiness() ?? "") : ""
-                return (renderStatus?.text ?? "") + geometry + selection
+                let style = (mapView?.preferredConfiguration as? MKStandardMapConfiguration)?.emphasisStyle
+                let intent = ";cameraIntent:\(controller?.cameraIntentRevision ?? 0);focusRevision:\(controller?.focusRequestCount ?? 0);basemapMuted:\(style == .muted ? 1 : 0)"
+                let fit = ";fitRevision:\(controller?.explicitFitRevision ?? 0);focusBottom:\(controller?.lastExplicitFitBottom ?? 0)"
+                return (renderStatus?.text ?? "") + geometry + selection + intent + fit
             }
             renderStatus.text = " "
             renderStatus.textColor = .clear
@@ -321,6 +331,7 @@ struct RailMapView: View {
             context.coordinator.mapView = mapView
             context.coordinator.observeMemoryWarnings()
             context.coordinator.onSelectRide = onSelectRide
+            context.coordinator.onSelectStation = onSelectStation
             context.coordinator.controller = controller
             controller.mapView = mapView
 #if DEBUG
@@ -437,6 +448,7 @@ struct RailMapView: View {
             let mapView = container.mapView
             context.coordinator.controller = controller
             context.coordinator.onSelectRide = onSelectRide
+            context.coordinator.onSelectStation = onSelectStation
             context.coordinator.localization = localization
             controller.updateTripLabelViewport()
             container.setLabelLanguage(labelLanguage)

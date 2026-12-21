@@ -73,6 +73,14 @@ the bundle copies. The native Japanese name table is pinned in
 from the verified native station dataset when station identities change.
 Normal builds need no external station-name archives.
 
+To regenerate the native map labels from the pinned station table, run
+`python3 tools/build-jp-display-names.py --source-data /path/to/data` from
+`ios/` with the matching verified operator archives. The data directory must
+contain `station-english-verified-jp-east.json` and both `central-ja.json`
+and `central-en.json` under `station-english-sources/jp/`. Use
+`--output /path/to/preview.json` to inspect a candidate before replacing
+the bundled `jp-display-names.json`. This leaves the web tables unchanged.
+
 See the [Mac regression checklist](docs/JTM-Mac-0.2-9-Test-Plan.md).
 
 ## Mac keyboard shortcuts

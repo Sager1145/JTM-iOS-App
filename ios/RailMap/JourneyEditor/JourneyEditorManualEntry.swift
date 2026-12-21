@@ -163,7 +163,7 @@ struct VehiclePickerView: View {
     @State private var typed = ""
 
     var body: some View {
-        List {
+        RailMenuList {
             Section {
                 HStack {
                     TextField(localization.text("ios.editor.vehicleType"), text: ($typed).railTraced("TextField"))

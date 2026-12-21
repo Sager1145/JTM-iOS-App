@@ -178,7 +178,6 @@ struct RegressionGuardArtifactRevisions {
     }
 
     private static func samples(_ root: URL) -> [Artifact] {
-        let swiftVersion = RouteGraph.routeSolverCacheVersion
         let jsVersion = ArtifactProvenance.jsRouteSolverCacheVersion(root: root)
         return datasets.map { dataset in
             let directory = "app/data/\(dataset.directory)"
@@ -190,9 +189,6 @@ struct RegressionGuardArtifactRevisions {
             var diffs: [String] = []
             let context = manifest["solver_context"] as? [String: Any] ?? [:]
             let version = context["solver_version"] as? String ?? "none"
-            if version != swiftVersion {
-                diffs.append("solver_version (RouteGraph.routeSolverCacheVersion) \(version) → \(swiftVersion)")
-            }
             if version != jsVersion {
                 diffs.append("solver_version (ROUTE_SOLVER_CACHE_VERSION in app-config.js) \(version) → \(jsVersion)")
             }
@@ -388,18 +384,6 @@ struct RegressionGuardArtifactRevisions {
     }
 
     // MARK: - tests
-
-    @Test func jsAndSwiftSolverVersionsAgree() throws {
-        let root = try PortFixtures.repositoryRoot()
-        let js = ArtifactProvenance.jsRouteSolverCacheVersion(root: root)
-        #expect(
-            js == RouteGraph.routeSolverCacheVersion,
-            """
-            app/public/app-config.js ROUTE_SOLVER_CACHE_VERSION is \(js) but \
-            RouteGraph.routeSolverCacheVersion is \(RouteGraph.routeSolverCacheVersion); \
-            bump both together (routeDrawnCacheVersion is native-only).
-            """)
-    }
 
     @Test func bundledSampleDatasetsMatchTheirInputs() {
         Self.fail("Bundled sample datasets are stale", .sample)

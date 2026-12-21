@@ -6,7 +6,7 @@ final class TrainServicePatternUITests: XCTestCase {
         try await super.setUp()
         continueAfterFailure = false
         await MainActor.run {
-            XCUIDevice.shared.orientation = .portrait
+            UITestLaunchSupport.orientDevice(.portrait)
         }
     }
 
@@ -26,7 +26,9 @@ final class TrainServicePatternUITests: XCTestCase {
         let exactSearch = app.searchFields.firstMatch
         XCTAssertTrue(exactSearch.waitForExistence(timeout: 8))
         exactSearch.tap()
-        exactSearch.typeText("しなの\n")
+        // The bare name also matches the Shinano Railway operator filter.
+        // Identify the JR Central service by both name and train number.
+        exactSearch.typeText("しなの 1001M\n")
 
         let row = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@",
@@ -38,9 +40,10 @@ final class TrainServicePatternUITests: XCTestCase {
                 .press(forDuration: 0.1, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         }
         XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(row.label.contains("07:00"))
+        XCTAssertTrue(row.label.contains("しなの 1"), row.label)
+        XCTAssertFalse(row.label.contains("07:00"), row.label)
         XCTAssertTrue(row.label.contains("名古屋"))
-        XCTAssertTrue(row.label.contains("未確認"))
+        XCTAssertTrue(row.label.contains("Unverified:"))
         XCTAssertEqual(app.buttons.matching(identifier: row.identifier).count, 0,
                        "Unverified route facts must remain read-only.")
         let details = app.buttons.matching(NSPredicate(
@@ -57,9 +60,8 @@ final class TrainServicePatternUITests: XCTestCase {
             .matching(identifier: "timetableStop-1").firstMatch
         XCTAssertTrue(originTime.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(originTime.label.contains("名古屋"))
-        XCTAssertTrue(originTime.label.contains("07:00"))
-        XCTAssertTrue(originTime.label.contains("掲載なし"),
-                      "Missing source arrival time must not become a made-up 00:00.")
+        XCTAssertEqual(originTime.label, "名古屋, Arr. Not listed, Dep. Not listed",
+                       "The stops-only catalog must never fabricate an arrival or departure.")
     }
 
     private func hachiojiJourney(date: String?) -> [String: Any] {

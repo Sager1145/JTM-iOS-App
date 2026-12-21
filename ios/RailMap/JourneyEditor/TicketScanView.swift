@@ -29,7 +29,7 @@ struct TicketScanView: View {
     @State private var readTask: Task<Void, Never>?
 
     var body: some View {
-        Form {
+        RailMenuForm {
             sourceSection
         }
         .accessibilityIdentifier("ticketScanForm")

@@ -208,7 +208,16 @@ final class RailNetworkStore {
     func release(owner _: String) {}
     func trimForMemoryPressure() { journeyLogos.removeAllObjects() }
 
-    func linePreview(region _: Region, lineID: String, era _: DisplayNetworkEra) async throws -> RailwayLinePreview {
-        throw LinePreviewError.unavailable(lineID)
+    func linePreview(region: Region, lineID: String) async throws -> RailwayLinePreview {
+        let country = region.code
+        let package = try await DisplayNetworkCache.shared.package(country: country)
+        try Task.checkCancellation()
+        guard package.country.lowercased() == country,
+              let line = package.lines.first(where: { $0.id == lineID }),
+              let preview = try await RailwayLinePreview.make(line: line, country: country) else {
+            throw LinePreviewError.unavailable(lineID)
+        }
+        try Task.checkCancellation()
+        return preview
     }
 }

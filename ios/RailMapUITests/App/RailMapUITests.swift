@@ -10,17 +10,23 @@ final class RailMapUITests: XCTestCase {
 
     func testAllJourneyFinalCardClearsTabBar() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
 
         for stage in ["medium", "expanded"] {
-            let app = launch(tab: "all", stage: stage, sample: "train-store")
+            let app = launch(tab: "all", stage: stage, sample: "train-store",
+                             launchArguments: ["-interface-language", "en"])
             XCTAssertTrue(element("journeyRow-journey_A9554752F257CDA52831A6C0EED248AF", in: app)
                 .waitForExistence(timeout: 20))
-            let date = element("journeyFilterButton", in: app)
-            XCTAssertTrue(date.isHittable)
-            date.tap()
+            // A native Menu may expose its SwiftUI label before its button.
+            // Hit the actual button frame and verify the menu it opens.
+            let date = app.buttons["journeyFilterButton"].firstMatch
+            XCTAssertTrue(date.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.frame.contains(date.frame))
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: date.frame.midX, dy: date.frame.midY)).tap()
+            let label = TripDateLabel.label("2026-07-03", .compact, language: .en)
             let day = app.buttons.matching(NSPredicate(
-                format: "label CONTAINS %@", "2026-07-03")).firstMatch
+                format: "label CONTAINS %@", label)).firstMatch
             XCTAssertTrue(day.waitForExistence(timeout: 5))
             // Native menus expose offscreen entries before they can receive
             // a tap. Reveal the actual date rather than letting tap's
@@ -34,7 +40,7 @@ final class RailMapUITests: XCTestCase {
             XCTAssertTrue(day.isHittable)
             day.tap()
             let selectedDate = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "value CONTAINS %@", "2026-07-03"),
+                predicate: NSPredicate(format: "value CONTAINS %@", label),
                 object: date)
             XCTAssertEqual(XCTWaiter.wait(for: [selectedDate], timeout: 5), .completed)
 
@@ -71,7 +77,7 @@ final class RailMapUITests: XCTestCase {
     }
 
     func testDuoFoldedSearchKeepsNativeDestinationsReachable() throws {
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         let app = launch(tab: "search", stage: "medium",
                          launchArguments: ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
         func destination(_ title: String) -> XCUIElement {
@@ -162,7 +168,7 @@ final class RailMapUITests: XCTestCase {
     }
 
     func testDuoExpandedMenuKeepsBoundsWithKeyboard() throws {
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         let app = launch(tab: "search", stage: "medium", sample: "train-store",
                          launchArguments: ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
         // Native tabs: Upcoming (hosts search), History and Stats.
@@ -236,7 +242,7 @@ final class RailMapUITests: XCTestCase {
     }
     private func assertPhoneMenuBottomGap(stage: String) throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         let app = launch(tab: "all", stage: stage, sample: "train-store")
         let viewport = element("workspaceMenuViewport", in: app)
         let tabs = app.tabBars.firstMatch
@@ -376,7 +382,7 @@ final class RailMapUITests: XCTestCase {
     }
 
     func testCompactHeaderDragRevealsTheDestinationContent() throws {
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         try XCTSkipUnless(
             UIDevice.current.userInterfaceIdiom == .phone,
             "The compact sheet gesture is a phone-window assertion.")
@@ -413,12 +419,12 @@ final class RailMapUITests: XCTestCase {
 
     func testPhoneMenuHeaderDragsInBothDirectionsRepeatedly() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         try assertRepeatedHeaderDrags(isDocked: false)
     }
 
     func testDuoHeaderSlowDragExpandsAndReturnsRepeatedly() throws {
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         let app = launch(tab: "upcoming", stage: "medium",
                          launchArguments: ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"])
         let header = element("panelHeader", in: app)
@@ -452,8 +458,8 @@ final class RailMapUITests: XCTestCase {
 
     func testIPadMenuToggleKeepsOrdinaryTitleStable() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
-        XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        UITestLaunchSupport.orientDevice(.landscapeLeft)
+        defer { UITestLaunchSupport.orientDevice(.portrait) }
         try assertRepeatedHeaderDrags(isDocked: true)
     }
 
@@ -500,8 +506,40 @@ final class RailMapUITests: XCTestCase {
             close.click()
             XCTAssertTrue(close.waitForNonExistence(timeout: 10))
             XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(row.label.contains("2026-07-03"), row.label)
             XCTAssertFalse(element("newTripForm", in: app).exists)
         }
+    }
+
+    func testMacStatsScrollsUnderNativeTabBar() throws {
+        let app = launch(tab: "stats", stage: "medium", sample: "train-store")
+        let bar = app.tabBars.firstMatch
+        let scroll = app.scrollViews["workspaceMenuViewport"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 12))
+        XCTAssertTrue(scroll.waitForExistence(timeout: 15))
+        XCTAssertTrue(element("statisticsTicket", in: app).waitForExistence(timeout: 45))
+        let original = bar.frame
+        print("STATS_GEOMETRY scroll=\(scroll.frame) bar=\(original)")
+        XCTAssertGreaterThanOrEqual(scroll.frame.maxY, original.maxY - 1)
+        XCTAssertEqual(bar.buttons.count, 4)
+        attach(app, named: "stats-native-start")
+        scroll.scroll(byDeltaX: 0, deltaY: -330)
+        attach(app, named: "stats-native-middle")
+        for _ in 0..<4 { scroll.scroll(byDeltaX: 0, deltaY: -1200) }
+        let snapshot = try scroll.snapshot()
+        func lastLabel(_ node: XCUIElementSnapshot) -> CGFloat? {
+            if node.elementType == .staticText, !node.frame.isEmpty, node.frame.intersects(snapshot.frame) {
+                return node.frame.maxY
+            }
+            return node.children.compactMap { lastLabel($0) }.max()
+        }
+        let final = lastLabel(snapshot)
+        XCTAssertNotNil(final)
+        if let final { XCTAssertLessThanOrEqual(final, original.minY) }
+        XCTAssertEqual(bar.frame.minY, original.minY, accuracy: 1)
+        attach(app, named: "stats-native-end")
+        bar.buttons.element(boundBy: 1).click()
+        XCTAssertTrue(element("journeySearchField", in: app).waitForExistence(timeout: 8))
     }
 
     func testMacMenuToggleKeepsOrdinaryTitleStable() throws {
@@ -511,8 +549,8 @@ final class RailMapUITests: XCTestCase {
 
     func testIPadMenuHeaderDoesNotOwnAResizeGesture() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
-        XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        UITestLaunchSupport.orientDevice(.landscapeLeft)
+        defer { UITestLaunchSupport.orientDevice(.portrait) }
         let app = launch(tab: "search", stage: "compact")
         let header = element("panelHeader", in: app)
         let toggle = element("dockPanelToggle", in: app)
@@ -534,6 +572,10 @@ final class RailMapUITests: XCTestCase {
         let search = element("journeySearchField", in: app)
         XCTAssertTrue(header.waitForExistence(timeout: 8))
         XCTAssertFalse(search.isHittable, "The compact menu must keep Search clear of the tab bar.")
+        let editor = app.textFields["journeySearchField"].firstMatch
+        if isDocked {
+            XCTAssertFalse(editor.exists, "A collapsed editor must leave the accessibility tree.")
+        }
         let compactTop = header.frame.minY
         let originalLabel = header.label
         let originalHeight = header.frame.height
@@ -568,6 +610,7 @@ final class RailMapUITests: XCTestCase {
                 let mediumTop = header.frame.minY
                 XCTAssertLessThan(mediumTop, compactTop - 80, "The menu must reach the half stop.")
                 XCTAssertEqual(stage.value as? String, "medium")
+                XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 8))
                 attach(app, named: "\(device)-drag-medium-\(cycle)")
 
                 advanceDock()
@@ -581,6 +624,7 @@ final class RailMapUITests: XCTestCase {
                 let fullTop = header.frame.minY
                 XCTAssertLessThan(fullTop, mediumTop - 80, "The menu must reach the full stop.")
                 XCTAssertEqual(stage.value as? String, "expanded")
+                XCTAssertTrue(editor.isHittable)
                 attach(app, named: "\(device)-drag-open-\(cycle)")
 
                 advanceDock()
@@ -589,6 +633,7 @@ final class RailMapUITests: XCTestCase {
                 }, evaluatedWith: header)
                 waitForExpectations(timeout: 8)
                 XCTAssertFalse(search.isHittable, "Collapsed Search must not overlap the tab bar.")
+                XCTAssertFalse(editor.exists, "Collapsed Search must not take accessibility focus.")
                 XCTAssertGreaterThan(header.frame.minY, fullTop + 80)
                 XCTAssertEqual(header.frame.minY, compactTop, accuracy: 28)
                 XCTAssertEqual(header.frame.height, originalHeight, accuracy: 1)
@@ -616,6 +661,7 @@ final class RailMapUITests: XCTestCase {
                 }, evaluatedWith: header)
                 waitForExpectations(timeout: 8)
                 XCTAssertFalse(search.isHittable, "Collapsed Search must not overlap the tab bar.")
+                XCTAssertFalse(editor.exists, "Collapsed Search must not take accessibility focus.")
                 XCTAssertGreaterThan(header.frame.minY, openTop + 80)
                 XCTAssertEqual(header.frame.minY, compactTop, accuracy: 28)
                 XCTAssertEqual(header.frame.height, originalHeight, accuracy: 1)
@@ -680,8 +726,8 @@ final class RailMapUITests: XCTestCase {
         try XCTSkipUnless(
             UIDevice.current.userInterfaceIdiom == .pad,
             "Landscape sidebar coverage belongs to iPad; iPhone remains portrait-only.")
-        XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        UITestLaunchSupport.orientDevice(.landscapeLeft)
+        defer { UITestLaunchSupport.orientDevice(.portrait) }
 
         let app = launch(tab: "all", stage: "expanded")
         XCTAssertTrue(element("panelHeader", in: app).waitForExistence(timeout: 8))
@@ -697,7 +743,7 @@ final class RailMapUITests: XCTestCase {
 
     func testPhoneMapRailStaysAboveMenu() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
 
         for stage in ["compact", "medium"] {
             let app = launch(tab: "all", stage: stage)
@@ -776,10 +822,51 @@ final class RailMapUITests: XCTestCase {
         }
     }
 
+    /// List-origin trips share the current panel height until the first drag.
+    /// Measure the actual four-action stop rather than a fixed device height.
+    private func lowerTrip(_ app: XCUIApplication, title: XCUIElement) {
+        let close = app.buttons["journeyBackToList"].firstMatch
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        let screen = app.frame
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: screen.width / 2, dy: close.frame.midY - screen.minY))
+        start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+        let lowered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            title.exists && title.frame.minY > screen.midY && close.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [lowered], timeout: 8), .completed)
+        let primary = app.buttons["journeyPrimaryAction"].firstMatch
+        for id in ["journeyPrimaryAction", "journeyMenuEdit", "rideGroups", "journeyMoreActions"] {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5), id)
+            XCTAssertTrue(screen.contains(button.frame), id)
+            XCTAssertEqual(button.frame.midY, primary.frame.midY, accuracy: 2)
+            XCTAssertLessThan(screen.maxY - button.frame.maxY, 80)
+        }
+    }
+
+    /// Travel past the midpoint of the actual sheet. A fixed 330 pt pull
+    /// falls short on Max phones and leaves settling up to release velocity.
+    private func raiseTrip(_ app: XCUIApplication, title: XCUIElement) {
+        let close = app.buttons["journeyBackToList"].firstMatch
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        let screen = app.frame
+        let grip = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: screen.width / 2, dy: close.frame.midY - screen.minY))
+        grip.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.10)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        let raised = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            title.exists && title.frame.minY < screen.minY + screen.height * 0.25 && close.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [raised], timeout: 8), .completed)
+    }
+
     func testJourneyFocusLowersMenuAndFitsAboveItsLowestEdge() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        XCUIDevice.shared.orientation = .portrait
-        let app = launch(tab: "all", stage: "expanded", sample: "train-store")
+        UITestLaunchSupport.orientDevice(.portrait)
+        let app = launch(tab: "all", stage: "expanded", sample: "train-store",
+                         launchArguments: ["-interface-language", "en"])
         // Exercise the short same-line Mishima–Numazu journey. The primary
         // action assertion below prevents a partial route from standing in
         // for the actual Locate action.
@@ -789,6 +876,8 @@ final class RailMapUITests: XCTestCase {
         row.tap()
         let title = element("selectedJourney-\(id)", in: app)
         XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertLessThan(title.frame.minY, app.frame.height * 0.25)
+        lowerTrip(app, title: title)
         let lowestTop = title.frame.minY
 
         // Editing can temporarily remove the presented menu from view.
@@ -797,12 +886,7 @@ final class RailMapUITests: XCTestCase {
         element("newTripCancel", in: app).tap()
         XCTAssertTrue(title.waitForExistence(timeout: 8))
 
-        let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -330)))
-        let raised = expectation(
-            for: NSPredicate { _, _ in title.exists && title.frame.minY < lowestTop - 80 },
-            evaluatedWith: app)
-        wait(for: [raised], timeout: 8)
+        raiseTrip(app, title: title)
         let status = element("railMapRenderStatus", in: app)
         func metric(_ name: String) -> Double {
             let prefix = name + ":"
@@ -812,6 +896,8 @@ final class RailMapUITests: XCTestCase {
         }
         let focus = element("journeyPrimaryAction", in: app)
         XCTAssertEqual(focus.label, "Locate route", "This regression must exercise the actual locate action.")
+        let priorFit = metric("fitRevision")
+        XCTAssertGreaterThanOrEqual(priorFit, 0)
         focus.tap()
         let lowered = expectation(
             for: NSPredicate { _, _ in title.exists && title.frame.minY >= lowestTop - 3 },
@@ -820,27 +906,34 @@ final class RailMapUITests: XCTestCase {
         XCTAssertTrue(element("journeyBackToList", in: app).exists)
         attach(app, named: "journey-focus-lowest-menu")
 
+        let focused = expectation(for: NSPredicate { _, _ in
+            metric("fitRevision") > priorFit && metric("focusRevision") >= 1
+        }, evaluatedWith: app)
+        wait(for: [focused], timeout: 15)
+        // Framing includes the whole covering panel plus the map margin.
+        let covered = app.frame.maxY - title.frame.minY
+        XCTAssertGreaterThanOrEqual(metric("focusBottom"), Double(covered))
+        XCTAssertLessThan(metric("focusBottom"), Double(covered + 85))
+
         element("journeyBackToList", in: app).tap()
         let header = element("panelHeader", in: app)
         XCTAssertTrue(header.waitForExistence(timeout: 8))
-        XCTAssertGreaterThan(header.frame.minY, app.frame.height * 0.65,
-                             "Focus must also lower the resident panel behind the menu.")
-        XCTAssertTrue(status.waitForExistence(timeout: 8))
-        let focused = expectation(for: NSPredicate { _, _ in
-            metric("focusRevision") >= 1
-                && metric("focusBottom") >= 280 && metric("focusBottom") < 350
-        }, evaluatedWith: app)
-        wait(for: [focused], timeout: 15)
-
+        XCTAssertTrue(app.buttons["journeyGroupsButton"].firstMatch.wait(for: \.isHittable,
+                                                                         toEqual: true, timeout: 8))
+        XCTAssertGreaterThan(header.frame.minY, app.frame.height * 0.35,
+                             "The resident list must remain lowered after Locate.")
+        XCTAssertTrue(app.tabBars.firstMatch.isHittable)
     }
 
     func testExpandedMenuSlidesAwayWhenJourneyCardOpens() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         let app = launch(tab: "all", stage: "expanded", sample: "train-store", mapGestures: true)
         let header = element("panelHeader", in: app)
         let row = element("journeyRow-journey_A9554752F257CDA52831A6C0EED248AF", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 20))
+        let groups = app.buttons["journeyGroupsButton"].firstMatch
+        XCTAssertTrue(groups.wait(for: \.isHittable, toEqual: true, timeout: 8))
         let originalTop = header.frame.minY
         XCTAssertLessThan(originalTop, app.frame.height * 0.25)
 
@@ -850,10 +943,12 @@ final class RailMapUITests: XCTestCase {
             let title = element("selectedJourney-journey_A9554752F257CDA52831A6C0EED248AF", in: app)
             XCTAssertTrue(close.waitForExistence(timeout: 8))
             XCTAssertTrue(close.isHittable)
-            XCTAssertGreaterThan(title.frame.minY, app.frame.height * 0.5,
-                                 "The journey card must open at its own compact height.")
-            XCTAssertFalse(header.isHittable)
-            XCTAssertFalse(app.tabBars.firstMatch.isHittable)
+            XCTAssertLessThan(abs(close.frame.midY - originalTop), close.frame.height,
+                              "The Trip must expand at the source panel's full height.")
+            XCTAssertFalse(header.exists && header.isHittable)
+            XCTAssertFalse(groups.exists && groups.isHittable)
+            XCTAssertFalse(app.tabBars.firstMatch.exists && app.tabBars.firstMatch.isHittable)
+            lowerTrip(app, title: title)
             let map = element("railMapGestureTarget", in: app)
             XCTAssertTrue(map.waitForExistence(timeout: 8))
             let mapPoint = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
@@ -861,9 +956,14 @@ final class RailMapUITests: XCTestCase {
             XCTAssertTrue(close.isHittable)
             attach(app, named: "expanded-menu-hidden-behind-journey")
 
+            raiseTrip(app, title: title)
+            XCTAssertLessThan(abs(close.frame.midY - originalTop), close.frame.height)
             close.tap()
             let restored = expectation(for: NSPredicate { _, _ in
-                header.isHittable && abs(header.frame.minY - originalTop) < 3
+                // The heading is static text. Verify its actual frame and
+                // hit-test the live header control beside it.
+                header.exists && abs(header.frame.minY - originalTop) < 3
+                    && groups.isHittable && app.tabBars.firstMatch.isHittable
             }, evaluatedWith: app)
             wait(for: [restored], timeout: 8)
             XCTAssertTrue(row.isHittable)
@@ -899,7 +999,7 @@ final class RailMapUITests: XCTestCase {
 
     func testJourneyCardResizesAndOnlyClosesWithX() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
         let app = launch(tab: "all", stage: "medium", sample: "train-store")
         let id = "journey_A9554752F257CDA52831A6C0EED248AF"
         let row = element("journeyRow-\(id)", in: app)
@@ -942,8 +1042,8 @@ final class RailMapUITests: XCTestCase {
             UIDevice.current.userInterfaceIdiom == .pad,
             "The docked-card composition is an iPad wide-window assertion.")
 
-        XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        UITestLaunchSupport.orientDevice(.landscapeLeft)
+        defer { UITestLaunchSupport.orientDevice(.portrait) }
 
         let app = launch(
             tab: "all", stage: "expanded", sample: "train-store",
@@ -1010,8 +1110,8 @@ final class RailMapUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         // Run this invariant at both standard text and the simulator's real
         // accessibility content_size; both must reveal a usable destination.
-        XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        UITestLaunchSupport.orientDevice(.landscapeLeft)
+        defer { UITestLaunchSupport.orientDevice(.portrait) }
 
         let app = launch(tab: "search", stage: "compact")
         let toggle = element("dockPanelToggle", in: app)
@@ -1036,11 +1136,39 @@ final class RailMapUITests: XCTestCase {
             "Expanded Search must become enabled and hittable.")
         XCTAssertTrue(field.isEnabled)
         XCTAssertTrue(field.isHittable)
+        XCTAssertGreaterThan(field.frame.height, 0)
+        XCTAssertLessThanOrEqual(field.frame.height, 64,
+                                 "Search must not inherit the full viewport accessibility frame.")
         field.tap()
         field.typeText(text)
         XCTAssertEqual(field.value as? String, expected,
                        "The reopened native text field must accept input.")
     }
+
+    #if targetEnvironment(macCatalyst)
+    func testMacUtilityMenusReturnToSameWorkspace() {
+        let app = launch(tab: "history", stage: "expanded", sample: "train-store",
+                         launchArguments: ["-AppleLanguages", "(en)", "-interface-language", "en"])
+        let menu = element("utilityMenuButton", in: app)
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        let start = menu.frame
+        for (id, name) in [("utilitySettingsButton", "Settings"), ("utilityDataButton", "Data Library")] {
+            menu.click()
+            let command = app.menuItems.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@", id, name)).firstMatch
+            XCTAssertTrue(command.waitForExistence(timeout: 8))
+            command.click()
+            let close = element("utilityCloseButton", in: app)
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            attach(app, named: id)
+            close.click()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertEqual(menu.frame.midY, start.midY, accuracy: 1)
+        }
+    }
+
+    #endif
 
     private func attach(_ app: XCUIApplication, named name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -1062,9 +1190,12 @@ final class RailMapUITests: XCTestCase {
                     (object as? XCUIElement)?.isSelected == selected
                 }, object: toggle)
             XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
-            let prefix = selected ? "network:rendered;" : "network:off;"
+            let field = selected ? "network:rendered" : "network:hidden"
             let rendered = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label BEGINSWITH %@", prefix), object: status)
+                predicate: NSPredicate { object, _ in
+                    guard let value = (object as? XCUIElement)?.label else { return false }
+                    return value.split(separator: ";").contains(Substring(field))
+                }, object: status)
             XCTAssertEqual(XCTWaiter.wait(for: [rendered], timeout: 8), .completed,
                            "The map must render the layer selected from its visible control.")
         }

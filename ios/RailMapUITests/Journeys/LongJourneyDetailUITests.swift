@@ -5,7 +5,7 @@ import XCTest
 final class LongJourneyDetailUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        UITestLaunchSupport.orientDevice(.portrait)
     }
 
     func testLongJourneyCardOpensScrollsAndCloses() {
@@ -55,9 +55,19 @@ final class LongJourneyDetailUITests: XCTestCase {
         let first = app.descendants(matching: .any)["rideDetailStop-0"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 30))
         XCTAssertTrue(first.label.contains("Original line"))
-        app.buttons["longJourneyUpdate"].tap()
+        let update = app.buttons["longJourneyUpdate"]
+        XCTAssertEqual(update.value as? String, "long-detail-test:233")
+        #if targetEnvironment(macCatalyst)
+        update.click()
+        #else
+        update.tap()
+        #endif
+        let changed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "long-detail-test:101,769"), object: update)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed,
+                       "The same record must now use decomposed e + combining acute.")
         let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            first.exists && !first.label.contains("Original line")
+            first.exists && first.label.contains("é") && !first.label.contains("Original line")
         }, object: first)
         XCTAssertEqual(XCTWaiter.wait(for: [refreshed], timeout: 8), .completed,
                        "A spelling edit must re-match sections even when Train == oldTrain.")

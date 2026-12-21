@@ -38,11 +38,6 @@ private struct WorkspacePanelViewport<Content: View>: View {
     let content: Content
     @Environment(PanelMorph.self) private var morph: PanelMorph?
     @State private var tabBarOcclusion: CGFloat = 0
-    #if os(iOS) && !targetEnvironment(macCatalyst)
-    @Environment(\.fixedWorkspaceTabs) private var fixedTabs
-    #else
-    private let fixedTabs = false
-    #endif
 
     var body: some View {
         GeometryReader { geometry in
@@ -51,11 +46,7 @@ private struct WorkspacePanelViewport<Content: View>: View {
             // mounted throughout resizing so its scroll position survives.
             // TabView consumes its outer inset. Its page scroll views still
             // extend behind the strip and need that height in their range.
-            #if os(iOS) && !targetEnvironment(macCatalyst)
-            let occlusion = fixedTabs ? BottomChromeMetrics.fixedTabHeight : tabBarOcclusion
-            #else
             let occlusion = tabBarOcclusion
-            #endif
             let clearance = SystemTabBarScrollClearance(occlusion: occlusion)
             let showsContent = morph?.stage != .compact
                 && geometry.size.height - clearance.bottomMargin > 1
@@ -66,10 +57,10 @@ private struct WorkspacePanelViewport<Content: View>: View {
                     alignment: .top)
                 .modifier(clearance)
                 #if targetEnvironment(macCatalyst)
-                // A native list can retain its previous intrinsic size for
-                // one layout pass as the window tiles or exits tiling.
+                // Draw through the glass to the actual panel edge. Only the
+                // scroll range and pointer targets reserve the floating tabs.
                 .clipped()
-                .contentShape(.interaction, Rectangle())
+                .contentShape(.interaction, CatalystPageHitArea(covered: occlusion))
                 #endif
                 .railViewportHits()
                 // The glass bar is transparent. Fade the mounted page in
@@ -82,14 +73,14 @@ private struct WorkspacePanelViewport<Content: View>: View {
                 // the nearest-stop test flipped at the compact/half midpoint,
                 // so a drag through it flashed the whole list dim and back.
                 .disabled((morph?.expansion ?? 1) <= 0)
-                .accessibilityHidden(!showsContent)
                 .accessibilityElement(children: .contain)
-                // Assistive focus follows the drawn viewport, including its glass overlap.
+                // Keep accessible list hit points below the search field.
                 .contentShape(.accessibility, Rectangle())
                 .accessibilityIdentifier("workspaceMenuViewport")
+                .accessibilityHidden(!showsContent)
                 .modifier(TabClearanceDiagnostic(occlusion: occlusion))
                 .background {
-                    if #available(iOS 26.0, *), !fixedTabs {
+                    if #available(iOS 26.0, *) {
                         SystemTabBarOcclusionReader { value in
                             if abs(value - tabBarOcclusion) > 0.5 { tabBarOcclusion = value }
                         }
@@ -97,9 +88,20 @@ private struct WorkspacePanelViewport<Content: View>: View {
                     }
                 }
         }
-        .modifier(SystemTabBarContentEdge(fixed: fixedTabs))
+        .modifier(SystemTabBarContentEdge())
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private struct CatalystPageHitArea: Shape {
+    let covered: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width,
+                    height: max(0, rect.height - covered)))
+    }
+}
+#endif
 
 /// Content margins change the scrollable extent, not the viewport or the
 /// header. Older solid tab bars already provide their own safe-area edge.
@@ -227,10 +229,8 @@ private struct SystemTabBarOcclusionReader: UIViewControllerRepresentable {
 /// iOS 26+ lays tab content edge to edge under the transparent system bar.
 /// Earlier systems keep the page in the safe area, above their solid bar.
 private struct SystemTabBarContentEdge: ViewModifier {
-    let fixed: Bool
-
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !fixed {
+        if #available(iOS 26.0, *) {
             content.ignoresSafeArea(edges: .bottom)
         } else {
             content
@@ -265,6 +265,9 @@ struct TabHostTransparency: UIViewRepresentable {
             tabHost?.accessibilityElementsHidden = value
             tabBar?.isUserInteractionEnabled = !value
             tabBar?.accessibilityElementsHidden = value
+            #if DEBUG
+            TripBarProbe.sampleCoverage(value, on: tabBar)
+            #endif
         }
         #endif
 

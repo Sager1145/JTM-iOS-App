@@ -867,6 +867,38 @@ public final class TripPack: @unchecked Sendable {
                 }
             }
         }
+        // Only the legacy Osaka geometry has these two coincident bridge decks.
+        // Leave renumbered packs and future surveyed alignments alone.
+        if sectionLengthCm(8965) == 329020, sectionLengthCm(21867) == 351272,
+           hasSection(8965), hasSection(21867) {
+            let east = rawAlignedPoint(sec: 8965, cm: 142100)
+            let west = rawAlignedPoint(sec: 21867, cm: 120000)
+            separatesYodoDecks = simd_distance(east, Geo.mapPoint(lon: 135.5034, lat: 34.72009)) < 20
+                && simd_distance(east, west) < 4
+        }
+    }
+
+    private(set) var separatesYodoDecks = false
+
+    // MapPoint y increases southward. Ease the west (Umekita) track back
+    // into its original approaches, leaving both station anchors untouched.
+    private static let yodoLimits = [34.7259, 34.7236, 34.7169, 34.7146].map {
+        Geo.mapPoint(lon: 135.5034, lat: $0).y
+    }
+
+    static func yodoWeight(_ y: Double) -> Double {
+        let b = yodoLimits
+        let t = max(0, min(1, (y - b[0]) / (b[1] - b[0]), (b[3] - y) / (b[3] - b[2])))
+        return t * t * (3 - 2 * t)
+    }
+
+    private func sectionVertex(_ index: Int, sec: Int) -> Vec2 {
+        var point = Self.mp(verts[index])
+        if sec == 21867 && separatesYodoDecks {
+            // About 16 m at Osaka, independent of zoom, bearing and direction.
+            point.x -= 128 * Self.yodoWeight(point.y)
+        }
+        return point
     }
 
     // MARK: Sections (z15 fallback polylines)
@@ -934,7 +966,7 @@ public final class TripPack: @unchecked Sendable {
             if Int(verts[mid].cumCm) <= cm { lo = mid } else { hi = mid }
         }
         let c0 = Int(verts[lo].cumCm), c1 = Int(verts[lo + 1].cumCm)
-        let p0 = Self.mp(verts[lo]), p1 = Self.mp(verts[lo + 1])
+        let p0 = sectionVertex(lo, sec: sec), p1 = sectionVertex(lo + 1, sec: sec)
         guard c1 > c0 else { return p0 }
         return p0 + (p1 - p0) * (Double(cm - c0) / Double(c1 - c0))
     }
@@ -947,6 +979,8 @@ public final class TripPack: @unchecked Sendable {
         let n = Int(meta.count), f = Int(meta.firstVert), last = f + n - 1
         // Endpoints come from the RAW point and are shifted once with the interior
         // points below (`alignedPoint` would shift them a second time).
+        // Keep the same bends on both decks even in the coarsest mesh.
+        let retainDeck = (sec == 8965 || sec == 21867) && separatesYodoDecks
         let pStart = rawAlignedPoint(sec: sec, cm: loCm), pEnd = rawAlignedPoint(sec: sec, cm: hiCm)
         var out: [Vec2] = [pStart]
         out.reserveCapacity(min(n + 2, 64))
@@ -955,8 +989,8 @@ public final class TripPack: @unchecked Sendable {
                 let c = Int(verts[v].cumCm)
                 if c <= loCm { continue }
                 if c >= hiCm { break }
-                if lod >= Self.lodCount || Int(vertTags[v]) <= lod {
-                    let p = Self.mp(verts[v])
+                if retainDeck || lod >= Self.lodCount || Int(vertTags[v]) <= lod {
+                    let p = sectionVertex(v, sec: sec)
                     if simd_length_squared(p - out[out.count - 1]) > 1e-8 { out.append(p) }
                 }
             }

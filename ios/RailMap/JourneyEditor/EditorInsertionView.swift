@@ -40,7 +40,7 @@ struct EditorInsertionView: View, JourneyEditorLabelling {
     }
 
     var body: some View {
-        List {
+        RailMenuList {
             if ready {
                 Section {
                     NavigationLink {
